@@ -5,6 +5,7 @@ import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
 import { LibraryView } from "./LibraryView";
+import { RecentView } from "./RecentView";
 import { ResultsList } from "./ResultsList";
 import { strings } from "./strings";
 import { useHistory } from "./useHistory";
@@ -18,7 +19,13 @@ interface Opening {
   index: number;
   /** Replace the current history entry rather than add one. */
   replace: boolean;
+  /** Reached with the arrow keys: record the lookup only if the user stays. */
+  settle: boolean;
 }
+
+// An arrow-key step is recorded as a lookup once its row has stayed open
+// this long, so stepping through the results doesn't fill the history.
+const SETTLE_MS = 1500;
 
 // History shortcuts as each platform has them: Cmd+[ and Cmd+] on macOS
 // (where Option+arrows move by word in text), Alt+arrows elsewhere. The
@@ -58,6 +65,24 @@ export default function App() {
   // outlives the results: typing a new query keeps it shown.
   const history = useHistory();
 
+  // Lookups are recorded in the persistent history too (back/forward steps
+  // aren't lookups). `recentVersion` is bumped after each, so the recent
+  // list refetches.
+  const [recentVersion, setRecentVersion] = useState(0);
+  const settleTimer = useRef<number | undefined>(undefined);
+  const record = useCallback((word: string, settle = false) => {
+    window.clearTimeout(settleTimer.current);
+    // A lookup that can't be recorded still shows its article.
+    const save = () =>
+      api
+        .recordLookup(word)
+        .then(() => setRecentVersion((v) => v + 1))
+        .catch(() => {});
+    if (settle) settleTimer.current = window.setTimeout(save, SETTLE_MS);
+    else void save();
+  }, []);
+  useEffect(() => () => window.clearTimeout(settleTimer.current), []);
+
   // The highlighted row of the current results, while it holds the headword
   // shown, and a row waiting for its headword to load before it opens.
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -69,17 +94,19 @@ export default function App() {
     setOpening(null);
   }
 
-  // The dictionary list replaces the article while open. It opens by itself
-  // on an empty library, where adding a dictionary is the only thing to do.
-  const [showLibrary, setShowLibrary] = useState(false);
+  // The dictionary list or the recent lookups replace the article while
+  // open. The dictionary list opens by itself on an empty library, where
+  // adding a dictionary is the only thing to do.
+  const [panel, setPanel] = useState<"library" | "recent" | null>(null);
+  const showLibrary = panel === "library";
   useEffect(() => {
     api
       .dictionaries()
-      .then((list) => list.length === 0 && setShowLibrary(true))
+      .then((list) => list.length === 0 && setPanel("library"))
       .catch(() => {}); // the search reports a broken library
   }, []);
-  const closeLibrary = () => {
-    setShowLibrary(false);
+  const closePanel = () => {
+    setPanel(null);
     searchRef.current?.focus();
   };
 
@@ -91,8 +118,8 @@ export default function App() {
     // A row still waiting to open was never added: the row replacing it
     // takes its place as a new entry.
     const stepping = selectedIndex !== null && (opening === null || opening.replace);
-    setOpening({ index, replace: replace && stepping });
-    setShowLibrary(false);
+    setOpening({ index, replace: replace && stepping, settle: replace });
+    setPanel(null);
   };
 
   // The row's headword may still be loading (arrow keys across a page edge).
@@ -104,18 +131,20 @@ export default function App() {
     if (headword === undefined) return;
     setOpening(null);
     open(headword, opening.replace);
-  }, [item, opening, open]);
+    record(headword, opening.settle);
+  }, [item, opening, open, record]);
 
   // Showing a word that isn't the highlighted row's: an entry link, or a
   // step through the history.
   const leaveResults = () => {
     setSelectedIndex(null);
     setOpening(null);
-    setShowLibrary(false);
+    setPanel(null);
   };
   const openEntry = (word: string) => {
     leaveResults();
     open(word);
+    record(word);
   };
   // A "did you mean" suggestion: search for it, and show it.
   const openSuggestion = (word: string) => {
@@ -200,7 +229,7 @@ export default function App() {
           />
           <button
             className={"button" + (showLibrary ? " pressed" : "")}
-            onClick={() => (showLibrary ? closeLibrary() : setShowLibrary(true))}
+            onClick={() => (showLibrary ? closePanel() : setPanel("library"))}
             aria-pressed={showLibrary}
           >
             {strings.dictionaries}
@@ -221,9 +250,9 @@ export default function App() {
       </aside>
       <main className="article-pane">
         {showLibrary ? (
-          <LibraryView libraryVersion={libraryVersion} onChanged={libraryChanged} onClose={closeLibrary} />
+          <LibraryView libraryVersion={libraryVersion} onChanged={libraryChanged} onClose={closePanel} />
         ) : history.current === null ? (
-          <p className="placeholder">{strings.noSelection}</p>
+          <RecentView version={recentVersion} emptyText={strings.noSelection} onOpen={openEntry} />
         ) : (
           <>
             <nav className="article-nav">
@@ -245,8 +274,21 @@ export default function App() {
               >
                 →
               </button>
+              <span className="article-nav-spacer" />
+              <button
+                className={"button" + (panel === "recent" ? " pressed" : "")}
+                onClick={() => (panel === "recent" ? closePanel() : setPanel("recent"))}
+                aria-pressed={panel === "recent"}
+                title={strings.recentHint}
+              >
+                {strings.recent}
+              </button>
             </nav>
-            <ArticleView headword={history.current} libraryVersion={libraryVersion} onOpenEntry={openEntry} />
+            {panel === "recent" ? (
+              <RecentView version={recentVersion} emptyText={strings.noRecentLookups} onOpen={openEntry} />
+            ) : (
+              <ArticleView headword={history.current} libraryVersion={libraryVersion} onOpenEntry={openEntry} />
+            )}
           </>
         )}
       </main>

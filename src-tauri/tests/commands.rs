@@ -336,3 +336,15 @@ fn relocate_dictionary_points_it_at_another_file() {
     let taken = untitled["path"].as_str().unwrap();
     assert_eq!(error, format!("{taken} is already in the library as \"untitled\""));
 }
+
+#[test]
+fn history_commands() {
+    let app = TestApp::new();
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    for word in ["go", "bank", "go"] {
+        assert_eq!(app.invoke("record_lookup", json!({ "headword": word })).unwrap(), Value::Null);
+    }
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["go", "bank"]));
+    assert_eq!(app.invoke("clear_history", json!({})).unwrap(), Value::Null);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+}

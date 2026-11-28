@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use ultra_dict_lib::library::{
-    Article, ArticleSection, DictionaryId, DictionaryInfo, FolderId, FolderScan, IndexEvent, Library, Progress,
-    Resource, Status,
+    Article, ArticleSection, DictionaryId, DictionaryInfo, FolderId, FolderScan, IndexEvent, Library, MAX_HISTORY,
+    Progress, Resource, Status,
 };
 
 fn fixture(rel: &str) -> PathBuf {
@@ -812,6 +812,8 @@ fn an_old_library_is_upgraded_in_place() {
     assert_eq!(library.rename(old.id, "New").unwrap().title, "New");
     let scan = add_folder(&mut library, &fixture("untitled"));
     assert_eq!(scan.added.len(), 1, "folders work after the upgrade");
+    library.record_lookup("go").unwrap();
+    assert_eq!(library.recent_lookups(10).unwrap(), ["go"], "history works after the upgrade");
     drop(library);
     let reopened = Library::open(&db).unwrap().dictionaries().unwrap().remove(0);
     assert!(reopened.allow_scripts, "reopens");
@@ -1863,4 +1865,61 @@ fn relocating_an_unknown_dictionary_is_an_error() {
         .unwrap_err();
     assert_eq!(error.to_string(), "no dictionary with id 5 in the library");
     assert_eq!(library.dictionaries().unwrap(), []);
+}
+
+#[test]
+fn lookups_are_listed_most_recent_first() {
+    let (_dir, mut library) = new_library();
+    assert!(library.recent_lookups(10).unwrap().is_empty());
+    for word in ["go", "bank", "Polish"] {
+        library.record_lookup(word).unwrap();
+    }
+    assert_eq!(library.recent_lookups(10).unwrap(), ["Polish", "bank", "go"]);
+    assert_eq!(library.recent_lookups(2).unwrap(), ["Polish", "bank"], "limited");
+}
+
+#[test]
+fn looking_a_word_up_again_moves_it_to_the_top() {
+    let (_dir, mut library) = new_library();
+    for word in ["go", "bank", "go", "polish", "Polish"] {
+        library.record_lookup(word).unwrap();
+    }
+    // Spellings are distinct lookups; the same spelling is listed once.
+    assert_eq!(library.recent_lookups(10).unwrap(), ["Polish", "polish", "go", "bank"]);
+}
+
+#[test]
+fn an_empty_lookup_is_not_recorded() {
+    let (_dir, mut library) = new_library();
+    library.record_lookup("").unwrap();
+    assert!(library.recent_lookups(10).unwrap().is_empty());
+}
+
+#[test]
+fn history_keeps_only_the_newest_lookups() {
+    let (_dir, mut library) = new_library();
+    for n in 0..MAX_HISTORY + 5 {
+        library.record_lookup(&format!("word{n}")).unwrap();
+    }
+    let recent = library.recent_lookups(usize::MAX).unwrap();
+    assert_eq!(recent.len(), MAX_HISTORY);
+    assert_eq!(recent[0], format!("word{}", MAX_HISTORY + 4));
+    assert_eq!(recent[MAX_HISTORY - 1], "word5", "the oldest five are forgotten");
+}
+
+#[test]
+fn history_survives_reopening_and_can_be_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("library.sqlite3");
+    let mut library = Library::open(&db).unwrap();
+    library.record_lookup("go").unwrap();
+    library.record_lookup("bank").unwrap();
+    drop(library);
+
+    let mut library = Library::open(&db).unwrap();
+    assert_eq!(library.recent_lookups(10).unwrap(), ["bank", "go"]);
+    library.clear_history().unwrap();
+    assert!(library.recent_lookups(10).unwrap().is_empty());
+    drop(library);
+    assert!(Library::open(&db).unwrap().recent_lookups(10).unwrap().is_empty(), "stays cleared");
 }
