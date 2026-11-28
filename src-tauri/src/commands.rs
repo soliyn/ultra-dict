@@ -135,6 +135,27 @@ pub async fn article(
     with_library(&library, |lib| lib.article(&headword)).map(Article::from)
 }
 
+/// Records a lookup in the persistent history, as the most recent.
+#[tauri::command]
+pub async fn record_lookup(
+    library: State<'_, SharedLibrary>,
+    headword: String,
+) -> Result<(), String> {
+    with_library(&library, |lib| lib.record_lookup(&headword))
+}
+
+/// The recent lookups, most recent first, each word once.
+#[tauri::command]
+pub async fn recent_lookups(library: State<'_, SharedLibrary>) -> Result<Vec<String>, String> {
+    with_library(&library, |lib| lib.recent_lookups(library::MAX_HISTORY))
+}
+
+/// Forgets every recorded lookup.
+#[tauri::command]
+pub async fn clear_history(library: State<'_, SharedLibrary>) -> Result<(), String> {
+    with_library(&library, |lib| lib.clear_history())
+}
+
 /// Lets a dictionary's own JavaScript run in its articles, or stops it.
 #[tauri::command]
 pub async fn set_allow_scripts(

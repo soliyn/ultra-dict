@@ -302,6 +302,10 @@ body,
   font-weight: 600;
 }
 
+.article-nav-spacer {
+  flex: 1;
+}
+
 .placeholder {
   color: var(--fg-muted);
 }
@@ -351,6 +355,36 @@ body,
   border: 1px solid var(--border);
   border-radius: 4px;
   background: #fff;
+}
+
+/* --- recent lookups (RecentView.tsx) ----------------------------------- */
+
+.recent-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.recent-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+
+.recent-header + .notice {
+  margin: 0 0 12px;
+}
+
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 /* --- dictionary list (LibraryView.tsx) --------------------------------- */

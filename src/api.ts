@@ -119,6 +119,21 @@ export function article(headword: string): Promise<Article> {
   return invoke("article", { headword });
 }
 
+/** Records a lookup in the persistent history, as the most recent. */
+export function recordLookup(headword: string): Promise<void> {
+  return invoke("record_lookup", { headword });
+}
+
+/** The recent lookups (at most about 1,000), most recent first, each word once. */
+export function recentLookups(): Promise<string[]> {
+  return invoke("recent_lookups");
+}
+
+/** Forgets every recorded lookup. */
+export function clearHistory(): Promise<void> {
+  return invoke("clear_history");
+}
+
 export function setAllowScripts(dictionaryId: number, allow: boolean): Promise<DictionaryInfo> {
   return invoke("set_allow_scripts", { dictionaryId, allow });
 }

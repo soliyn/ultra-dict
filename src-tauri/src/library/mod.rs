@@ -756,6 +756,46 @@ impl Library {
         self.update(id, "UPDATE dictionaries SET user_title = ?2 WHERE id = ?1", name)
     }
 
+    /// Records that the user looked up `headword`, as the most recent lookup.
+    /// A word already in the history moves up rather than appearing twice,
+    /// and only the newest [`MAX_HISTORY`] lookups are kept. An empty
+    /// headword is ignored.
+    pub fn record_lookup(&mut self, headword: &str) -> Result<(), LibraryError> {
+        if headword.is_empty() {
+            return Ok(());
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM history WHERE headword = ?1", [headword])?;
+        tx.execute(
+            "INSERT INTO history (headword, looked_up_at) VALUES (?1, ?2)",
+            params![headword, now],
+        )?;
+        tx.execute(
+            "DELETE FROM history WHERE id NOT IN
+                 (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
+            [to_sql_int(MAX_HISTORY)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The words looked up, most recent first, each once: at most `limit`.
+    pub fn recent_lookups(&self, limit: usize) -> Result<Vec<String>, LibraryError> {
+        let mut stmt =
+            self.db.prepare_cached("SELECT headword FROM history ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map([to_sql_int(limit)], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forgets every recorded lookup.
+    pub fn clear_history(&mut self) -> Result<(), LibraryError> {
+        self.db.execute("DELETE FROM history", [])?;
+        Ok(())
+    }
+
     /// Runs `sql` (an `UPDATE` of row `?1` setting `?2`) on dictionary `id`.
     fn update(
         &mut self,
@@ -1026,6 +1066,9 @@ pub struct SearchPage {
 
 /// The most "did you mean" suggestions a search offers.
 pub const MAX_SUGGESTIONS: usize = 8;
+
+/// The most lookups the history keeps; older ones are forgotten.
+pub const MAX_HISTORY: usize = 1000;
 
 /// The most headword spellings a search scans for suggestions.
 const SUGGESTION_CANDIDATES: usize = 2000;
