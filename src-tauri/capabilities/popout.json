@@ -1,0 +1,13 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "popout",
+	"description": "Capability for the pop-out article windows: the article and its scripts toggle, the indexing event (to refetch), and the window title",
+	"windows": ["popout-*"],
+	"permissions": [
+		"core:event:allow-listen",
+		"core:event:allow-unlisten",
+		"core:window:allow-set-title",
+		"allow-article",
+		"allow-set-allow-scripts"
+	]
+}

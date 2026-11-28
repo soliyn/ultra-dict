@@ -138,6 +138,14 @@ export function setAllowScripts(dictionaryId: number, allow: boolean): Promise<D
   return invoke("set_allow_scripts", { dictionaryId, allow });
 }
 
+/**
+ * Opens `headword`'s article in a window of its own (see PopoutApp). The
+ * window can read articles and toggle scripts, nothing else.
+ */
+export function popOut(headword: string): Promise<void> {
+  return invoke("pop_out", { headword });
+}
+
 /** Every dictionary, in library order. */
 export function dictionaries(): Promise<DictionaryInfo[]> {
   return invoke("dictionaries");

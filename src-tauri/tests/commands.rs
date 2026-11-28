@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
 use tauri::webview::InvokeRequest;
-use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
@@ -22,19 +22,29 @@ fn fixture(rel: &str) -> PathBuf {
 
 struct TestApp {
     _dir: TempDir,
-    _app: App<MockRuntime>,
+    app: App<MockRuntime>,
     webview: WebviewWindow<MockRuntime>,
     /// Payloads of the indexer's events, as the frontend receives them.
     indexing: Receiver<Value>,
 }
 
 impl TestApp {
+    /// An app without access control: every window may call every command.
     fn new() -> Self {
+        Self::with_context(mock_context(noop_assets()))
+    }
+
+    /// An app with the real app's configuration and capabilities.
+    fn with_app_capabilities() -> Self {
+        Self::with_context(tauri::generate_context!(test = true))
+    }
+
+    fn with_context(context: Context<MockRuntime>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
-            .build(mock_context(noop_assets()))
+            .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
         app.listen_any(INDEXING_EVENT, move |event| {
@@ -44,7 +54,7 @@ impl TestApp {
         let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        Self { _dir: dir, _app: app, webview, indexing }
+        Self { _dir: dir, app, webview, indexing }
     }
 
     /// Waits for the indexer to finish with dictionary `id` and returns the
@@ -67,11 +77,27 @@ impl TestApp {
         list.as_array().unwrap().iter().find(|d| d["id"] == *id).expect("listed").clone()
     }
 
-    /// `invoke(cmd, args)`: the resolved value, or the rejected one.
+    /// `invoke(cmd, args)` in the main window: the resolved value, or the
+    /// rejected one.
     fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
+        invoke_in(&self.webview, cmd, args)
+    }
+
+    /// Adds fixture `rel`, waits until it is indexed, and returns it.
+    fn add(&self, rel: &str) -> Value {
+        let added = self
+            .invoke("add_file", json!({ "path": fixture(rel) }))
+            .unwrap_or_else(|e| panic!("add_file {rel}: {e}"));
+        self.wait_for_indexing(&added["id"]);
+        self.dictionary(&added["id"])
+    }
+}
+
+/// `invoke(cmd, args)` in `webview`: the resolved value, or the rejected one.
+fn invoke_in(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
         let url = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
         get_ipc_response(
-            &self.webview,
+            webview,
             InvokeRequest {
                 cmd: cmd.into(),
                 callback: CallbackFn(0),
@@ -83,16 +109,6 @@ impl TestApp {
             },
         )
         .map(|body| body.deserialize::<Value>().unwrap())
-    }
-
-    /// Adds fixture `rel`, waits until it is indexed, and returns it.
-    fn add(&self, rel: &str) -> Value {
-        let added = self
-            .invoke("add_file", json!({ "path": fixture(rel) }))
-            .unwrap_or_else(|e| panic!("add_file {rel}: {e}"));
-        self.wait_for_indexing(&added["id"]);
-        self.dictionary(&added["id"])
-    }
 }
 
 #[test]
@@ -347,4 +363,51 @@ fn history_commands() {
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["go", "bank"]));
     assert_eq!(app.invoke("clear_history", json!({})).unwrap(), Value::Null);
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+}
+
+#[test]
+fn pop_out_opens_a_window_for_the_word() {
+    let app = TestApp::new();
+    app.invoke("pop_out", json!({ "headword": "a b&c" })).unwrap();
+    app.invoke("pop_out", json!({ "headword": "go" })).unwrap();
+    let mut popouts: Vec<_> = app
+        .app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with("popout-"))
+        .collect();
+    popouts.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(popouts.len(), 2, "one window per pop-out");
+    let urls: Vec<String> = popouts.iter().map(|(_, w)| w.url().unwrap().to_string()).collect();
+    assert!(urls[0].ends_with("/index.html?popout=a%20b%26c"), "{urls:?}");
+    assert!(urls[1].ends_with("/index.html?popout=go"), "{urls:?}");
+}
+
+#[test]
+fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
+    let app = TestApp::with_app_capabilities();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    app.invoke("pop_out", json!({ "headword": "hello" })).expect("the main window may pop out");
+    let (_, popout) = app
+        .app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.starts_with("popout-"))
+        .expect("pop-out window");
+
+    let article = invoke_in(&popout, "article", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(article["sections"].as_array().unwrap().len(), 1);
+    invoke_in(&popout, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
+
+    for (cmd, args) in [
+        ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
+        ("remove_dictionary", json!({ "dictionaryId": id })),
+        ("search", json!({ "query": "h", "offset": 0, "limit": 10 })),
+        ("record_lookup", json!({ "headword": "hello" })),
+        ("pop_out", json!({ "headword": "hello" })),
+    ] {
+        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+    assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
 }

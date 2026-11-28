@@ -4,6 +4,7 @@
 import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
+import { BackForward, useHistoryKeys } from "./HistoryNav";
 import { LibraryView } from "./LibraryView";
 import { RecentView } from "./RecentView";
 import { ResultsList } from "./ResultsList";
@@ -26,25 +27,6 @@ interface Opening {
 // An arrow-key step is recorded as a lookup once its row has stayed open
 // this long, so stepping through the results doesn't fill the history.
 const SETTLE_MS = 1500;
-
-// History shortcuts as each platform has them: Cmd+[ and Cmd+] on macOS
-// (where Option+arrows move by word in text), Alt+arrows elsewhere. The
-// keyboard's own Back and Forward keys work on all.
-const IS_MAC = /Mac/i.test(navigator.platform);
-const SHORTCUTS = IS_MAC ? { back: "⌘[", forward: "⌘]" } : { back: "Alt+←", forward: "Alt+→" };
-
-/** The history step a key press asks for, if any. */
-function historyKey(e: globalThis.KeyboardEvent): "back" | "forward" | null {
-  if (e.key === "BrowserBack") return "back";
-  if (e.key === "BrowserForward") return "forward";
-  const modified = IS_MAC
-    ? e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
-    : e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-  if (!modified) return null;
-  if (e.key === (IS_MAC ? "[" : "ArrowLeft")) return "back";
-  if (e.key === (IS_MAC ? "]" : "ArrowRight")) return "forward";
-  return null;
-}
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -162,33 +144,15 @@ export default function App() {
     history.forward();
   };
 
-  // Keyboard shortcuts and the mouse's back/forward buttons, anywhere in the
-  // window. Handled here, the webview's own history must not see them.
-  const latestGo = useRef({ goBack, goForward });
-  useEffect(() => {
-    latestGo.current = { goBack, goForward };
-  });
-  useEffect(() => {
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      const step = historyKey(e);
-      if (step === null) return;
-      e.preventDefault();
-      latestGo.current[step === "back" ? "goBack" : "goForward"]();
-    };
-    const onMouse = (e: MouseEvent) => {
-      if (e.button !== 3 && e.button !== 4) return;
-      e.preventDefault();
-      if (e.type === "mouseup") latestGo.current[e.button === 3 ? "goBack" : "goForward"]();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("mousedown", onMouse);
-    window.addEventListener("mouseup", onMouse);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("mousedown", onMouse);
-      window.removeEventListener("mouseup", onMouse);
-    };
-  }, []);
+  useHistoryKeys(goBack, goForward);
+
+  // The article shown, in a window of its own.
+  const [popOutError, setPopOutError] = useState<string | null>(null);
+  const popOut = () => {
+    if (history.current === null) return;
+    setPopOutError(null);
+    api.popOut(history.current).catch((e) => setPopOutError(strings.popOutFailed(String(e))));
+  };
 
   const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -256,24 +220,12 @@ export default function App() {
         ) : (
           <>
             <nav className="article-nav">
-              <button
-                className="button icon"
-                onClick={goBack}
-                disabled={!history.canGoBack}
-                aria-label={strings.back}
-                title={strings.backHint(SHORTCUTS.back)}
-              >
-                ←
-              </button>
-              <button
-                className="button icon"
-                onClick={goForward}
-                disabled={!history.canGoForward}
-                aria-label={strings.forward}
-                title={strings.forwardHint(SHORTCUTS.forward)}
-              >
-                →
-              </button>
+              <BackForward
+                canGoBack={history.canGoBack}
+                canGoForward={history.canGoForward}
+                onBack={goBack}
+                onForward={goForward}
+              />
               <span className="article-nav-spacer" />
               <button
                 className={"button" + (panel === "recent" ? " pressed" : "")}
@@ -283,7 +235,18 @@ export default function App() {
               >
                 {strings.recent}
               </button>
+              <button className="button" onClick={popOut} title={strings.popOutHint}>
+                {strings.popOut}
+              </button>
             </nav>
+            {popOutError !== null && (
+              <div className="notice" role="alert">
+                <span>{popOutError}</span>
+                <button className="notice-dismiss" onClick={() => setPopOutError(null)} aria-label={strings.dismiss}>
+                  ×
+                </button>
+              </div>
+            )}
             {panel === "recent" ? (
               <RecentView version={recentVersion} emptyText={strings.noRecentLookups} onOpen={openEntry} />
             ) : (

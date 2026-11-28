@@ -1,12 +1,13 @@
 pub mod commands;
 pub mod format;
 pub mod library;
+pub mod popout;
 pub mod protocol;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, Builder, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::library::{Library, LibraryError};
@@ -41,6 +42,12 @@ pub fn run() {
     protocol::register(with_commands(Builder::default()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Pop-outs go with the main window: the app quits when it closes.
+        .on_window_event(|window, event| {
+            if window.label() == popout::MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
+                popout::close_all(window.app_handle());
+            }
+        })
         .setup(|app| {
             let path = match library_override() {
                 Some(path) => path,
@@ -94,6 +101,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::recent_lookups,
         commands::clear_history,
         commands::set_allow_scripts,
+        commands::pop_out,
         commands::dictionaries,
         commands::set_enabled,
         commands::rename_dictionary,
