@@ -155,4 +155,16 @@ fn indexing_benchmark() {
         page.total_count,
         searched.elapsed()
     );
+    // "Did you mean" scans the most candidates on a query that matches
+    // nothing but shares a one-letter prefix with very many headwords.
+    for query in ["recieve", "acommodate", "sxyzzy"] {
+        let suggested = Instant::now();
+        let page = library.search(query, 0, 100).unwrap();
+        println!(
+            "search {query:?} -> {} matches, suggestions {:?} in {:.1?}",
+            page.total_count,
+            page.suggestions,
+            suggested.elapsed()
+        );
+    }
 }

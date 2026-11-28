@@ -140,7 +140,17 @@ fn search_returns_a_page_and_the_total() {
     let page = app
         .invoke("search", json!({ "query": "pol", "offset": 0, "limit": 1 }))
         .unwrap();
-    assert_eq!(page, json!({ "items": ["Polish"], "totalCount": 2 }));
+    assert_eq!(page, json!({ "items": ["Polish"], "totalCount": 2, "suggestions": [] }));
+}
+
+#[test]
+fn search_without_matches_returns_suggestions() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let page = app
+        .invoke("search", json!({ "query": "helo", "offset": 0, "limit": 10 }))
+        .unwrap();
+    assert_eq!(page, json!({ "items": [], "totalCount": 0, "suggestions": ["hello"] }));
 }
 
 #[test]
@@ -159,7 +169,15 @@ fn article_returns_sections_with_entries() {
     assert!(entries[0].as_str().unwrap().contains("<sup>1</sup>"));
 
     let unknown = app.invoke("article", json!({ "headword": "nope" })).unwrap();
-    assert_eq!(unknown, json!({ "sections": [] }));
+    assert_eq!(unknown, json!({ "sections": [], "seeAlso": [] }));
+}
+
+#[test]
+fn article_lists_see_also() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let article = app.invoke("article", json!({ "headword": "resume" })).unwrap();
+    assert_eq!(article["seeAlso"], json!(["résumé"]));
 }
 
 #[test]

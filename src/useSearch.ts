@@ -11,6 +11,8 @@ interface State {
   version: number;
   /** Unknown until the first page for `query` arrives. */
   totalCount: number | null;
+  /** "Did you mean", when nothing matches `query`. */
+  suggestions: string[];
   /** Loaded pages by page number. Any page can load first (scrollbar drags). */
   pages: ReadonlyMap<number, string[]>;
   error: string | null;
@@ -18,6 +20,8 @@ interface State {
 
 export interface SearchResults {
   totalCount: number | null;
+  /** Close headwords when nothing matches (empty otherwise). */
+  suggestions: string[];
   error: string | null;
   /** The headword at `index`, or `undefined` while its page is loading. */
   item(index: number): string | undefined;
@@ -26,7 +30,7 @@ export interface SearchResults {
 }
 
 function fresh(query: string, version: number): State {
-  return { query, version, totalCount: null, pages: new Map(), error: null };
+  return { query, version, totalCount: null, suggestions: [], pages: new Map(), error: null };
 }
 
 /**
@@ -61,6 +65,7 @@ export function useSearch(query: string, libraryVersion: number): SearchResults 
                 : {
                     ...s,
                     totalCount: result.totalCount,
+                    suggestions: result.suggestions,
                     pages: new Map(s.pages).set(page, result.items),
                   },
             ),
@@ -77,5 +82,11 @@ export function useSearch(query: string, libraryVersion: number): SearchResults 
     [state],
   );
 
-  return { totalCount: state.totalCount, error: state.error, item, loadRange };
+  return {
+    totalCount: state.totalCount,
+    suggestions: state.suggestions,
+    error: state.error,
+    item,
+    loadRange,
+  };
 }

@@ -52,7 +52,7 @@ Indexing:
 - Prefix match on the folded key across all enabled, ready dictionaries.
 - The result list shows only matches (not the whole alphabet scrolled to a position), sorted case-insensitively, paged into the virtualized list.
 - One row per exact headword spelling. "Polish" and "polish" are separate rows; for a query, the exact-case match sorts first.
-- No matches → "did you mean" suggestions.
+- No matches → "did you mean" suggestions: headwords within a few edits (insert, delete, substitute, swap neighbours) of the folded query, closest first. Candidates come from the widest prefix of the query that still leaves at most a couple of thousand spellings, so a typo in the first letter finds nothing.
 
 ## Articles
 

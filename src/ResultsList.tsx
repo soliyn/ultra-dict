@@ -16,9 +16,11 @@ interface Props {
   resultKey: string;
   selectedIndex: number | null;
   onSelect(index: number): void;
+  /** A "did you mean" suggestion was chosen. */
+  onSuggestion(word: string): void;
 }
 
-export function ResultsList({ id, results, query, resultKey, selectedIndex, onSelect }: Props) {
+export function ResultsList({ id, results, query, resultKey, selectedIndex, onSelect, onSuggestion }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: results.totalCount ?? 0,
@@ -51,7 +53,27 @@ export function ResultsList({ id, results, query, resultKey, selectedIndex, onSe
   return (
     <div ref={scrollRef} className="results" id={id} role="listbox" aria-label={strings.resultsLabel}>
       {message !== null ? (
-        <p className="results-message">{message}</p>
+        <>
+          <p className="results-message">{message}</p>
+          {results.error === null && results.suggestions.length > 0 && (
+            <div className="suggestions">
+              <p className="results-message">{strings.didYouMean}</p>
+              <ul className="word-links">
+                {results.suggestions.map((word) => (
+                  <li key={word}>
+                    <button
+                      className="word-link"
+                      onMouseDown={(e) => e.preventDefault() /* keep focus in the search box */}
+                      onClick={() => onSuggestion(word)}
+                    >
+                      {word}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
       ) : (
         // Positioning comes from the virtualizer, so it stays inline.
         <div className="results-canvas" style={{ height: virtualizer.getTotalSize() }}>

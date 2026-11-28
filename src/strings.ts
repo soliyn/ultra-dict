@@ -7,6 +7,7 @@ export const strings = {
   resultsLabel: "Matching headwords",
   loadingRow: "…",
   noMatches: "No matches",
+  didYouMean: "Did you mean:",
   emptyLibrary: "No dictionaries yet",
   searchFailed: (message: string) => `Search failed: ${message}`,
   matchCount: (count: number) =>
@@ -28,6 +29,7 @@ export const strings = {
   addFailed: (message: string) => `Couldn't add the dictionary: ${message}`,
   dismiss: "Dismiss",
   noArticle: "No dictionary has this word.",
+  seeAlso: "See also:",
   redirect: (from: string, to: string) => `${from} → ${to}`,
   back: "Back",
   backHint: (shortcut: string) => `Back to the previous word (${shortcut})`,

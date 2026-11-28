@@ -70,7 +70,7 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
           const sections = prev.article.sections.map((s) =>
             s.dictionaryId === info.id ? { ...s, allowScripts: info.allowScripts } : s,
           );
-          return { ...prev, article: { sections } };
+          return { ...prev, article: { ...prev.article, sections } };
         }),
       )
       .catch((e) => setSettingError(strings.settingFailed(String(e))));
@@ -90,6 +90,20 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
       <h1 className="article-headword">
         {commonRedirect === null ? shownHeadword : strings.redirect(shownHeadword, commonRedirect)}
       </h1>
+      {loaded !== null && "article" in loaded && loaded.article.seeAlso.length > 0 && (
+        <div className="see-also">
+          <span>{strings.seeAlso}</span>
+          <ul className="word-links">
+            {loaded.article.seeAlso.map((word) => (
+              <li key={word}>
+                <button className="word-link" onClick={() => onOpenEntry(word)}>
+                  {word}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {settingError !== null && <p className="article-error">{settingError}</p>}
       {loaded === null ? null : "error" in loaded ? (
         <p className="article-error">{strings.articleFailed(loaded.error)}</p>

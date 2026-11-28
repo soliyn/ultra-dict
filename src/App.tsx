@@ -117,6 +117,11 @@ export default function App() {
     leaveResults();
     open(word);
   };
+  // A "did you mean" suggestion: search for it, and show it.
+  const openSuggestion = (word: string) => {
+    setQuery(word);
+    openEntry(word);
+  };
   const goBack = () => {
     if (!history.canGoBack) return;
     leaveResults();
@@ -208,6 +213,7 @@ export default function App() {
           resultKey={resultKey}
           selectedIndex={selectedIndex}
           onSelect={select}
+          onSuggestion={openSuggestion}
         />
         <div className="status">
           {results.totalCount ? strings.matchCount(results.totalCount) : " "}
