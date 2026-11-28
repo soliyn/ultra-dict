@@ -345,7 +345,78 @@ fn search_on_an_empty_library_is_empty() {
     assert_eq!(library.search("", 0, 10).unwrap().total_count, 0);
 }
 
+#[test]
+fn search_without_matches_suggests_close_headwords() {
+    let (_dir, library) = basic_library();
+    let suggestions = |query| {
+        let page = library.search(query, 0, 50).unwrap();
+        assert_eq!(page.total_count, 0, "{query:?}");
+        page.suggestions
+    };
+    assert_eq!(suggestions("helo"), ["hello"], "a missing letter");
+    assert_eq!(suggestions("bnak"), ["bank"], "swapped letters");
+    assert_eq!(suggestions("Hallo"), ["hello"], "a wrong letter, in another case");
+    // Spellings that fold alike are each offered.
+    assert_eq!(suggestions("polsih"), ["Polish", "polish"]);
+    assert_eq!(suggestions("resumee"), ["resume", "résumé"]);
+    // Closest first, then in index order.
+    assert_eq!(suggestions("chian1"), ["chain1", "chain0", "chain2", "chain3", "chain4", "chain5", "chain6"]);
+}
+
+#[test]
+fn suggestions_stay_close_and_share_the_first_letter() {
+    let (_dir, library) = basic_library();
+    let suggestions = |query| library.search(query, 0, 50).unwrap().suggestions;
+    assert_eq!(suggestions("zzz"), [] as [&str; 0], "nothing like it");
+    assert_eq!(suggestions("hxyzw"), [] as [&str; 0], "too many edits from hello");
+    assert_eq!(suggestions("ello"), [] as [&str; 0], "the first letter is missing");
+    assert_eq!(suggestions("q"), [] as [&str; 0], "a single letter has no shorter prefix");
+}
+
+#[test]
+fn suggestions_come_only_when_nothing_matches() {
+    let (_dir, library) = basic_library();
+    for query in ["", "hel", "hello", "Polish"] {
+        assert_eq!(library.search(query, 0, 50).unwrap().suggestions, [] as [&str; 0], "{query:?}");
+    }
+}
+
+#[test]
+fn suggestions_skip_disabled_dictionaries() {
+    let (_dir, mut library) = new_library();
+    let basic = add(&mut library, "basic/basic.mdx");
+    add(&mut library, "untitled/untitled.mdx");
+    assert_eq!(library.search("namless", 0, 50).unwrap().suggestions, ["nameless"]);
+    library.set_enabled(basic.id, false).unwrap();
+    assert_eq!(library.search("helo", 0, 50).unwrap().suggestions, [] as [&str; 0]);
+}
+
 // --- articles -------------------------------------------------------------
+
+fn no_article() -> Article {
+    Article { sections: vec![], see_also: vec![] }
+}
+
+#[test]
+fn article_lists_the_other_spellings_as_see_also() {
+    let (_dir, library) = basic_library();
+    assert_eq!(library.article("resume").unwrap().see_also, ["résumé"]);
+    assert_eq!(library.article("résumé").unwrap().see_also, ["resume"]);
+    assert_eq!(library.article("Polish").unwrap().see_also, ["polish"]);
+    assert_eq!(library.article("go").unwrap().see_also, [] as [&str; 0]);
+    // A spelling no dictionary has still leads to the ones it has.
+    assert_eq!(library.article("POLISH").unwrap().see_also, ["Polish", "polish"]);
+    assert_eq!(library.article("Resume").unwrap().see_also, ["resume", "résumé"]);
+}
+
+#[test]
+fn see_also_lists_each_spelling_once_and_skips_disabled_dictionaries() {
+    let (_dir, mut library, first, second) = two_basic_dictionaries();
+    assert_eq!(library.article("resume").unwrap().see_also, ["résumé"]);
+    library.set_enabled(first.id, false).unwrap();
+    library.set_enabled(second.id, false).unwrap();
+    assert_eq!(library.article("resume").unwrap().see_also, [] as [&str; 0]);
+}
 
 /// The entries of the only section of `headword`'s article.
 fn entries(library: &Library, headword: &str) -> Vec<String> {
@@ -394,15 +465,15 @@ fn article_matches_the_exact_spelling_only() {
     assert!(entries(&library, "polish")[0].contains("smooth and shiny"));
     assert!(entries(&library, "résumé")[0].contains("summary"));
     assert!(entries(&library, "resume")[0].contains("begin again"));
-    assert_eq!(library.article("POLISH").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("POLISH").unwrap().sections, []);
 }
 
 #[test]
 fn unknown_headword_gives_an_empty_article() {
     let (_dir, library) = basic_library();
-    assert_eq!(library.article("nope").unwrap(), Article { sections: vec![] });
-    assert_eq!(library.article("").unwrap(), Article { sections: vec![] });
-    assert_eq!(library.article("ban").unwrap(), Article { sections: vec![] }, "not a prefix match");
+    assert_eq!(library.article("nope").unwrap(), no_article());
+    assert_eq!(library.article("").unwrap(), no_article());
+    assert_eq!(library.article("ban").unwrap(), no_article(), "not a prefix match");
 }
 
 // --- redirects ------------------------------------------------------------
@@ -499,7 +570,7 @@ fn unreadable_dictionary_reports_an_error_in_its_section() {
 fn failed_dictionaries_contribute_no_sections() {
     let (_dir, mut library) = new_library();
     add(&mut library, "damaged/damaged.mdx");
-    assert_eq!(library.article("alpha").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("alpha").unwrap(), no_article());
 }
 
 // --- resources ------------------------------------------------------------
@@ -793,7 +864,7 @@ fn disabled_dictionaries_drop_out_of_search_and_articles() {
     assert_eq!(updated, DictionaryInfo { enabled: false, ..basic.clone() });
     assert_eq!(search_all(&library, "go"), [] as [&str; 0]);
     assert_eq!(search_all(&library, ""), ["nameless"]);
-    assert_eq!(library.article("go").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("go").unwrap(), no_article());
     assert_eq!(section_ids(&library, "nameless"), [untitled.id]);
 
     assert!(library.set_enabled(basic.id, true).unwrap().enabled);
@@ -946,7 +1017,7 @@ fn removing_a_dictionary_takes_it_out_of_everything() {
 
     library.remove(second.id).unwrap();
     assert_eq!(search_all(&library, ""), ["nameless"]);
-    assert_eq!(library.article("bank").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("bank").unwrap(), no_article());
 }
 
 #[test]
@@ -1310,7 +1381,7 @@ fn a_new_dictionary_waits_for_the_indexer() {
     assert_eq!(added.title, "basic", "the file name until indexed");
     assert_eq!((added.headword_count, added.file), (0, None));
     assert_eq!(library.search("", 0, 10).unwrap().total_count, 0);
-    assert_eq!(library.article("go").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("go").unwrap(), no_article());
     assert_eq!(library.resource(added.id, "basic.css").unwrap(), None);
 
     let mut indexer = library.indexer().unwrap();
@@ -1393,7 +1464,7 @@ fn cancelling_a_run_under_way_keeps_nothing() {
     let info = current(&library, id);
     assert_eq!((info.status, info.headword_count), (Status::NeedsReindex, 0));
     assert_eq!(library.search("", 0, 10).unwrap().total_count, 0);
-    assert_eq!(library.article("bank").unwrap(), Article { sections: vec![] });
+    assert_eq!(library.article("bank").unwrap(), no_article());
     assert_eq!(indexer.index_next(go_on).unwrap(), None, "not picked up again");
 
     assert_eq!(library.reindex(id).unwrap().status, Status::Indexing);

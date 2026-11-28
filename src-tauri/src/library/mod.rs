@@ -8,6 +8,7 @@
 mod fold;
 mod indexer;
 mod resource;
+mod suggest;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -378,6 +379,9 @@ impl Library {
     /// case- and diacritic-insensitive order; spellings that fold alike are
     /// ordered by code point (`Polish` before `polish`). An empty query
     /// matches everything, paging through the whole index from the start.
+    ///
+    /// When nothing matches, the page offers "did you mean" suggestions
+    /// instead: see [`SearchPage::suggestions`].
     pub fn search(
         &self,
         query: &str,
@@ -435,10 +439,63 @@ impl Library {
             items.push(row?);
         }
 
-        Ok(SearchPage {
-            items,
-            total_count: rest_count as u64 + u64::from(exact),
-        })
+        let total_count = rest_count as u64 + u64::from(exact);
+        let suggestions = if total_count == 0 && !folded.is_empty() {
+            self.suggestions(&folded)?
+        } else {
+            Vec::new()
+        };
+        Ok(SearchPage { items, total_count, suggestions })
+    }
+
+    /// Searchable headwords close to `folded`, a folded query nothing
+    /// matches, closest first.
+    ///
+    /// Candidates share a prefix with the query: the shortest prefix (one
+    /// character shorter than the query at most, one character at least)
+    /// that leaves no more than [`SUGGESTION_CANDIDATES`] spellings, so the
+    /// scan stays short in a dictionary of millions of headwords. A typo in
+    /// the first character therefore finds nothing. Of those, the spellings
+    /// within [`suggest::max_distance`] edits of the query are kept, nearest
+    /// first, then in index order.
+    fn suggestions(&self, folded: &str) -> Result<Vec<String>, LibraryError> {
+        let query: Vec<char> = folded.chars().collect();
+        let mut stmt = self.db.prepare_cached(&format!(
+            "SELECT h.folded, h.headword FROM headwords h
+             WHERE h.folded >= ?1 AND h.folded < ?2 AND {SEARCHABLE}
+             GROUP BY h.folded, h.headword ORDER BY h.folded, h.headword LIMIT ?3"
+        ))?;
+        // Widen the prefix one character at a time, while the candidates fit.
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        for len in (1..query.len()).rev() {
+            let prefix: String = query[..len].iter().collect();
+            let upper = format!("{prefix}\u{10FFFF}");
+            let rows = stmt.query_map(
+                params![prefix, upper, to_sql_int(SUGGESTION_CANDIDATES + 1)],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            let mut found = rows.collect::<Result<Vec<_>, _>>()?;
+            if found.len() > SUGGESTION_CANDIDATES {
+                // Too many: keep the narrower prefix's, if it had any.
+                if candidates.is_empty() {
+                    found.truncate(SUGGESTION_CANDIDATES);
+                    candidates = found;
+                }
+                break;
+            }
+            candidates = found;
+        }
+
+        let max = suggest::max_distance(query.len());
+        let mut close: Vec<(usize, String, String)> = candidates
+            .into_iter()
+            .filter_map(|(key, spelling)| {
+                suggest::distance(&query, &key, max).map(|d| (d, key, spelling))
+            })
+            .collect();
+        close.sort();
+        close.truncate(MAX_SUGGESTIONS);
+        Ok(close.into_iter().map(|(_, _, spelling)| spelling).collect())
     }
 
     /// Every entry for exactly `headword` (case and diacritics significant),
@@ -451,6 +508,9 @@ impl Library {
     /// also shows entries of the headword's own. A redirect that loops, goes on too long or leads nowhere is
     /// left out, and a section left with nothing says why. A headword no
     /// dictionary has gives an article with no sections.
+    ///
+    /// The article also lists the other spellings that fold like `headword`
+    /// (`résumé` for `resume`), whether or not it has sections itself.
     pub fn article(&self, headword: &str) -> Result<Article, LibraryError> {
         let mut stmt = self.db.prepare_cached(
             "SELECT d.id, COALESCE(d.user_title, d.title), d.path, d.allow_scripts, h.locator
@@ -505,7 +565,19 @@ impl Library {
                 entries,
             });
         }
-        Ok(Article { sections })
+        Ok(Article { sections, see_also: self.see_also(headword)? })
+    }
+
+    /// Every searchable spelling that folds like `headword`, except
+    /// `headword` itself, in search order.
+    fn see_also(&self, headword: &str) -> Result<Vec<String>, LibraryError> {
+        let mut stmt = self.db.prepare_cached(&format!(
+            "SELECT h.headword FROM headwords h
+             WHERE h.folded = ?1 AND h.headword <> ?2 AND {SEARCHABLE}
+             GROUP BY h.headword ORDER BY h.headword"
+        ))?;
+        let rows = stmt.query_map(params![fold(headword), headword], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Reads `headword`'s entries at `locators` from dictionary `id`,
@@ -874,6 +946,9 @@ fn to_sql_int(n: usize) -> i64 {
 pub struct Article {
     /// One per dictionary that has the headword, in library order.
     pub sections: Vec<ArticleSection>,
+    /// The other spellings of the headword that differ only in case or
+    /// diacritics ("see also"), in search order.
+    pub see_also: Vec<String>,
 }
 
 /// How many redirects in a row an article follows before giving up (the
@@ -943,7 +1018,17 @@ pub struct SearchPage {
     pub items: Vec<String>,
     /// Number of matching headwords across all pages.
     pub total_count: u64,
+    /// "Did you mean": when nothing matches, headwords a few typing
+    /// mistakes from the query, closest first (at most [`MAX_SUGGESTIONS`]).
+    /// Empty whenever something matches.
+    pub suggestions: Vec<String>,
 }
+
+/// The most "did you mean" suggestions a search offers.
+pub const MAX_SUGGESTIONS: usize = 8;
+
+/// The most headword spellings a search scans for suggestions.
+const SUGGESTION_CANDIDATES: usize = 2000;
 
 const SELECT_INFO: &str = "
     SELECT d.id, d.path, COALESCE(d.user_title, d.title), d.title, d.position, d.enabled,

@@ -332,6 +332,8 @@ impl From<library::FolderScan> for FolderScan {
 pub struct SearchPage {
     pub items: Vec<String>,
     pub total_count: u64,
+    /// "Did you mean": close headwords when nothing matches.
+    pub suggestions: Vec<String>,
 }
 
 impl From<library::SearchPage> for SearchPage {
@@ -339,6 +341,7 @@ impl From<library::SearchPage> for SearchPage {
         Self {
             items: page.items,
             total_count: page.total_count,
+            suggestions: page.suggestions,
         }
     }
 }
@@ -348,6 +351,8 @@ impl From<library::SearchPage> for SearchPage {
 #[serde(rename_all = "camelCase")]
 pub struct Article {
     pub sections: Vec<ArticleSection>,
+    /// Other spellings of the headword differing only in case or diacritics.
+    pub see_also: Vec<String>,
 }
 
 /// One dictionary's part of an [`Article`]: either `entries` (raw HTML, in
@@ -386,6 +391,6 @@ impl From<library::Article> for Article {
                 }
             })
             .collect();
-        Self { sections }
+        Self { sections, see_also: article.see_also }
     }
 }

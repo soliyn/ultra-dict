@@ -59,6 +59,8 @@ export interface FolderScan {
 export interface SearchPage {
   items: string[];
   totalCount: number;
+  /** "Did you mean": close headwords, closest first, when nothing matches. */
+  suggestions: string[];
 }
 
 export interface ArticleSection {
@@ -78,6 +80,8 @@ export interface ArticleSection {
 
 export interface Article {
   sections: ArticleSection[];
+  /** Other spellings of the headword differing only in case or diacritics. */
+  seeAlso: string[];
 }
 
 // Each call rejects with a readable message string when the library fails.
