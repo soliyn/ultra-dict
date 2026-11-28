@@ -3,5 +3,28 @@
 	"identifier": "default",
 	"description": "Capability for the main window",
 	"windows": ["main"],
-	"permissions": ["core:default", "dialog:allow-open"]
+	"permissions": [
+		"core:default",
+		"dialog:allow-open",
+		"allow-add-file",
+		"allow-add-folder",
+		"allow-rescan-folder",
+		"allow-reindex-dictionary",
+		"allow-cancel-indexing",
+		"allow-relocate-dictionary",
+		"allow-folders",
+		"allow-remove-folder",
+		"allow-search",
+		"allow-article",
+		"allow-record-lookup",
+		"allow-recent-lookups",
+		"allow-clear-history",
+		"allow-set-allow-scripts",
+		"allow-pop-out",
+		"allow-dictionaries",
+		"allow-set-enabled",
+		"allow-rename-dictionary",
+		"allow-move-dictionary",
+		"allow-remove-dictionary"
+	]
 }

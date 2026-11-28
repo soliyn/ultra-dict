@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
 use crate::{SharedLibrary, lock_library};
@@ -165,6 +165,16 @@ pub async fn set_allow_scripts(
 ) -> Result<DictionaryInfo, String> {
     let id = DictionaryId::from_raw(dictionary_id);
     with_library(&library, |lib| lib.set_allow_scripts(id, allow)).map(DictionaryInfo::from)
+}
+
+/// Opens `headword`'s article in a window of its own (a pop-out). Async so
+/// it runs off the main thread: creating a window from a synchronous
+/// command deadlocks on Windows.
+#[tauri::command]
+pub async fn pop_out<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
+    crate::popout::open(&app, &headword)
+        .map(|_| ())
+        .map_err(|e| format!("cannot open a window: {e}"))
 }
 
 /// Every dictionary, in library order.

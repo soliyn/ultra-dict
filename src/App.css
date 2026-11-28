@@ -306,6 +306,10 @@ body,
   flex: 1;
 }
 
+.article-nav + .notice {
+  margin: 0 0 12px;
+}
+
 .placeholder {
   color: var(--fg-muted);
 }
