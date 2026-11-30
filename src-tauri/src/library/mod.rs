@@ -24,6 +24,9 @@ use crate::format::{self, Dictionary, EntryLocator, FormatError};
 use fold::fold;
 
 pub use indexer::{IndexEvent, Indexer, IndexerHandle, Progress};
+// What a file declares about itself, as `DictionaryDetails` reports it. Plain
+// data, so it is shared rather than copied into types of the library's own.
+pub use crate::format::{Encryption, FileDetails};
 
 /// Schema version written to `PRAGMA user_version`.
 const SCHEMA_VERSION: i64 = 5;
@@ -692,6 +695,45 @@ impl Library {
         Ok(found)
     }
 
+    /// Everything known about dictionary `id`, for its information: the
+    /// library's record, the files on disk now, and what the main file
+    /// declares, read from it (from the reader already open, if any).
+    ///
+    /// A file that can't be opened (missing, unreadable, unsupported) isn't
+    /// an error: `declared` is `None` and `unreadable` says why. `Err` means
+    /// the database failed or `id` is unknown.
+    pub fn details(&self, id: DictionaryId) -> Result<DictionaryDetails, LibraryError> {
+        let info = self.get(id)?;
+        let file = FileStamp::read(&info.path);
+        let opened = match (&info.status, file) {
+            (Status::Missing, _) | (_, None) => Err("file not found".to_owned()),
+            _ => self.reader(id, &info.path).map_err(|e| e.to_string()),
+        };
+        let (description, declared, companions, unreadable) = match opened {
+            Ok(dict) => {
+                let metadata = dict.metadata();
+                let companions = dict
+                    .companion_files()
+                    .into_iter()
+                    .map(|path| CompanionFile {
+                        size: fs::metadata(&path).ok().map(|m| m.len()),
+                        path,
+                    })
+                    .collect();
+                (metadata.description.clone(), Some(metadata.details.clone()), companions, None)
+            }
+            Err(why) => (None, None, Vec::new(), Some(why)),
+        };
+        Ok(DictionaryDetails {
+            info,
+            file,
+            description,
+            declared,
+            companions,
+            unreadable,
+        })
+    }
+
     /// Lets dictionary `id`'s own JavaScript run in its articles, or stops it.
     /// New dictionaries start with scripts off.
     pub fn set_allow_scripts(
@@ -1201,6 +1243,32 @@ impl DictionaryInfo {
             headword_count: row.get::<_, i64>(11)? as u64,
         })
     }
+}
+
+/// Everything known about one dictionary: see [`Library::details`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DictionaryDetails {
+    pub info: DictionaryInfo,
+    /// The main file's size and modification time now (`None` if it can't
+    /// be read).
+    pub file: Option<FileStamp>,
+    /// The description the file gives (may contain HTML).
+    pub description: Option<String>,
+    /// What the file declares about itself (`None` if it couldn't be opened).
+    pub declared: Option<FileDetails>,
+    /// The other files the dictionary reads (MDict `.mdd` volumes), in the
+    /// order it reads them.
+    pub companions: Vec<CompanionFile>,
+    /// Why the file couldn't be opened, if it couldn't.
+    pub unreadable: Option<String>,
+}
+
+/// A file a dictionary reads besides its main one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionFile {
+    pub path: PathBuf,
+    /// Its size now (`None` if it can't be read).
+    pub size: Option<u64>,
 }
 
 /// Where a dictionary stands.

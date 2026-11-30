@@ -23,6 +23,7 @@
 		"allow-set-allow-scripts",
 		"allow-pop-out",
 		"allow-dictionaries",
+		"allow-dictionary-details",
 		"allow-set-enabled",
 		"allow-rename-dictionary",
 		"allow-move-dictionary",

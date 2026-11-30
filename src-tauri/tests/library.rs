@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use ultra_dict_lib::library::{
-    Article, ArticleSection, DictionaryId, DictionaryInfo, FolderId, FolderScan, IndexEvent, Library, MAX_HISTORY,
+    Article, ArticleSection, CompanionFile, DictionaryId, DictionaryInfo, FolderId, FolderScan, IndexEvent, Library, MAX_HISTORY,
     Progress, Resource, Status,
 };
 
@@ -1740,6 +1740,46 @@ fn a_file_with_only_a_new_modification_time_counts_as_changed() {
     assert_eq!(changed.iter().map(|d| d.id).collect::<Vec<_>>(), [basic.id]);
     index_all(&library);
     assert_eq!(current(&library, basic.id).headword_count, basic.headword_count);
+}
+
+#[test]
+fn details_report_the_files_and_what_they_declare() {
+    let (_dir, mut library) = new_library();
+    let multi = add(&mut library, "multivolume/multi.mdx");
+    let details = library.details(multi.id).unwrap();
+    assert_eq!(details.info, multi);
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.file.map(|f| f.size), Some(fs::metadata(&multi.path).unwrap().len()));
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "MDict 2.0");
+    let volume = |name: &str| {
+        let path = multi.path.with_file_name(name);
+        CompanionFile { size: Some(fs::metadata(&path).unwrap().len()), path }
+    };
+    assert_eq!(details.companions, [volume("multi.mdd"), volume("multi.1.mdd")]);
+
+    let basic = add(&mut library, "basic/basic.mdx");
+    let details = library.details(basic.id).unwrap();
+    assert_eq!(details.description.as_deref(), Some("Fixture for ultra-dict automated tests."));
+
+    let unknown = library.details(DictionaryId::from_raw(999)).unwrap_err();
+    assert_eq!(unknown.to_string(), "no dictionary with id 999 in the library");
+}
+
+#[test]
+fn details_of_a_missing_file_are_the_library_s_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut library, basic) = library_with_a_copy(dir.path());
+    fs::remove_file(&basic.path).unwrap();
+    library.check_files().unwrap();
+
+    let details = library.details(basic.id).unwrap();
+    assert_eq!(details.info.status, Status::Missing);
+    assert_eq!(details.file, None);
+    assert_eq!(details.declared, None);
+    assert_eq!(details.description, None);
+    assert_eq!(details.companions, []);
+    assert_eq!(details.unreadable.as_deref(), Some("file not found"));
 }
 
 #[test]

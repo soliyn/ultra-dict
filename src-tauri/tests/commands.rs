@@ -354,6 +354,36 @@ fn relocate_dictionary_points_it_at_another_file() {
 }
 
 #[test]
+fn dictionary_details_reports_the_file() {
+    let app = TestApp::new();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    let details = app.invoke("dictionary_details", json!({ "dictionaryId": id })).unwrap();
+    assert_eq!(details["dictionary"]["id"], id);
+    assert!(details["fileSize"].as_u64().unwrap() > 0, "{details}");
+    assert!(details["fileModified"].as_f64().unwrap() > 0.0, "{details}");
+    assert_eq!(details["description"], "Fixture for ultra-dict automated tests.");
+    assert_eq!(
+        details["declared"],
+        json!({
+            "format": "MDict 2.0",
+            "requiredVersion": "2.0",
+            "created": null,
+            "encoding": "UTF-8",
+            "contentFormat": null,
+            "caseSensitiveKeys": false,
+            "encryption": "none",
+            "hasStylesheet": false,
+            "other": [["StripKey", "No"]],
+        })
+    );
+    assert_eq!(details["companions"].as_array().unwrap().len(), 1);
+    assert_eq!(details["unreadable"], Value::Null);
+
+    let error = app.invoke("dictionary_details", json!({ "dictionaryId": 999 })).unwrap_err();
+    assert_eq!(error, "no dictionary with id 999 in the library");
+}
+
+#[test]
 fn history_commands() {
     let app = TestApp::new();
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
@@ -405,6 +435,7 @@ fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
         ("search", json!({ "query": "h", "offset": 0, "limit": 10 })),
         ("record_lookup", json!({ "headword": "hello" })),
         ("pop_out", json!({ "headword": "hello" })),
+        ("dictionary_details", json!({ "dictionaryId": id })),
     ] {
         let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
         assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");

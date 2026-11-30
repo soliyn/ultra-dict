@@ -183,6 +183,18 @@ pub async fn dictionaries(library: State<'_, SharedLibrary>) -> Result<Vec<Dicti
     with_library(&library, |lib| lib.dictionaries()).map(list)
 }
 
+/// Everything known about one dictionary, for its information panel. Reads
+/// what its file declares; a file that can't be read is reported in the
+/// result (`unreadable`), not as a rejection.
+#[tauri::command]
+pub async fn dictionary_details(
+    library: State<'_, SharedLibrary>,
+    dictionary_id: i64,
+) -> Result<DictionaryDetails, String> {
+    let id = DictionaryId::from_raw(dictionary_id);
+    with_library(&library, |lib| lib.details(id)).map(DictionaryDetails::from)
+}
+
 /// Includes a dictionary in search and articles, or leaves it out.
 #[tauri::command]
 pub async fn set_enabled(
@@ -243,6 +255,89 @@ fn with_library<T>(
 ) -> Result<T, String> {
     let mut library = lock_library(library);
     call(&mut library).map_err(|e| e.to_string())
+}
+
+/// Everything known about one dictionary: see `Library::details`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryDetails {
+    pub dictionary: DictionaryInfo,
+    /// The main file's size in bytes now (absent if it can't be read).
+    pub file_size: Option<u64>,
+    /// Its modification time now, in milliseconds since the Unix epoch.
+    pub file_modified: Option<f64>,
+    /// The description the file gives (may contain HTML).
+    pub description: Option<String>,
+    /// What the file declares (absent if it couldn't be opened).
+    pub declared: Option<DeclaredDetails>,
+    /// The other files the dictionary reads, in order.
+    pub companions: Vec<CompanionFile>,
+    /// Why the file couldn't be opened, if it couldn't.
+    pub unreadable: Option<String>,
+}
+
+/// What a dictionary file declares about itself.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclaredDetails {
+    /// Format and version, e.g. `"MDict 2.0"`.
+    pub format: String,
+    pub required_version: Option<String>,
+    /// As the file writes it.
+    pub created: Option<String>,
+    pub encoding: Option<String>,
+    pub content_format: Option<String>,
+    pub case_sensitive_keys: bool,
+    /// `"none"`, `"index"` (headword index only) or `"needsKey"`.
+    pub encryption: &'static str,
+    pub has_stylesheet: bool,
+    /// The file's other declared properties, `[name, value]`, as written.
+    pub other: Vec<(String, String)>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionFile {
+    pub path: String,
+    pub size: Option<u64>,
+}
+
+impl From<library::DictionaryDetails> for DictionaryDetails {
+    fn from(details: library::DictionaryDetails) -> Self {
+        Self {
+            dictionary: details.info.into(),
+            file_size: details.file.map(|f| f.size),
+            file_modified: details.file.and_then(|f| {
+                let since = f.modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+                Some(since.as_millis() as f64)
+            }),
+            description: details.description,
+            declared: details.declared.map(|d| DeclaredDetails {
+                format: d.format,
+                required_version: d.required_version,
+                created: d.created,
+                encoding: d.encoding,
+                content_format: d.content_format,
+                case_sensitive_keys: d.case_sensitive_keys,
+                encryption: match d.encryption {
+                    library::Encryption::None => "none",
+                    library::Encryption::Index => "index",
+                    library::Encryption::NeedsKey => "needsKey",
+                },
+                has_stylesheet: d.has_stylesheet,
+                other: d.other,
+            }),
+            companions: details
+                .companions
+                .into_iter()
+                .map(|c| CompanionFile {
+                    path: c.path.to_string_lossy().into_owned(),
+                    size: c.size,
+                })
+                .collect(),
+            unreadable: details.unreadable,
+        }
+    }
 }
 
 /// A dictionary in the library.

@@ -2,7 +2,9 @@
 // Rendered only while open; the rest of the window is inert behind it.
 //
 // It opens with focus on the element marked `data-autofocus`, if any (React's
-// `autoFocus` runs before the dialog is shown, which moves focus again).
+// `autoFocus` runs before the dialog is shown, which moves focus again), and
+// gives focus back to where it was when it closes. Dialogs may stack: one
+// opened from inside another is rendered inside it.
 //
 // Esc, the × button and a click on the backdrop close it. A control inside
 // that handles Esc itself (cancelling a rename, say) calls `preventDefault`
@@ -38,16 +40,31 @@ export function Dialog({ title, className, resizable, onClose, children }: Props
   // drag out of a text field doesn't.
   const pressedBackdrop = useRef(false);
 
+  // Where focus was before the dialog opened.
+  const before = useRef<Element | null>(null);
+
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog === null || dialog.open) return;
-    const saved = resizable && savedSizes.get(className ?? "");
-    if (saved) {
-      dialog.style.width = `${saved.width}px`;
-      dialog.style.height = `${saved.height}px`;
+    if (dialog === null) return;
+    // (React's development double-run finds it open already.)
+    if (!dialog.open) {
+      before.current = document.activeElement;
+      const saved = resizable && savedSizes.get(className ?? "");
+      if (saved) {
+        dialog.style.width = `${saved.width}px`;
+        dialog.style.height = `${saved.height}px`;
+      }
+      dialog.showModal();
+      dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => {
+      // Once the dialog has gone; while it is open, the rest is inert.
+      const target = before.current;
+      if (target instanceof HTMLElement && target.isConnected) target.focus();
+      // What had focus went with this dialog (a removed item's button, say):
+      // the dialog under this one takes it, so Esc still reaches it.
+      else Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).pop()?.focus();
+    };
     // Shown once, at the size it opened with (later resizes set it directly).
   }, []);
 
@@ -81,6 +98,7 @@ export function Dialog({ title, className, resizable, onClose, children }: Props
       ref={ref}
       className={"dialog" + (className ? " " + className : "")}
       aria-labelledby={titleId}
+      tabIndex={-1}
       // Esc is handled below, after the controls inside had their say.
       onCancel={(e) => e.preventDefault()}
       // Closed some other way (the webview's own close request).

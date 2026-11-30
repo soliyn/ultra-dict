@@ -10,7 +10,7 @@
 mod mdict;
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A compiled-in dictionary format.
 pub trait Format: Sync {
@@ -29,8 +29,15 @@ pub trait Format: Sync {
 
 /// An opened dictionary file.
 pub trait Dictionary: Send + Sync {
-    /// Title and description.
+    /// Title, description, and what else the file declares about itself.
     fn metadata(&self) -> &Metadata;
+
+    /// The files besides the main one that this dictionary reads, in the
+    /// order it reads them (MDict `.mdd` volumes). Formats without any keep
+    /// the default.
+    fn companion_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 
     /// Number of headwords [`Dictionary::headwords`] will yield, for
     /// progress reporting. May be an estimate for formats that don't know.
@@ -96,6 +103,45 @@ pub struct Metadata {
     pub title: String,
     /// Description as the dictionary provides it (may contain HTML).
     pub description: Option<String>,
+    /// What else the file declares about itself.
+    pub details: FileDetails,
+}
+
+/// What a dictionary file declares about itself beyond its title and
+/// description, for the dictionary's information. `None` where the file
+/// declares nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileDetails {
+    /// The format and the version of it the file was written in, e.g.
+    /// `"MDict 2.0"`.
+    pub format: String,
+    /// The oldest reader version the file asks for.
+    pub required_version: Option<String>,
+    /// When the file was made, as it writes it (not necessarily a date).
+    pub created: Option<String>,
+    /// The text encoding it declares, e.g. `"UTF-8"`.
+    pub encoding: Option<String>,
+    /// How its entries are written, as it declares it, e.g. `"Html"`.
+    pub content_format: Option<String>,
+    /// Whether looking a headword up tells upper from lower case.
+    pub case_sensitive_keys: bool,
+    pub encryption: Encryption,
+    /// Whether the file carries a stylesheet for its entries.
+    pub has_stylesheet: bool,
+    /// Its other declared properties, by name, as written. Never secrets
+    /// such as a registration code.
+    pub other: Vec<(String, String)>,
+}
+
+/// How much of a dictionary file is encrypted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Encryption {
+    #[default]
+    None,
+    /// Only the headword index, which readers decrypt without a key.
+    Index,
+    /// Content that only the user's registration key unlocks.
+    NeedsKey,
 }
 
 /// A headword and where its entry lives.

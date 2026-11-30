@@ -555,22 +555,6 @@ body,
   border-bottom: 1px solid var(--border);
 }
 
-.library-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.library-name {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-row.disabled .library-name {
-  color: var(--fg-muted);
-}
-
 .library-status {
   font-size: 0.8rem;
   color: var(--fg-muted);
@@ -579,11 +563,6 @@ body,
 
 .library-status.error {
   color: var(--error-fg);
-}
-
-.library-rename {
-  display: flex;
-  gap: 6px;
 }
 
 .library > .notice {
@@ -622,6 +601,10 @@ body,
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.3);
+}
+
+.dialog:focus {
+  outline: none;
 }
 
 .dialog::backdrop {
@@ -782,15 +765,277 @@ body,
 
 .settings-page {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: auto;
   padding: 12px 20px 16px;
+}
+
+/* --- the Dictionaries page (DictionariesPage.tsx) ---------------------- */
+
+/* The list and the panel scroll on their own, so the page doesn't. */
+.settings-page > .dictionaries-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dictionaries-split {
+  flex: 1;
+  display: flex;
+  gap: 16px;
+  min-height: 0;
+}
+
+.dictionary-list {
+  flex: none;
+  width: 240px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.dictionary-list.dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.dictionary-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: default;
+}
+
+.dictionary-item:hover {
+  background: var(--row-hover);
+}
+
+.dictionary-item.selected {
+  color: var(--selected-fg);
+  background: var(--selected-bg);
+}
+
+.dictionary-item:focus {
+  outline: none;
+}
+
+.dictionary-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.dictionary-item.disabled .dictionary-item-name {
+  opacity: 0.55;
+}
+
+.dictionary-item.dragged {
+  opacity: 0.5;
+}
+
+/* Where the dragged dictionary would land. */
+.dictionary-item.drop-before::before,
+.dictionary-item.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--focus);
+  border-radius: 1px;
+}
+
+.dictionary-item.drop-before::before {
+  top: -1px;
+}
+
+.dictionary-item.drop-after::after {
+  bottom: -1px;
+}
+
+.dictionary-grip {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  color: var(--fg-muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.dictionary-item.selected .dictionary-grip {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.dictionary-list.dragging .dictionary-grip {
+  cursor: grabbing;
+}
+
+.dictionary-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dictionary-item-mark {
+  flex: none;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.dictionary-item-mark.warning {
+  color: var(--error-fg);
+  opacity: 1;
+}
+
+.dictionary-item.selected .dictionary-item-mark.warning {
+  color: inherit;
+}
+
+.dictionary-panel {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.dictionary-panel-title {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dictionary-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.dictionary-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.dictionary-information-title {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.dictionary-information-subtitle {
+  margin: 16px 0 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.info-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* Each row's label and value take the grid's two columns. */
+.info-row {
+  display: contents;
+}
+
+.info-row dt {
+  color: var(--fg-muted);
+}
+
+.info-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.info-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.info-muted {
+  color: var(--fg-muted);
+}
+
+.info-other {
+  margin-top: 16px;
+  font-size: 0.9rem;
+}
+
+.info-other summary {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: pointer;
 }
 
 .settings-page-title {
   margin: 0 0 12px;
   font-size: 1.1rem;
   font-weight: 600;
+}
+
+/* Small dialogs over another one: Rename, Remove. */
+.small-dialog {
+  width: min(420px, 80vw);
+}
+
+.dialog-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 20px 16px;
+}
+
+.dialog-message {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.dialog-content .article-error {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .about-dialog {

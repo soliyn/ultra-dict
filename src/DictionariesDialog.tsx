@@ -11,7 +11,8 @@
 
 import { KeyboardEvent, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
-import { DictionariesPage, FilesPage, useLibrary } from "./LibraryPages";
+import { DictionariesPage } from "./DictionariesPage";
+import { FilesPage, useLibrary } from "./LibraryPages";
 import { strings } from "./strings";
 import { TreeNode, TreeView, focusTree } from "./TreeView";
 
@@ -107,7 +108,8 @@ export function DictionariesDialog({ libraryVersion, onChanged, onClose, page, o
     <Dialog
       title={strings.dictionaries}
       className="dictionaries-dialog"
-      resizable={{ minWidth: 560, minHeight: 360 }}
+      // Room for the tree, the dictionary list and the selected one's panel.
+      resizable={{ minWidth: 760, minHeight: 400 }}
       onClose={onClose}
     >
       <div className="settings-layout">

@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "set_allow_scripts",
     "pop_out",
     "dictionaries",
+    "dictionary_details",
     "set_enabled",
     "rename_dictionary",
     "move_dictionary",

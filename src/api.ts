@@ -151,6 +151,45 @@ export function dictionaries(): Promise<DictionaryInfo[]> {
   return invoke("dictionaries");
 }
 
+/** Everything known about one dictionary (`dictionary_details`). */
+export interface DictionaryDetails {
+  dictionary: DictionaryInfo;
+  /** The main file's size in bytes now (null if it can't be read). */
+  fileSize: number | null;
+  /** Its modification time now, in ms since the Unix epoch. */
+  fileModified: number | null;
+  /** The description the file gives (may contain HTML). */
+  description: string | null;
+  /** What the file declares (null if it couldn't be opened). */
+  declared: DeclaredDetails | null;
+  /** The other files the dictionary reads (MDict `.mdd` volumes), in order. */
+  companions: { path: string; size: number | null }[];
+  /** Why the file couldn't be opened, if it couldn't. */
+  unreadable: string | null;
+}
+
+/** What a dictionary file declares about itself. */
+export interface DeclaredDetails {
+  /** Format and version, e.g. "MDict 2.0". */
+  format: string;
+  requiredVersion: string | null;
+  /** As the file writes it. */
+  created: string | null;
+  encoding: string | null;
+  contentFormat: string | null;
+  caseSensitiveKeys: boolean;
+  /** "index": only the headword index, which needs no key. */
+  encryption: "none" | "index" | "needsKey";
+  hasStylesheet: boolean;
+  /** The file's other declared properties, [name, value], as written. */
+  other: [string, string][];
+}
+
+/** Reads what dictionary `dictionaryId`'s file declares, with the library's record. */
+export function dictionaryDetails(dictionaryId: number): Promise<DictionaryDetails> {
+  return invoke("dictionary_details", { dictionaryId });
+}
+
 export function setEnabled(dictionaryId: number, enabled: boolean): Promise<DictionaryInfo> {
   return invoke("set_enabled", { dictionaryId, enabled });
 }

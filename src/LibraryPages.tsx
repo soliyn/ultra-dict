@@ -1,16 +1,13 @@
-// The pages of the Dictionaries dialog (DictionariesDialog.tsx), over one
-// shared state (`useLibrary`):
-//
-// - Files: add files and folders, and rescan or forget the folders.
-// - Dictionaries: enable/disable, allow scripts, reorder, rename, remove,
-//   reindex, stop and re-locate the dictionaries, with indexing progress.
+// The state the Dictionaries dialog's pages share (`useLibrary`), and its
+// Files page: add files and folders, and rescan or forget the folders. The
+// Dictionaries page is DictionariesPage.tsx.
 
-import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { strings } from "./strings";
 
-interface Notice {
+export interface Notice {
   message: string;
   /** Shown as an alert; otherwise as plain information. */
   error: boolean;
@@ -66,8 +63,11 @@ export function useLibrary(libraryVersion: number, onChanged: () => void) {
 
   const listFailed = (message: string) => setListNotice({ message, error: true });
 
-  /** Runs one change to a dictionary; its result replaces the listing. False if it failed. */
-  const change = async (call: () => Promise<api.DictionaryInfo | api.DictionaryInfo[]>) => {
+  /**
+   * Runs one change to a dictionary; its result replaces the listing.
+   * Resolves to why it failed, or null.
+   */
+  const attempt = async (call: () => Promise<api.DictionaryInfo | api.DictionaryInfo[]>) => {
     setBusy(true);
     setListNotice(null);
     try {
@@ -76,13 +76,19 @@ export function useLibrary(libraryVersion: number, onChanged: () => void) {
         Array.isArray(result) ? result : (prev ?? []).map((d) => (d.id === result.id ? result : d)),
       );
       onChanged();
-      return true;
+      return null;
     } catch (e) {
-      listFailed(strings.libraryChangeFailed(String(e)));
-      return false;
+      return String(e);
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Like `attempt`, but a failure shows on the page. Resolves to whether it worked. */
+  const change = async (call: () => Promise<api.DictionaryInfo | api.DictionaryInfo[]>) => {
+    const error = await attempt(call);
+    if (error !== null) listFailed(strings.libraryChangeFailed(error));
+    return error === null;
   };
 
   /**
@@ -126,6 +132,7 @@ export function useLibrary(libraryVersion: number, onChanged: () => void) {
     progress,
     /** An add, scan or change is under way: the others wait. */
     locked: adding !== null || busy,
+    attempt,
     change,
 
     addFile: () =>
@@ -179,7 +186,7 @@ function scanNotice({ folder, added }: api.FolderScan): Notice {
   return { message: strings.scanAdded(added.length), error: false };
 }
 
-function NoticeBox({ notice, onDismiss }: { notice: Notice | null; onDismiss(): void }) {
+export function NoticeBox({ notice, onDismiss }: { notice: Notice | null; onDismiss(): void }) {
   if (notice === null) return null;
   return (
     <div className={"notice" + (notice.error ? "" : " info")} role={notice.error ? "alert" : "status"}>
@@ -236,205 +243,4 @@ export function FilesPage({ library }: { library: Library }) {
       </ul>
     </section>
   );
-}
-
-/** Dictionaries: the library's dictionaries in search order. */
-export function DictionariesPage({ library }: { library: Library }) {
-  const { change, dictionaries, locked, progress } = library;
-  const count = dictionaries?.length ?? 0;
-  return (
-    <section className="library">
-      <NoticeBox notice={library.listNotice} onDismiss={library.dismissListNotice} />
-      {dictionaries !== null && count === 0 && <p className="placeholder">{strings.noDictionariesYet}</p>}
-      <ol className="library-list">
-        {dictionaries?.map((d, index) => {
-          return (
-            <DictionaryRow
-              key={d.id}
-              dictionary={d}
-              canMoveUp={index > 0}
-              canMoveDown={index < count - 1}
-              busy={locked}
-              progress={progress.get(d.id)}
-              onEnabled={(enabled) => change(() => api.setEnabled(d.id, enabled))}
-              onAllowScripts={(allow) => change(() => api.setAllowScripts(d.id, allow))}
-              onReindex={() => change(() => api.reindexDictionary(d.id))}
-              onStopIndexing={() => change(() => api.cancelIndexing(d.id))}
-              onRelocate={() => void library.relocate(d)}
-              onMove={(step) => change(() => api.moveDictionary(d.id, index + step))}
-              onRename={(name) => change(() => api.renameDictionary(d.id, name))}
-              onRemove={() => change(() => api.removeDictionary(d.id))}
-            />
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-interface RowProps {
-  dictionary: api.DictionaryInfo;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-  busy: boolean;
-  /** The indexer's latest progress, while it is on this dictionary. */
-  progress: api.IndexingEvent | undefined;
-  onEnabled(enabled: boolean): void;
-  onAllowScripts(allow: boolean): void;
-  onReindex(): void;
-  onStopIndexing(): void;
-  onRelocate(): void;
-  /** Moves the dictionary one place up (-1) or down (1). */
-  onMove(step: -1 | 1): void;
-  /** Resolves to whether the rename succeeded. */
-  onRename(name: string): Promise<boolean>;
-  onRemove(): void;
-}
-
-function DictionaryRow(props: RowProps) {
-  const { dictionary: d, canMoveUp, canMoveDown, busy, progress, onEnabled, onReindex, onStopIndexing } = props;
-  const { onAllowScripts, onRelocate, onMove, onRename, onRemove } = props;
-  // The name being typed, while renaming.
-  const [draft, setDraft] = useState<string | null>(null);
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
-
-  const submitRename = (e: FormEvent) => {
-    e.preventDefault();
-    if (draft === null) return;
-    void onRename(draft).then((ok) => ok && setDraft(null));
-  };
-
-  const status = statusText(d, progress);
-
-  // Esc within the row cancels its rename or removal before it reaches the
-  // dialog (which it would close).
-  const cancelOnEscape = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || (draft === null && !confirmingRemove)) return;
-    e.preventDefault();
-    setDraft(null);
-    setConfirmingRemove(false);
-  };
-
-  return (
-    <li className={"library-row" + (d.enabled ? "" : " disabled")} onKeyDown={cancelOnEscape}>
-      <input
-        type="checkbox"
-        className="library-enabled"
-        checked={d.enabled}
-        disabled={busy}
-        onChange={(e) => onEnabled(e.target.checked)}
-        aria-label={strings.enabledLabel(d.title)}
-      />
-      <div className="library-info">
-        {draft === null ? (
-          <div className="library-name" title={d.title !== d.fileTitle ? strings.originalTitle(d.fileTitle) : d.path}>
-            {d.title}
-          </div>
-        ) : (
-          <form className="library-rename" onSubmit={submitRename}>
-            <input
-              className="input"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={d.fileTitle}
-              aria-label={strings.renameLabel}
-              title={strings.renameHint}
-              autoFocus
-              spellCheck={false}
-            />
-            <button className="button" type="submit" disabled={busy}>
-              {strings.save}
-            </button>
-            <button className="button" type="button" onClick={() => setDraft(null)}>
-              {strings.cancel}
-            </button>
-          </form>
-        )}
-        <div className={"library-status" + (d.status === "error" || d.status === "missing" ? " error" : "")}>
-          {d.enabled ? status : strings.statusDisabled(status)}
-        </div>
-      </div>
-      <label className="allow-scripts" title={strings.allowScriptsHint}>
-        <input
-          type="checkbox"
-          checked={d.allowScripts}
-          disabled={busy}
-          onChange={(e) => onAllowScripts(e.target.checked)}
-          aria-label={strings.allowScriptsLabel(d.title)}
-        />
-        {strings.allowScripts}
-      </label>
-      <div className="library-actions">
-        {d.status === "indexing" && (
-          <button className="button" onClick={onStopIndexing} disabled={busy} title={strings.stopIndexingHint}>
-            {strings.stopIndexing}
-          </button>
-        )}
-        {d.status === "missing" && (
-          <button className="button" onClick={onRelocate} disabled={busy} title={strings.relocateHint}>
-            {strings.relocate}
-          </button>
-        )}
-        {(d.status === "needs_reindex" || d.status === "error") && (
-          <button className="button" onClick={onReindex} disabled={busy} title={strings.reindexHint}>
-            {strings.reindex}
-          </button>
-        )}
-        <button
-          className="button icon"
-          onClick={() => onMove(-1)}
-          disabled={busy || !canMoveUp}
-          aria-label={strings.moveUp}
-          title={strings.moveUp}
-        >
-          ↑
-        </button>
-        <button
-          className="button icon"
-          onClick={() => onMove(1)}
-          disabled={busy || !canMoveDown}
-          aria-label={strings.moveDown}
-          title={strings.moveDown}
-        >
-          ↓
-        </button>
-        <button
-          className="button"
-          onClick={() => setDraft(d.title === d.fileTitle ? "" : d.title)}
-          disabled={draft !== null}
-        >
-          {strings.rename}
-        </button>
-        {confirmingRemove ? (
-          <>
-            <button className="button danger" onClick={onRemove} disabled={busy} title={strings.removeHint} autoFocus>
-              {strings.confirmRemove}
-            </button>
-            <button className="button" onClick={() => setConfirmingRemove(false)}>
-              {strings.cancel}
-            </button>
-          </>
-        ) : (
-          <button className="button" onClick={() => setConfirmingRemove(true)}>
-            {strings.remove}
-          </button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function statusText(d: api.DictionaryInfo, progress: api.IndexingEvent | undefined): string {
-  switch (d.status) {
-    case "indexing":
-      return progress ? strings.statusIndexing(progress.done, progress.total) : strings.statusWaiting;
-    case "ready":
-      return strings.statusReady(d.headwordCount);
-    case "needs_reindex":
-      return strings.statusNeedsReindex;
-    case "missing":
-      return strings.statusMissing(d.path);
-    case "error":
-      return strings.statusError(d.error ?? "");
-  }
 }

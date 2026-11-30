@@ -344,6 +344,17 @@ function EntryFrame({ title, dictionaryId, entries, allowScripts, onLink }: Fram
   );
 }
 
+const ignoreLink = () => {};
+
+/**
+ * HTML a dictionary gives about itself (its description), framed like an
+ * article with scripts off: its markup and resources show, nothing runs.
+ */
+export function DictionaryHtmlFrame({ title, dictionaryId, html }: { title: string; dictionaryId: number; html: string }) {
+  const srcDoc = useMemo(() => frameDocument(dictionaryId, [html], false), [dictionaryId, html]);
+  return <StaticFrame title={title} srcDoc={srcDoc} onLink={ignoreLink} />;
+}
+
 interface DocumentFrameProps {
   title: string;
   srcDoc: string;

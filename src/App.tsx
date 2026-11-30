@@ -113,12 +113,14 @@ export default function App() {
   const [recentOpen, setRecentOpen] = useState(false);
 
   // The modal dialog open over the window. Closing one gives focus back to
-  // the search box.
+  // the search box, once the window behind is no longer inert.
   const [dialog, setDialog] = useState<"dictionaries" | "settings" | "about" | null>(null);
-  const closeDialog = useCallback(() => {
-    setDialog(null);
-    searchRef.current?.focus();
-  }, []);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const hadDialog = useRef(false);
+  useEffect(() => {
+    if (dialog === null && hadDialog.current) searchRef.current?.focus();
+    hadDialog.current = dialog !== null;
+  }, [dialog]);
   const openSettings = useCallback(() => setDialog("settings"), []);
   // The Dictionaries dialog opens on the page last chosen in this session.
   const [dictionariesPage, setDictionariesPage] = useState<DictionariesPageId>("dictionaries");

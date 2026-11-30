@@ -93,6 +93,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::reindex_dictionary,
         commands::cancel_indexing,
         commands::relocate_dictionary,
+        commands::dictionary_details,
         commands::folders,
         commands::remove_folder,
         commands::search,
