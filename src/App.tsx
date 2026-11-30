@@ -1,14 +1,16 @@
 // The single main window: the menu bar and toolbar across the top, then the
 // search box and results on one side and the article area (or the recent
-// lookups) on the other. Settings and About open as modal dialogs.
+// lookups) on the other. Dictionaries, Settings and About open as modal
+// dialogs.
 
 import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
 import { ArticleView } from "./ArticleView";
+import { DictionariesDialog, DictionariesPageId } from "./DictionariesDialog";
 import { useHistoryKeys } from "./HistoryNav";
-import { Menu, MenuBar } from "./MenuBar";
+import { Menu, MenuBar, SEPARATOR } from "./MenuBar";
 import { RecentView } from "./RecentView";
 import { ResultsList } from "./ResultsList";
 import { SettingsDialog } from "./SettingsDialog";
@@ -35,6 +37,7 @@ const SETTLE_MS = 1500;
 
 const IS_MAC = /Mac/i.test(navigator.platform);
 const SETTINGS_SHORTCUT = IS_MAC ? "⌘," : "Ctrl+,";
+const DICTIONARIES_SHORTCUT = IS_MAC ? "⇧⌘D" : "Ctrl+Shift+D";
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -111,19 +114,28 @@ export default function App() {
 
   // The modal dialog open over the window. Closing one gives focus back to
   // the search box.
-  const [dialog, setDialog] = useState<"settings" | "about" | null>(null);
+  const [dialog, setDialog] = useState<"dictionaries" | "settings" | "about" | null>(null);
   const closeDialog = useCallback(() => {
     setDialog(null);
     searchRef.current?.focus();
   }, []);
   const openSettings = useCallback(() => setDialog("settings"), []);
-  // The Settings shortcut, anywhere in the window (the search box too).
+  // The Dictionaries dialog opens on the page last chosen in this session.
+  const [dictionariesPage, setDictionariesPage] = useState<DictionariesPageId>("dictionaries");
+  const openDictionaries = useCallback((page?: DictionariesPageId) => {
+    if (page !== undefined) setDictionariesPage(page);
+    setDialog("dictionaries");
+  }, []);
+  // The dialogs' shortcuts, anywhere in the window (the search box too).
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      const modified = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (e.key !== "," || !modified || e.altKey || e.shiftKey) return;
+      const modified = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
+      let wanted: "dictionaries" | "settings";
+      if (modified && !e.shiftKey && e.key === ",") wanted = "settings";
+      else if (modified && e.shiftKey && e.key.toLowerCase() === "d") wanted = "dictionaries";
+      else return;
       e.preventDefault();
-      setDialog((open) => open ?? "settings");
+      setDialog((open) => open ?? wanted);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -214,7 +226,9 @@ export default function App() {
     {
       label: strings.menuFile,
       items: [
+        { label: strings.menuDictionaries, shortcut: DICTIONARIES_SHORTCUT, onSelect: () => openDictionaries() },
         { label: strings.menuSettings, shortcut: SETTINGS_SHORTCUT, onSelect: openSettings },
+        SEPARATOR,
         // Closing the main window closes the pop-outs too (lib.rs).
         { label: strings.menuExit, onSelect: () => void getCurrentWindow().close() },
       ],
@@ -225,12 +239,12 @@ export default function App() {
   const articleOpen = history.current !== null;
   const emptyLibrary = dictionaries !== null && dictionaries.length === 0;
 
-  // Indexing progress shows in the status line while the Settings dialog,
+  // Indexing progress shows in the status line while the Dictionaries dialog,
   // which shows it per dictionary, is closed.
   const indexingTitle =
     indexing === null ? undefined : dictionaries?.find((d) => d.id === indexing.dictionaryId)?.title;
   const status =
-    indexing !== null && indexingTitle !== undefined && dialog !== "settings"
+    indexing !== null && indexingTitle !== undefined && dialog !== "dictionaries"
       ? strings.indexingStatus(indexingTitle, indexing.done, indexing.total)
       : results.totalCount
         ? strings.matchCount(results.totalCount)
@@ -243,7 +257,7 @@ export default function App() {
       <div className="empty-library">
         <h1 className="empty-library-title">{strings.emptyLibrary}</h1>
         <p className="placeholder">{strings.emptyLibraryHint}</p>
-        <button className="button" onClick={openSettings}>
+        <button className="button" onClick={() => openDictionaries("files")}>
           {strings.addDictionaries}
         </button>
       </div>
@@ -269,8 +283,8 @@ export default function App() {
         onRecent={() => articleOpen && setRecentOpen((shown) => !shown)}
         canPopOut={articleOpen}
         onPopOut={popOut}
-        onSettings={openSettings}
-        settingsShortcut={SETTINGS_SHORTCUT}
+        onDictionaries={() => openDictionaries()}
+        dictionariesShortcut={DICTIONARIES_SHORTCUT}
       />
       <div className="app-body">
         <aside className="sidebar">
@@ -313,9 +327,16 @@ export default function App() {
           {content}
         </main>
       </div>
-      {dialog === "settings" && (
-        <SettingsDialog libraryVersion={libraryVersion} onChanged={libraryChanged} onClose={closeDialog} />
+      {dialog === "dictionaries" && (
+        <DictionariesDialog
+          libraryVersion={libraryVersion}
+          onChanged={libraryChanged}
+          onClose={closeDialog}
+          page={dictionariesPage}
+          onPageChange={setDictionariesPage}
+        />
       )}
+      {dialog === "settings" && <SettingsDialog onClose={closeDialog} />}
       {dialog === "about" && <AboutDialog onClose={closeDialog} />}
     </div>
   );

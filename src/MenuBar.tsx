@@ -11,7 +11,8 @@
 // - Once a menu is open, hovering another title opens that one. A click or
 //   focus anywhere else closes it.
 //
-// Labels mark their access key with "&" ("E&xit").
+// Labels mark their access key with "&" ("E&xit"). `SEPARATOR` between
+// items draws a line; the keyboard skips it.
 
 import { KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -22,9 +23,17 @@ export interface MenuItem {
   onSelect(): void;
 }
 
+/** A line between groups of items. */
+export const SEPARATOR = "separator";
+
 export interface Menu {
   label: string;
-  items: MenuItem[];
+  items: (MenuItem | typeof SEPARATOR)[];
+}
+
+/** A menu's items without its separators. */
+function actions(menu: Menu): MenuItem[] {
+  return menu.items.filter((item): item is MenuItem => item !== SEPARATOR);
 }
 
 interface Props {
@@ -65,6 +74,7 @@ function menuByKey(menus: Menu[], key: string): number {
 export function MenuBar({ menus, label, inactive }: Props) {
   const barRef = useRef<HTMLDivElement>(null);
   const titleRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  // The open menu's items, by place among its `actions`.
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   // Whether the access keys are underlined.
@@ -114,7 +124,7 @@ export function MenuBar({ menus, label, inactive }: Props) {
 
   useLayoutEffect(() => {
     if (openIndex === null || focusItem === null) return;
-    const items = itemRefs.current.slice(0, menus[openIndex].items.length);
+    const items = itemRefs.current.slice(0, actions(menus[openIndex]).length);
     items[focusItem < 0 ? items.length - 1 : focusItem]?.focus();
     setFocusItem(null);
   }, [openIndex, focusItem, menus]);
@@ -220,7 +230,7 @@ export function MenuBar({ menus, label, inactive }: Props) {
   };
 
   const onItemKeyDown = (menu: number, index: number, e: ReactKeyboardEvent) => {
-    const items = menus[menu].items;
+    const items = actions(menus[menu]);
     const focus = (i: number) => itemRefs.current[(i + items.length) % items.length]?.focus();
     let handled = true;
     switch (e.key) {
@@ -302,26 +312,30 @@ export function MenuBar({ menus, label, inactive }: Props) {
             </button>
             {open && (
               <div className="menu" role="menu" aria-label={parseLabel(menu.label).text}>
-                {menu.items.map((item, i) => (
-                  <button
-                    key={item.label}
-                    ref={(el) => {
-                      itemRefs.current[i] = el;
-                    }}
-                    className="menu-item"
-                    role="menuitem"
-                    tabIndex={-1}
-                    aria-keyshortcuts={item.shortcut}
-                    onClick={() => run(item)}
-                    onMouseEnter={(e) => e.currentTarget.focus()}
-                    onKeyDown={(e) => onItemKeyDown(index, i, e)}
-                  >
-                    <span className="menu-item-label">
-                      <AccessLabel label={item.label} />
-                    </span>
-                    {item.shortcut && <span className="menu-item-shortcut">{item.shortcut}</span>}
-                  </button>
-                ))}
+                {menu.items.map((item, at) => {
+                  if (item === SEPARATOR) return <div key={at} className="menu-separator" role="separator" />;
+                  const i = actions(menu).indexOf(item);
+                  return (
+                    <button
+                      key={item.label}
+                      ref={(el) => {
+                        itemRefs.current[i] = el;
+                      }}
+                      className="menu-item"
+                      role="menuitem"
+                      tabIndex={-1}
+                      aria-keyshortcuts={item.shortcut}
+                      onClick={() => run(item)}
+                      onMouseEnter={(e) => e.currentTarget.focus()}
+                      onKeyDown={(e) => onItemKeyDown(index, i, e)}
+                    >
+                      <span className="menu-item-label">
+                        <AccessLabel label={item.label} />
+                      </span>
+                      {item.shortcut && <span className="menu-item-shortcut">{item.shortcut}</span>}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

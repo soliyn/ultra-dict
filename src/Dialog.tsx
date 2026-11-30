@@ -1,5 +1,8 @@
-// A modal dialog over the main window: Settings and About. Rendered only
+// A modal dialog over the main window: Dictionaries, Settings and About. Rendered only
 // while open; the rest of the window is inert behind it.
+//
+// It opens with focus on the element marked `data-autofocus`, if any (React's
+// `autoFocus` runs before the dialog is shown, which moves focus again).
 //
 // Esc, the × button and a click on the backdrop close it. A control inside
 // that handles Esc itself (cancelling a rename, say) calls `preventDefault`
@@ -25,7 +28,9 @@ export function Dialog({ title, className, onClose, children }: Props) {
 
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog !== null && !dialog.open) dialog.showModal();
+    if (dialog === null || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
   }, []);
 
   return (

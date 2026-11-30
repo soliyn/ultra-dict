@@ -19,7 +19,7 @@ export function AboutDialog({ onClose }: { onClose(): void }) {
         <p>{version === null ? " " : strings.appVersion(version)}</p>
         <p>{strings.appDescription}</p>
         <div className="about-actions">
-          <button className="button" onClick={onClose} autoFocus>
+          <button className="button" onClick={onClose} data-autofocus>
             {strings.close}
           </button>
         </div>

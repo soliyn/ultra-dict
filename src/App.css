@@ -142,6 +142,12 @@ body,
   outline: none;
 }
 
+.menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
 .menu-item-label {
   flex: 1;
 }
@@ -526,17 +532,13 @@ body,
   list-style: none;
 }
 
-/* --- dictionary list (LibraryView.tsx) --------------------------------- */
+/* --- Dictionaries dialog pages (LibraryPages.tsx) -------------------- */
 
 .library-header {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-}
-
-.library-header + .notice {
-  margin: 0 0 12px;
 }
 
 .library-list {
@@ -584,12 +586,12 @@ body,
   gap: 6px;
 }
 
-.library-folders {
-  margin-bottom: 16px;
+.library > .notice {
+  margin: 0 0 12px;
 }
 
 .library-subtitle {
-  margin: 0 0 4px;
+  margin: 16px 0 4px;
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--fg-muted);
@@ -666,8 +668,99 @@ body,
 }
 
 .settings-dialog {
+  width: min(480px, 80vw);
+}
+
+.settings-empty {
+  margin: 0;
+  padding: 8px 20px 24px;
+}
+
+.dictionaries-dialog {
   width: min(900px, 80vw);
   height: min(700px, 80vh);
+}
+
+/* --- tree and page (DictionariesDialog.tsx, TreeView.tsx) ------------- */
+
+.settings-layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  border-top: 1px solid var(--border);
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 220px;
+  padding: 10px 8px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.settings-search {
+  flex: none;
+  margin-bottom: 8px;
+}
+
+.settings-tree {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.settings-no-match {
+  margin: 8px;
+  font-size: 0.9rem;
+}
+
+.tree-node {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: default;
+  user-select: none;
+}
+
+.tree-node:hover {
+  background: var(--row-hover);
+}
+
+.tree-node.selected {
+  color: var(--selected-fg);
+  background: var(--selected-bg);
+}
+
+.tree-node:focus {
+  outline: none;
+}
+
+.tree-node:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tree-twisty {
+  flex: none;
+  width: 1em;
+  margin-right: 4px;
+  text-align: center;
+  font-size: 0.8em;
+}
+
+.settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 20px 16px;
+}
+
+.settings-page-title {
+  margin: 0 0 12px;
+  font-size: 1.1rem;
+  font-weight: 600;
 }
 
 .about-dialog {
@@ -688,38 +781,3 @@ body,
   margin-top: 16px;
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.tab {
-  margin-bottom: -1px;
-  padding: 6px 12px;
-  font: inherit;
-  color: var(--fg-muted);
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 6px 6px 0 0;
-}
-
-.tab.selected {
-  color: var(--fg);
-  background: var(--bg);
-  border-color: var(--border);
-  border-bottom-color: var(--bg);
-}
-
-.tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-.tab-panel {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 16px 20px;
-}
