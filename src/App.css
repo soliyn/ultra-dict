@@ -679,6 +679,36 @@ body,
 .dictionaries-dialog {
   width: min(900px, 80vw);
   height: min(700px, 80vh);
+  /* A size the user dragged to stays inside a window made smaller since. */
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+
+/* The resize grip of a resizable dialog (Dialog.tsx). */
+.dialog-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 50%,
+    var(--fg-muted) 50%,
+    var(--fg-muted) 56%,
+    transparent 56%,
+    transparent 70%,
+    var(--fg-muted) 70%,
+    var(--fg-muted) 76%,
+    transparent 76%
+  );
+  opacity: 0.6;
+}
+
+.dialog-grip:hover {
+  opacity: 1;
 }
 
 /* --- tree and page (DictionariesDialog.tsx, TreeView.tsx) ------------- */

@@ -104,7 +104,12 @@ export function DictionariesDialog({ libraryVersion, onChanged, onClose, page, o
   else if (currentPage === "dictionaries") content = <DictionariesPage library={library} />;
 
   return (
-    <Dialog title={strings.dictionaries} className="dictionaries-dialog" onClose={onClose}>
+    <Dialog
+      title={strings.dictionaries}
+      className="dictionaries-dialog"
+      resizable={{ minWidth: 560, minHeight: 360 }}
+      onClose={onClose}
+    >
       <div className="settings-layout">
         <nav className="settings-nav">
           <input
