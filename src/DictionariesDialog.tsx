@@ -5,9 +5,9 @@
 //     Files          add files and folders; rescan or forget folders
 //   Dictionaries     the dictionaries and their settings
 //
-// The search keeps the pages whose title, controls (`strings.*Keywords`) or
-// content (folder paths, dictionary names) match, with their parents. Where
-// the content matched, the page lists only the matching rows.
+// The search keeps the pages whose title or controls (`strings.*Keywords`)
+// match, with their parents. It matches what the settings are called, never
+// their values: folder paths and dictionary names don't count.
 
 import { KeyboardEvent, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
@@ -54,15 +54,9 @@ export function DictionariesDialog({ libraryVersion, onChanged, onClose, page, o
   // --- search ---
   const q = query.trim().toLowerCase();
   const has = (text: string) => text.toLowerCase().includes(q);
-  const allFolders = library.folders;
-  const allDictionaries = library.dictionaries ?? [];
-  const folderHits = q ? allFolders.filter((f) => has(f.path)) : [];
-  const dictionaryHits = q ? allDictionaries.filter((d) => has(d.title) || has(d.fileTitle)) : [];
-  const sourcesMatch = q === "" || has(strings.sourcesNode);
   const filesMatch =
-    sourcesMatch || has(strings.filesNode) || strings.filesKeywords.some(has) || folderHits.length > 0;
-  const dictionariesMatch =
-    q === "" || has(strings.dictionariesNode) || strings.dictionariesKeywords.some(has) || dictionaryHits.length > 0;
+    q === "" || has(strings.sourcesNode) || has(strings.filesNode) || strings.filesKeywords.some(has);
+  const dictionariesMatch = q === "" || has(strings.dictionariesNode) || strings.dictionariesKeywords.some(has);
 
   const nodes: TreeNode[] = [];
   if (filesMatch) {
@@ -106,18 +100,8 @@ export function DictionariesDialog({ libraryVersion, onChanged, onClose, page, o
   };
 
   let content = null;
-  if (currentPage === "files") {
-    content = <FilesPage library={library} folders={folderHits.length > 0 ? folderHits : allFolders} />;
-  } else if (currentPage === "dictionaries") {
-    const filtered = dictionaryHits.length > 0;
-    content = (
-      <DictionariesPage
-        library={library}
-        dictionaries={filtered ? dictionaryHits : allDictionaries}
-        filtered={filtered}
-      />
-    );
-  }
+  if (currentPage === "files") content = <FilesPage library={library} />;
+  else if (currentPage === "dictionaries") content = <DictionariesPage library={library} />;
 
   return (
     <Dialog title={strings.dictionaries} className="dictionaries-dialog" onClose={onClose}>

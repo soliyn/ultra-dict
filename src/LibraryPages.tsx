@@ -191,15 +191,9 @@ function NoticeBox({ notice, onDismiss }: { notice: Notice | null; onDismiss(): 
   );
 }
 
-interface FilesProps {
-  library: Library;
-  /** The folders to list: all, or those the search matched. */
-  folders: api.FolderInfo[];
-}
-
 /** Sources > Files: add files and folders, and the folders added. */
-export function FilesPage({ library, folders }: FilesProps) {
-  const { adding, locked } = library;
+export function FilesPage({ library }: { library: Library }) {
+  const { adding, folders, locked } = library;
   return (
     <section className="library">
       <div className="library-header">
@@ -244,32 +238,22 @@ export function FilesPage({ library, folders }: FilesProps) {
   );
 }
 
-interface DictionariesProps {
-  library: Library;
-  /** The dictionaries to list: all, or those the search matched. */
-  dictionaries: api.DictionaryInfo[];
-  /** Only some are listed: moving one up or down would be ambiguous. */
-  filtered: boolean;
-}
-
 /** Dictionaries: the library's dictionaries in search order. */
-export function DictionariesPage({ library, dictionaries, filtered }: DictionariesProps) {
-  const { change, locked, progress } = library;
-  const all = library.dictionaries;
-  const count = all?.length ?? 0;
+export function DictionariesPage({ library }: { library: Library }) {
+  const { change, dictionaries, locked, progress } = library;
+  const count = dictionaries?.length ?? 0;
   return (
     <section className="library">
       <NoticeBox notice={library.listNotice} onDismiss={library.dismissListNotice} />
-      {all !== null && count === 0 && <p className="placeholder">{strings.noDictionariesYet}</p>}
+      {dictionaries !== null && count === 0 && <p className="placeholder">{strings.noDictionariesYet}</p>}
       <ol className="library-list">
-        {dictionaries.map((d) => {
-          const index = all?.indexOf(d) ?? -1;
+        {dictionaries?.map((d, index) => {
           return (
             <DictionaryRow
               key={d.id}
               dictionary={d}
-              canMoveUp={!filtered && index > 0}
-              canMoveDown={!filtered && index >= 0 && index < count - 1}
+              canMoveUp={index > 0}
+              canMoveDown={index < count - 1}
               busy={locked}
               progress={progress.get(d.id)}
               onEnabled={(enabled) => change(() => api.setEnabled(d.id, enabled))}
