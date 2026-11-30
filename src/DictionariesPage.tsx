@@ -1,7 +1,8 @@
 // The Dictionaries dialog's Dictionaries page: the dictionaries in library
-// order on the left (drag the grip to reorder, the checkbox to turn one on
-// or off), and the selected dictionary on the right: its status, "Allow
-// scripts", Rename, Remove, and its information.
+// order on the left (a filter box above; drag the grip to reorder, the
+// checkbox to turn one on or off; the divider beside it sets its width), and
+// the selected dictionary on the right: its status, "Allow scripts", Rename,
+// Remove, and its information.
 
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useRef, useState } from "react";
 import * as api from "./api";
@@ -10,14 +11,35 @@ import { Dialog } from "./Dialog";
 import { Library, NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
 
+// The list's width as the user left it, for the rest of the session (px).
+let savedListWidth = 260;
+const MIN_LIST_WIDTH = 160;
+// Room the panel keeps beside a widened list (px).
+const MIN_PANEL_WIDTH = 280;
+// One arrow-key step on the divider (px).
+const WIDTH_STEP = 16;
+
 export function DictionariesPage({ library }: { library: Library }) {
-  const list = library.dictionaries ?? [];
-  // The selection, by id so that it survives refetches; the first
-  // dictionary until the user picks one, or if theirs is gone.
+  const all = library.dictionaries ?? [];
+  // The dictionaries whose name contains the filter text.
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const list = needle ? all.filter((d) => d.title.toLowerCase().includes(needle)) : all;
+  // The selection, by id so that it survives refetches; the first one shown
+  // until the user picks one, or if theirs is gone or filtered out.
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = list.find((d) => d.id === selectedId) ?? list[0] ?? null;
 
-  if (library.dictionaries !== null && list.length === 0) {
+  const splitRef = useRef<HTMLDivElement>(null);
+  const [listWidth, setListWidth] = useState(savedListWidth);
+  const resizeList = (width: number) => {
+    const room = (splitRef.current?.clientWidth ?? Infinity) - MIN_PANEL_WIDTH;
+    const clamped = Math.round(Math.max(MIN_LIST_WIDTH, Math.min(width, room)));
+    savedListWidth = clamped;
+    setListWidth(clamped);
+  };
+
+  if (library.dictionaries !== null && all.length === 0) {
     return (
       <section className="library">
         <NoticeBox notice={library.listNotice} onDismiss={library.dismissListNotice} />
@@ -36,8 +58,41 @@ export function DictionariesPage({ library }: { library: Library }) {
   return (
     <section className="library dictionaries-page">
       <NoticeBox notice={library.listNotice} onDismiss={library.dismissListNotice} />
-      <div className="dictionaries-split">
-        <DictionaryList library={library} selected={selected} onSelect={(d) => setSelectedId(d.id)} />
+      <div ref={splitRef} className="dictionaries-split">
+        <div className="dictionary-column" style={{ width: listWidth }}>
+          <input
+            className="input dictionary-filter"
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filter !== "") {
+                // Clears the filter; the next Esc closes the dialog.
+                e.preventDefault();
+                setFilter("");
+              } else if (e.key === "ArrowDown" && selected !== null) {
+                e.preventDefault();
+                document.getElementById(rowId(selected.id))?.focus();
+              }
+            }}
+            placeholder={strings.filterDictionaries}
+            aria-label={strings.filterDictionaries}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          {list.length === 0 ? (
+            <p className="placeholder dictionary-no-match">{strings.noMatchingDictionaries}</p>
+          ) : (
+            <DictionaryList
+              library={library}
+              dictionaries={list}
+              filtered={needle !== ""}
+              selected={selected}
+              onSelect={(d) => setSelectedId(d.id)}
+            />
+          )}
+        </div>
+        <Divider width={listWidth} onResize={resizeList} />
         {selected !== null && (
           <DictionaryPanel
             key={selected.id}
@@ -51,11 +106,56 @@ export function DictionariesPage({ library }: { library: Library }) {
   );
 }
 
+/**
+ * The divider between the list and the panel: drag it, or focus it and use
+ * left/right arrows, to set the list's width.
+ */
+function Divider({ width, onResize }: { width: number; onResize(width: number): void }) {
+  const start = useRef<{ x: number; width: number } | null>(null);
+  return (
+    <div
+      className="split-divider"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={strings.resizeList}
+      aria-valuenow={width}
+      title={strings.resizeList}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, width };
+      }}
+      onPointerMove={(e) => {
+        if (start.current !== null) onResize(start.current.width + e.clientX - start.current.x);
+      }}
+      onPointerUp={() => (start.current = null)}
+      onPointerCancel={() => (start.current = null)}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        e.stopPropagation();
+        onResize(width + (e.key === "ArrowLeft" ? -WIDTH_STEP : WIDTH_STEP));
+      }}
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The list
 
+/** The id of dictionary `id`'s row, for focusing it from the filter box. */
+function rowId(id: number): string {
+  return `dictionary-row-${id}`;
+}
+
 interface ListProps {
   library: Library;
+  /** The dictionaries shown: all, or those the filter matched. */
+  dictionaries: api.DictionaryInfo[];
+  /** Only some are shown: reordering is off, its target being unclear. */
+  filtered: boolean;
   selected: api.DictionaryInfo | null;
   onSelect(d: api.DictionaryInfo): void;
 }
@@ -74,12 +174,12 @@ const SCROLL_STEP = 12;
 
 /**
  * The dictionaries, in library order. ↑/↓ move the selection, Alt+↑/↓ move
- * the selected dictionary. Dragging uses pointer events rather than HTML
+ * the selected dictionary (unless filtered). Dragging uses pointer events rather than HTML
  * drag and drop, which Tauri's file-drop handling takes over on Windows.
  */
-function DictionaryList({ library, selected, onSelect }: ListProps) {
-  const list = library.dictionaries ?? [];
+function DictionaryList({ library, dictionaries: list, filtered, selected, onSelect }: ListProps) {
   const { change, locked, progress } = library;
+  const canReorder = !filtered && !locked;
   const listRef = useRef<HTMLOListElement>(null);
   const rowRefs = useRef(new Map<number, HTMLLIElement>());
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -116,7 +216,7 @@ function DictionaryList({ library, selected, onSelect }: ListProps) {
     // Alt+arrows move the dictionary; the history shortcut mustn't see them.
     e.stopPropagation();
     if (e.altKey) {
-      if (!locked) move(d, index + step);
+      if (canReorder) move(d, index + step);
       return;
     }
     const target = list[index + step];
@@ -136,7 +236,7 @@ function DictionaryList({ library, selected, onSelect }: ListProps) {
   };
 
   const startDrag = (e: PointerEvent, d: api.DictionaryInfo) => {
-    if (e.button !== 0 || locked) return;
+    if (e.button !== 0 || !canReorder) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     onSelect(d);
@@ -219,6 +319,7 @@ function DictionaryList({ library, selected, onSelect }: ListProps) {
         return (
           <li
             key={d.id}
+            id={rowId(d.id)}
             ref={(el) => {
               if (el) rowRefs.current.set(d.id, el);
               else rowRefs.current.delete(d.id);
@@ -237,9 +338,9 @@ function DictionaryList({ library, selected, onSelect }: ListProps) {
             onKeyDown={(e) => onKeyDown(e, d)}
           >
             <span
-              className="dictionary-grip"
+              className={"dictionary-grip" + (filtered ? " off" : "")}
               aria-hidden="true"
-              title={strings.reorderHint}
+              title={filtered ? strings.reorderFilteredHint : strings.reorderHint}
               onPointerDown={(e) => startDrag(e, d)}
               onPointerMove={dragOver}
               onPointerUp={() => endDrag(true)}
