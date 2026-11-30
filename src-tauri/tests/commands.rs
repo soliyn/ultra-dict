@@ -411,3 +411,21 @@ fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
     }
     assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
 }
+
+#[test]
+fn only_the_main_window_may_close_itself() {
+    let app = TestApp::with_app_capabilities();
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let (label, popout) = app
+        .app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.starts_with("popout-"))
+        .expect("pop-out window");
+
+    // File > Exit: `getCurrentWindow().close()`.
+    let denied = invoke_in(&popout, "plugin:window|close", json!({ "label": label })).unwrap_err();
+    assert!(denied.to_string().contains("not allowed"), "{denied}");
+    app.invoke("plugin:window|close", json!({ "label": "main" }))
+        .expect("the main window may close itself");
+}

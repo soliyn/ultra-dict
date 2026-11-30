@@ -1,6 +1,11 @@
 // Every user-visible UI string lives here, so the app can be localised later
 // (docs/spec-v1.md, "Scope"). Components never hard-code text.
 
+/** How far `done` of `total` is, in whole percent. */
+function percent(done: number, total: number): number {
+  return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
+}
+
 export const strings = {
   searchLabel: "Search headwords",
   searchPlaceholder: "Search",
@@ -9,6 +14,8 @@ export const strings = {
   noMatches: "No matches",
   didYouMean: "Did you mean:",
   emptyLibrary: "No dictionaries yet",
+  emptyLibraryHint: "Add MDict dictionaries (.mdx files) to start looking up words.",
+  addDictionaries: "Add dictionaries…",
   searchFailed: (message: string) => `Search failed: ${message}`,
   matchCount: (count: number) =>
     count === 1 ? "1 match" : `${count.toLocaleString("en")} matches`,
@@ -48,16 +55,30 @@ export const strings = {
   articleFailed: (message: string) => `Couldn't open the article: ${message}`,
   sectionFailed: (message: string) => `Couldn't read this dictionary: ${message}`,
   allowScripts: "Allow scripts",
+  allowScriptsLabel: (title: string) => `Allow scripts in ${title}`,
   allowScriptsHint: "Run this dictionary's own JavaScript in its articles, isolated from the app.",
   settingFailed: (message: string) => `Couldn't change the setting: ${message}`,
   dictionaries: "Dictionaries",
-  closeDictionaries: "Close",
+  // Menu labels mark their access key with "&" (MenuBar.tsx).
+  menuBarLabel: "Menu",
+  menuFile: "&File",
+  menuSettings: "&Settings…",
+  menuExit: "E&xit",
+  menuHelp: "&Help",
+  menuAbout: "&About Ultra Dict",
+  toolbarLabel: "Toolbar",
+  settings: "Settings",
+  settingsHint: (shortcut: string) => `Dictionaries and other settings (${shortcut})`,
+  close: "Close",
+  appName: "Ultra Dict",
+  appVersion: (version: string) => `Version ${version}`,
+  appDescription: "A desktop dictionary for MDict dictionaries.",
+  indexingStatus: (title: string, done: number, total: number) => `Indexing ${title}… ${percent(done, total)}%`,
   enabledLabel: (title: string) => `Use ${title}`,
   statusReady: (count: number) =>
     count === 1 ? "Ready · 1 headword" : `Ready · ${count.toLocaleString("en")} headwords`,
   statusWaiting: "Waiting to be indexed",
-  statusIndexing: (done: number, total: number) =>
-    `Indexing… ${total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0}%`,
+  statusIndexing: (done: number, total: number) => `Indexing… ${percent(done, total)}%`,
   statusNeedsReindex: "Not indexed: indexing was stopped",
   statusMissing: (path: string) => `File not found: ${path}`,
   statusDisabled: (status: string) => `Disabled · ${status}`,

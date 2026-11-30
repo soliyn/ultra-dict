@@ -1,8 +1,8 @@
 // The dictionary list: add files and folders, rescan folders, and enable/
-// disable, reorder, rename and remove dictionaries. Shown in the article
-// area instead of an article.
+// disable, reorder, rename and remove dictionaries, and allow their scripts.
+// The Dictionaries tab of the Settings dialog (SettingsDialog.tsx).
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { strings } from "./strings";
@@ -12,10 +12,9 @@ interface Props {
   libraryVersion: number;
   /** The library changed here: search results and articles are stale. */
   onChanged(): void;
-  onClose(): void;
 }
 
-export function LibraryView({ libraryVersion, onChanged, onClose }: Props) {
+export function LibraryView({ libraryVersion, onChanged }: Props) {
   const [dictionaries, setDictionaries] = useState<api.DictionaryInfo[] | null>(null);
   const [folders, setFolders] = useState<api.FolderInfo[]>([]);
   // The outcome of the last add or change (a failure, or what a folder scan
@@ -151,15 +150,11 @@ export function LibraryView({ libraryVersion, onChanged, onClose }: Props) {
   return (
     <section className="library">
       <header className="library-header">
-        <h1 className="library-title">{strings.dictionaries}</h1>
         <button className="button" onClick={addFile} disabled={locked}>
           {adding === "file" ? strings.adding : strings.addFile}
         </button>
         <button className="button" onClick={addFolder} disabled={locked}>
           {adding === "folder" ? strings.scanning : strings.addFolder}
-        </button>
-        <button className="button" onClick={onClose}>
-          {strings.closeDictionaries}
         </button>
       </header>
       {notice !== null && (
@@ -209,6 +204,7 @@ export function LibraryView({ libraryVersion, onChanged, onClose }: Props) {
             busy={locked}
             progress={progress.get(d.id)}
             onEnabled={(enabled) => change(() => api.setEnabled(d.id, enabled))}
+            onAllowScripts={(allow) => change(() => api.setAllowScripts(d.id, allow))}
             onReindex={() => change(() => api.reindexDictionary(d.id))}
             onStopIndexing={() => change(() => api.cancelIndexing(d.id))}
             onRelocate={() => void relocate(d)}
@@ -243,6 +239,7 @@ interface RowProps {
   /** The indexer's latest progress, while it is on this dictionary. */
   progress: api.IndexingEvent | undefined;
   onEnabled(enabled: boolean): void;
+  onAllowScripts(allow: boolean): void;
   onReindex(): void;
   onStopIndexing(): void;
   onRelocate(): void;
@@ -254,7 +251,7 @@ interface RowProps {
 
 function DictionaryRow(props: RowProps) {
   const { dictionary: d, index, last, busy, progress, onEnabled, onReindex, onStopIndexing } = props;
-  const { onRelocate, onMove, onRename, onRemove } = props;
+  const { onAllowScripts, onRelocate, onMove, onRename, onRemove } = props;
   // The name being typed, while renaming.
   const [draft, setDraft] = useState<string | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
@@ -267,8 +264,17 @@ function DictionaryRow(props: RowProps) {
 
   const status = statusText(d, progress);
 
+  // Esc within the row cancels its rename or removal before it reaches the
+  // dialog (which it would close).
+  const cancelOnEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || (draft === null && !confirmingRemove)) return;
+    e.preventDefault();
+    setDraft(null);
+    setConfirmingRemove(false);
+  };
+
   return (
-    <li className={"library-row" + (d.enabled ? "" : " disabled")}>
+    <li className={"library-row" + (d.enabled ? "" : " disabled")} onKeyDown={cancelOnEscape}>
       <input
         type="checkbox"
         className="library-enabled"
@@ -288,7 +294,6 @@ function DictionaryRow(props: RowProps) {
               className="input"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
               placeholder={d.fileTitle}
               aria-label={strings.renameLabel}
               title={strings.renameHint}
@@ -305,6 +310,16 @@ function DictionaryRow(props: RowProps) {
         )}
         <div className={"library-status" + (d.status === "error" || d.status === "missing" ? " error" : "")}>{d.enabled ? status : strings.statusDisabled(status)}</div>
       </div>
+      <label className="allow-scripts" title={strings.allowScriptsHint}>
+        <input
+          type="checkbox"
+          checked={d.allowScripts}
+          disabled={busy}
+          onChange={(e) => onAllowScripts(e.target.checked)}
+          aria-label={strings.allowScriptsLabel(d.title)}
+        />
+        {strings.allowScripts}
+      </label>
       <div className="library-actions">
         {d.status === "indexing" && (
           <button className="button" onClick={onStopIndexing} disabled={busy} title={strings.stopIndexingHint}>
