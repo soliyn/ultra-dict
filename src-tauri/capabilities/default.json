@@ -5,6 +5,7 @@
 	"windows": ["main"],
 	"permissions": [
 		"core:default",
+		"core:window:allow-close",
 		"dialog:allow-open",
 		"allow-add-file",
 		"allow-add-folder",
@@ -22,6 +23,7 @@
 		"allow-set-allow-scripts",
 		"allow-pop-out",
 		"allow-dictionaries",
+		"allow-dictionary-details",
 		"allow-set-enabled",
 		"allow-rename-dictionary",
 		"allow-move-dictionary",

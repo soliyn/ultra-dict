@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ultra_dict_lib::format::{self, Dictionary, EntryLocator, FormatError, Headword};
+use ultra_dict_lib::format::{self, Dictionary, Encryption, EntryLocator, FileDetails, FormatError, Headword};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -57,6 +57,35 @@ fn metadata_title_falls_back_to_file_name() {
     let dict = open("untitled/untitled.mdx");
     assert_eq!(dict.metadata().title, "untitled");
     assert_eq!(dict.metadata().description, None);
+}
+
+#[test]
+fn metadata_reports_what_the_file_declares() {
+    let dict = open("basic/basic.mdx");
+    assert_eq!(
+        dict.metadata().details,
+        FileDetails {
+            format: "MDict 2.0".to_owned(),
+            required_version: Some("2.0".to_owned()),
+            created: None,
+            encoding: Some("UTF-8".to_owned()),
+            content_format: None,
+            case_sensitive_keys: false,
+            encryption: Encryption::None,
+            has_stylesheet: false,
+            // Title, description and the fields above aren't repeated.
+            other: vec![("StripKey".to_owned(), "No".to_owned())],
+        }
+    );
+}
+
+#[test]
+fn companion_files_are_the_mdd_volumes_in_order() {
+    assert_eq!(
+        open("multivolume/multi.mdx").companion_files(),
+        [fixture("multivolume/multi.mdd"), fixture("multivolume/multi.1.mdd")]
+    );
+    assert_eq!(open("loose-css/loose.mdx").companion_files(), [] as [PathBuf; 0]);
 }
 
 #[test]

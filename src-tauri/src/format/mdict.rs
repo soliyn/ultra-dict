@@ -13,7 +13,9 @@ use std::sync::OnceLock;
 
 use mdictlib::{KeyOrdinal, MddFile, MdxFile};
 
-use super::{Dictionary, EntryLocator, Format, FormatError, Headword, Metadata, display_title};
+use super::{
+    Dictionary, Encryption, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title,
+};
 
 pub(super) struct Mdict;
 
@@ -36,6 +38,7 @@ impl Format for Mdict {
                 .map(str::trim)
                 .filter(|d| !d.is_empty())
                 .map(str::to_owned),
+            details: details(header),
         };
         Ok(Box::new(MdictDictionary {
             path: path.to_owned(),
@@ -73,6 +76,10 @@ impl MdictDictionary {
 impl Dictionary for MdictDictionary {
     fn metadata(&self) -> &Metadata {
         &self.metadata
+    }
+
+    fn companion_files(&self) -> Vec<PathBuf> {
+        mdd_volume_paths(&self.path)
     }
 
     fn headword_count(&self) -> u64 {
@@ -115,6 +122,52 @@ impl Dictionary for MdictDictionary {
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
         redirect_target(entry)
+    }
+}
+
+// Header attributes `details` reports in fields of their own (or, for
+// `RegCode`, never), so they aren't repeated among the others.
+const DETAILED_ATTRIBUTES: &[&str] = &[
+    "Title",
+    "Description",
+    "GeneratedByEngineVersion",
+    "RequiredEngineVersion",
+    "CreationDate",
+    "Encoding",
+    "Format",
+    "KeyCaseSensitive",
+    "Encrypted",
+    "StyleSheet",
+    "RegCode",
+];
+
+/// What the MDict header declares, in the format layer's terms.
+fn details(header: &mdictlib::Header) -> FileDetails {
+    let declared = |value: Option<&str>| value.map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let version = declared(Some(header.generated_by_engine_version()));
+    FileDetails {
+        format: match &version {
+            Some(version) => format!("MDict {version}"),
+            None => "MDict".to_owned(),
+        },
+        required_version: declared(Some(header.required_engine_version())),
+        created: declared(header.attribute("CreationDate")),
+        encoding: declared(header.encoding_label()),
+        content_format: declared(header.format()),
+        case_sensitive_keys: header.key_case_sensitive(),
+        encryption: if header.has_encrypted_keyword_header() {
+            Encryption::NeedsKey
+        } else if header.has_encrypted_keyword_index() {
+            Encryption::Index
+        } else {
+            Encryption::None
+        },
+        has_stylesheet: declared(header.attribute("StyleSheet")).is_some(),
+        other: header
+            .attributes()
+            .filter(|(name, _)| !DETAILED_ATTRIBUTES.iter().any(|d| d.eq_ignore_ascii_case(name)))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
     }
 }
 
