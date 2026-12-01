@@ -115,6 +115,7 @@ fn build_dictionaries() -> Files {
     build_damaged(&mut files);
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
+    build_dsl_basic(&mut files);
     files
 }
 
@@ -787,4 +788,45 @@ fn verify_speex_dictionary(dir: &Path) {
     assert_eq!(mdd_bytes(&mdd, "\\broken.spx"), b"not a Speex stream");
     assert!(mdd_bytes(&mdd, "\\tone.ogg").starts_with(b"OggS"));
     assert!(fs::read(dir.join("speex/loose.spx")).unwrap().starts_with(b"OggS"));
+}
+
+// ---------------------------------------------------------------------------
+// DSL
+// ---------------------------------------------------------------------------
+
+/// `dsl/basic.dsl`: a plain DSL dictionary in UTF-16LE with a byte-order
+/// mark, as ABBYY Lingvo writes them.
+fn build_dsl_basic(files: &mut Files) {
+    files.insert("dsl/basic.dsl", utf16le_with_bom(DSL_BASIC));
+}
+
+/// Header, then cards: unindented headword lines, each followed by its
+/// tab-indented body. Lines end in LF, except the `crlf` card's. `Ċ`
+/// (U+010A) and `ਕ` (U+0A15) each hold a 0x0A byte that isn't a line feed.
+const DSL_BASIC: &str = concat!(
+    "#NAME\t\"Basic DSL Test\"\n",
+    "#INDEX_LANGUAGE\t\"English\"\n",
+    "#CONTENTS_LANGUAGE\t\"Russian\"\n",
+    "\n",
+    "apple\n",
+    "\t[m1]1) [b]яблоко[/b][/m]\n",
+    "\t[m2][i]an \\[escaped\\] example[/i][/m]\n",
+    "\n",
+    "bank\n",
+    "\t[m1]берег реки[/m]\n",
+    "\n",
+    "bank\n",
+    "\t[m1]банк[/m]\n",
+    "résumé\n",
+    "\t[m1]резюме (Ċ, ਕ: a 0x0A byte inside a character)[/m]\n",
+    "fish \\(n.\\)\n",
+    "\t[m1]рыба[/m]\n",
+    "crlf\r\n",
+    "\t[m1]строка[/m]\r\n",
+);
+
+fn utf16le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
 }

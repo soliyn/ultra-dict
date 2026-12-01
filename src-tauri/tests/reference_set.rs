@@ -56,16 +56,15 @@ fn check(path: &Path) -> Result<String, String> {
         last = Some(headword.locator);
         count += 1;
     }
-    if count != dict.headword_count() {
-        return Err(format!("{count} headwords, {} declared", dict.headword_count()));
-    }
+    // Some formats only estimate the count (`Dictionary::headword_count`).
+    let declared = dict.headword_count();
     let mut sampled = Vec::new();
     for locator in [first, last].into_iter().flatten() {
         sampled.push(dict.entry(locator).map_err(|e| format!("entry: {e}"))?);
     }
     let resource = sample_resource(dict.as_ref(), &sampled)?;
     Ok(format!(
-        "{:?} | {count} headwords | resource {resource}",
+        "{:?} | {count} headwords ({declared} declared) | resource {resource}",
         dict.metadata().title
     ))
 }

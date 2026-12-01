@@ -184,8 +184,90 @@ fn missing_file_is_an_io_error() {
 }
 
 #[test]
+fn dsl_metadata_comes_from_the_header() {
+    let dict = open("dsl/basic.dsl");
+    assert_eq!(dict.metadata().title, "Basic DSL Test");
+    assert_eq!(dict.metadata().description, None);
+    let details = &dict.metadata().details;
+    assert_eq!(details.format, "DSL");
+    assert_eq!(details.encoding.as_deref(), Some("UTF-16LE"));
+    assert_eq!(dict.companion_files(), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn dsl_headwords_come_in_file_order_with_escapes_resolved() {
+    let dict = open("dsl/basic.dsl");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["apple", "bank", "bank", "résumé", "fish (n.)", "crlf"]);
+    assert!(dict.headword_count() > 0, "an estimate, but never zero for a non-empty file");
+}
+
+#[test]
+fn dsl_locators_are_distinct_and_survive_persistence() {
+    let dict = open("dsl/basic.dsl");
+    let words = headwords(dict.as_ref());
+    let mut raw: Vec<u64> = words.iter().map(|h| h.locator.to_raw()).collect();
+    raw.sort();
+    raw.dedup();
+    assert_eq!(raw.len(), words.len(), "one locator per card");
+
+    let apple = words.iter().find(|h| h.text == "apple").unwrap();
+    let reopened = open("dsl/basic.dsl");
+    let restored = EntryLocator::from_raw(apple.locator.to_raw());
+    assert!(reopened.entry(restored).unwrap().contains("яблоко"));
+}
+
+#[test]
+fn dsl_entries_are_the_card_under_its_headword_with_the_stylesheet() {
+    let dict = open("dsl/basic.dsl");
+    let apple = &entries_for(dict.as_ref(), "apple")[0];
+    assert!(apple.starts_with("<style>") && apple.contains(".dsl-m1"), "{apple}");
+    assert!(
+        apple.ends_with(concat!(
+            r#"</style><div class="dsl-headword">apple</div>"#,
+            r#"<div class="dsl-m1">1) <b>яблоко</b></div>"#,
+            r#"<div class="dsl-m2"><i>an [escaped] example</i></div>"#,
+        )),
+        "{apple}"
+    );
+    let fish = &entries_for(dict.as_ref(), "fish (n.)")[0];
+    assert!(fish.contains(r#"<div class="dsl-headword">fish (n.)</div><div class="dsl-m1">рыба</div>"#), "{fish}");
+    let resume = &entries_for(dict.as_ref(), "résumé")[0];
+    assert!(
+        resume.ends_with(r#"<div class="dsl-m1">резюме (Ċ, ਕ: a 0x0A byte inside a character)</div>"#),
+        "{resume}"
+    );
+    let crlf = &entries_for(dict.as_ref(), "crlf")[0];
+    assert!(crlf.ends_with(r#"<div class="dsl-headword">crlf</div><div class="dsl-m1">строка</div>"#), "{crlf}");
+}
+
+#[test]
+fn dsl_duplicate_headwords_return_every_card_in_file_order() {
+    let dict = open("dsl/basic.dsl");
+    let banks = entries_for(dict.as_ref(), "bank");
+    assert_eq!(banks.len(), 2);
+    assert!(banks[0].contains("берег реки"), "{}", banks[0]);
+    assert!(banks[1].ends_with(r#"<div class="dsl-m1">банк</div>"#), "{}", banks[1]);
+}
+
+#[test]
+fn dsl_locator_that_is_no_card_is_an_error() {
+    let dict = open("dsl/basic.dsl");
+    let apple = headwords(dict.as_ref())[0].locator.to_raw();
+    for raw in [0, apple + 2, apple + 1, u64::MAX] {
+        let result = dict.entry(EntryLocator::from_raw(raw));
+        assert!(matches!(result, Err(FormatError::NoSuchEntry(_))), "{raw}: {result:?}");
+    }
+}
+
+#[test]
+fn dsl_has_no_bundled_resources_yet() {
+    assert_eq!(open("dsl/basic.dsl").resource("a.png").unwrap(), None);
+}
+
+#[test]
 fn dictionary_files_are_recognised_by_their_file_name_suffix() {
-    for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx"] {
+    for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx", "a.dsl", "A.DSL"] {
         assert!(format::is_dictionary_file(Path::new(name)), "{name}");
     }
     for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a."] {

@@ -11,14 +11,15 @@ Package manager is **bun** (Tauri's `beforeDevCommand`/`beforeBuildCommand` call
 - `bun run build`: frontend only (`tsc` type-check + Vite build to `dist/`).
 - `cargo check` / `cargo clippy` / `cargo test`: run from `src-tauri/`.
 - `ULTRA_DICT_REFERENCE_DIR=<dir> cargo test --release --test reference_set -- --ignored --nocapture`: run from `src-tauri/` to smoke-test the format layer against a local folder of real dictionaries. Add the filter `indexing_benchmark` to time indexing the largest one through the library instead.
-- `cargo run` / `cargo run -- --check`: run from `tools/make-fixtures/` to regenerate or verify the MDict test fixtures in `src-tauri/tests/fixtures/` (see the README there) and the Speex ones in `crates/speex/tests/fixtures/`.
+- `cargo run` / `cargo run -- --check`: run from `tools/make-fixtures/` to regenerate or verify the MDict and DSL test fixtures in `src-tauri/tests/fixtures/` (see the README there) and the Speex ones in `crates/speex/tests/fixtures/`.
+- `cargo test` / `cargo clippy --all-targets`: run from `crates/dsl/` for the DSL reader.
 - `cargo test` / `cargo clippy --all-targets --features encode`: run from `crates/speex/` for the Speex decoder. `cargo run --release --example spx2wav -- <file>...` decodes real `.spx` files to `.wav` beside them, for listening.
 - `bun run notices`: regenerate `src/generated/third-party-notices.txt` (Help > About's "Third-party notices") after adding, removing or upgrading any Rust or npm dependency; `bun run notices --check` fails if it is stale. Needs `cargo install cargo-about --locked --features cli`; its settings, including the accepted licences, are in `about.toml`.
 - `ULTRA_DICT_LIBRARY=<file> bun run tauri dev`: run the app on another library database, leaving the real one (in the app data dir) untouched. Debug builds only.
 - `tools/isolation-check/`: the script-isolation check against the running app (see its README). Rerun it after upgrading Tauri, wry or WebView2, or changing how article frames are built.
 - `bun run tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`: regenerate the app icons from their SVG source (then delete the `android/` and `ios/` sets it also writes).
 
-CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. On Windows, macOS and Linux it runs `bun run build`, then `cargo clippy -D warnings` and `cargo test` in `src-tauri/` and `crates/speex/`. On Linux it also runs `bun run notices --check` and `make-fixtures --check`. There are no frontend tests or JS linter yet.
+CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. On Windows, macOS and Linux it runs `bun run build`, then `cargo clippy -D warnings` and `cargo test` in `src-tauri/`, `crates/speex/` and `crates/dsl/`. On Linux it also runs `bun run notices --check` and `make-fixtures --check`. There are no frontend tests or JS linter yet.
 
 ## Architecture
 
@@ -26,7 +27,7 @@ Tauri 2 desktop app: React 19 + TypeScript frontend (`src/`), Rust backend (`src
 
 **Target design:** read `docs/spec-v1.md` before any work on dictionary formats, indexing, search, article rendering or the library. It records the agreed v1 decisions and the build order. The prototype described below is what that spec replaces.
 
-**Formats.** `src-tauri/src/format/` defines the `Format` and `Dictionary` traits and our own types (`EntryLocator`, `Metadata`, `FormatError`). `format/mdict.rs` is the only file allowed to use `mdictlib`: keep its types and errors inside it.
+**Formats.** `src-tauri/src/format/` defines the `Format` and `Dictionary` traits and our own types (`EntryLocator`, `Metadata`, `FormatError`). A format is chosen by file-name suffix (`Format::suffixes`, longest match wins), and `format::is_dictionary_file` is the one check folder scans use. `format/mdict.rs` is the only file allowed to use `mdictlib`, and `format/dsl.rs` the only one allowed to use `crates/dsl`: keep their types and errors inside them. `crates/dsl` is our own DSL (ABBYY Lingvo) reader, a path dependency with no Tauri or library code: it reads the header and cards of a UTF-16LE `.dsl`, finds a card by the byte offset of its first headword line (the `EntryLocator`), and renders it as HTML (a `dsl-headword` heading, then the body; `[m1]`…`[m9]`, `[b]`, `[i]` and escapes so far, unknown tags dropped, text always escaped) styled by its `STYLESHEET`, which the adapter puts before every entry.
 
 **Library.** `src-tauri/src/library/` is the single seam over dictionaries, the SQLite index (`schema.sql`, versioned by `PRAGMA user_version`), search, articles and history. Dictionary and folder paths are stored canonical (`dunce::canonicalize`), so one file is one library entry however its path is spelled. Callers and `tests/library.rs` use only its public types; `rusqlite` and the format layer stay behind it. The one exception is the schema-migration test, which writes an old-version database with `rusqlite` directly.
 

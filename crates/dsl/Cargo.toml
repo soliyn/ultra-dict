@@ -1,0 +1,9 @@
+[package]
+name = "dsl"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Reads ABBYY Lingvo DSL dictionaries and renders their cards as HTML"
+license = "AGPL-3.0-only"
+
+[dependencies]

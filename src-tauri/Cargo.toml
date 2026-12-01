@@ -1,7 +1,7 @@
 [package]
 name = "ultra-dict"
 version = "0.1.0"
-description = "A desktop dictionary app for MDict dictionaries"
+description = "A desktop dictionary app for MDict and DSL dictionaries"
 authors = ["Sergiy Oliynyk"]
 license = "AGPL-3.0-only"
 publish = false
@@ -35,6 +35,8 @@ percent-encoding = "2"
 dunce = "1"
 # Speex sounds, which no webview plays, decoded to WAV (src/library/resource.rs).
 speex = { path = "../crates/speex" }
+# DSL dictionaries. Used only inside src/format/dsl.rs.
+dsl = { path = "../crates/dsl" }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
