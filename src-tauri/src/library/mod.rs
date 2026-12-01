@@ -967,8 +967,8 @@ fn folder_error(path: &Path, error: io::Error) -> LibraryError {
 /// Every dictionary file under `folder`, recursively, sorted by path.
 ///
 /// A dictionary file is whatever [`format::is_dictionary_file`] accepts;
-/// companion files such as `.mdd` volumes are found from them. Linked subfolders are not followed,
-/// so a link loop can't trap the scan. Subfolders that can't be read are
+/// companion files such as `.mdd` volumes are found from them. Linked
+/// subfolders are not followed, so a link loop can't trap the scan. Subfolders that can't be read are
 /// skipped; `folder` itself must be readable.
 fn find_dictionary_files(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
     let mut found = Vec::new();

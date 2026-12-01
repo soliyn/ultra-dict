@@ -194,7 +194,7 @@ fn dictionary_files_are_recognised_by_their_file_name_suffix() {
 }
 
 #[test]
-fn unknown_extension_is_unsupported() {
+fn unknown_suffix_is_unsupported() {
     let err = format::open(&fixture("loose-css/loose.css")).err().unwrap();
     assert!(matches!(err, FormatError::Unsupported(_)), "{err:?}");
 }

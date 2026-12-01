@@ -20,7 +20,8 @@ pub trait Format: Sync {
     /// Lowercase file-name suffixes this format opens, without the leading
     /// dot: `"mdx"`, or a compound one such as `"dsl.dz"`. A file matches
     /// when its name is a non-empty stem, a dot and the suffix, in any letter
-    /// case. If several formats match, the one with the longest suffix wins.
+    /// case. If several formats match, the one with the longest suffix wins,
+    /// and on a tie the one listed first in [`FORMATS`].
     fn suffixes(&self) -> &'static [&'static str];
 
     /// Opens the dictionary at `path` and reads its metadata.
@@ -93,12 +94,18 @@ pub fn is_dictionary_file(path: &Path) -> bool {
 }
 
 fn format_for(path: &Path) -> Option<&'static dyn Format> {
+    format_among(FORMATS, path)
+}
+
+/// The format in `formats` with the longest suffix matching `path`'s file
+/// name; on a tie, the earlier one.
+fn format_among(formats: &[&'static dyn Format], path: &Path) -> Option<&'static dyn Format> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    FORMATS
+    formats
         .iter()
-        .flat_map(|&format| format.suffixes().iter().map(move |suffix| (format, *suffix)))
+        .flat_map(|&format| format.suffixes().iter().map(move |&suffix| (format, suffix)))
         .filter(|(_, suffix)| has_suffix(&name, suffix))
-        .max_by_key(|(_, suffix)| suffix.len())
+        .reduce(|best, next| if next.1.len() > best.1.len() { next } else { best })
         .map(|(format, _)| format)
 }
 
@@ -322,11 +329,40 @@ mod tests {
         assert_eq!(title(Some("Title (No HTML code allowed)")), "My Dict");
     }
 
+    struct Stub(&'static str, &'static [&'static str]);
+
+    impl Format for Stub {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn suffixes(&self) -> &'static [&'static str] {
+            self.1
+        }
+
+        fn open(&self, _: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
+            Err(FormatError::Unsupported("stub".to_owned()))
+        }
+    }
+
+    fn chosen(formats: &[&'static dyn Format], name: &str) -> Option<&'static str> {
+        format_among(formats, Path::new(name)).map(|format| format.name())
+    }
+
     #[test]
-    fn formats_are_chosen_by_file_name_suffix() {
-        assert!(is_dictionary_file(Path::new("a.mdx")));
-        assert!(is_dictionary_file(Path::new("A.MDX")));
-        assert!(!is_dictionary_file(Path::new("a.mdd")));
-        assert!(!is_dictionary_file(Path::new("a")));
+    fn the_longest_matching_suffix_wins() {
+        static FORMATS: &[&dyn Format] = &[&Stub("gzip", &["dz"]), &Stub("dsl", &["dsl", "dsl.dz"])];
+        assert_eq!(chosen(FORMATS, "en-ru.dsl.dz"), Some("dsl"));
+        assert_eq!(chosen(FORMATS, "EN-RU.DSL.DZ"), Some("dsl"));
+        assert_eq!(chosen(FORMATS, "en-ru.dsl"), Some("dsl"));
+        assert_eq!(chosen(FORMATS, "en-ru.txt.dz"), Some("gzip"));
+        assert_eq!(chosen(FORMATS, ".dsl.dz"), Some("gzip"), "the stem of dsl.dz would be empty");
+        assert_eq!(chosen(FORMATS, "dsl.dz.bak"), None);
+    }
+
+    #[test]
+    fn the_earlier_format_wins_a_tie() {
+        static FORMATS: &[&dyn Format] = &[&Stub("first", &["dict"]), &Stub("second", &["dict"])];
+        assert_eq!(chosen(FORMATS, "a.dict"), Some("first"));
     }
 }
