@@ -54,7 +54,10 @@ pub struct EncodeOptions {
 pub fn encode(samples: &[i16], options: &EncodeOptions) -> Vec<u8> {
     let channels = usize::from(options.channels);
     assert!(channels == 1 || channels == 2, "1 or 2 channels");
-    assert!(samples.len().is_multiple_of(channels), "whole sample frames");
+    assert!(
+        samples.len().is_multiple_of(channels),
+        "whole sample frames"
+    );
     let total = (samples.len() / channels) as i64;
 
     // SAFETY: each pointer passed below is to a live local of the declared

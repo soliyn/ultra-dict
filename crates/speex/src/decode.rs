@@ -235,12 +235,18 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Wav> {
 
         let page_granule = last.absgp_page() as i64;
         let page_nb_packets = page.len() as i64;
+        // Granule positions come from the file, so this arithmetic is
+        // checked: a stream whose positions overflow it is refused.
         let skip_samples = match &decoder {
             Some(decoder) if page_granule > 0 => {
                 let frame_size = decoder.frame_size as i64;
-                let skip =
-                    page_nb_packets * frame_size * nframes as i64 - (page_granule - last_granule);
-                if last.last_in_stream() { -skip } else { skip }
+                let page_samples = page_nb_packets * frame_size * nframes as i64;
+                let skip = page_samples.checked_sub(page_granule.checked_sub(last_granule)?)?;
+                if last.last_in_stream() {
+                    skip.checked_neg()?
+                } else {
+                    skip
+                }
             }
             _ => 0,
         };
@@ -273,17 +279,20 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Wav> {
                     let mut frame_offset = 0i64;
                     let mut new_frame_size = frame_size as i64;
                     if packet_no == 1 && j == 0 && skip_samples > 0 {
-                        new_frame_size -= skip_samples + lookahead;
-                        frame_offset = skip_samples + lookahead;
+                        frame_offset = skip_samples.checked_add(lookahead)?;
+                        new_frame_size -= frame_offset;
                     }
                     if packet_no == page_nb_packets && skip_samples < 0 {
+                        // `skip_samples` is negative here, so the sum can't
+                        // overflow; the difference saturates.
                         let packet_length =
                             (nframes * frame_size) as i64 + skip_samples + lookahead;
-                        new_frame_size =
-                            (packet_length - (j * frame_size) as i64).clamp(0, frame_size as i64);
+                        new_frame_size = packet_length
+                            .saturating_sub((j * frame_size) as i64)
+                            .clamp(0, frame_size as i64);
                     }
                     if new_frame_size > 0 {
-                        let start = usize::try_from(frame_offset).ok()? * channels;
+                        let start = usize::try_from(frame_offset).ok()?.checked_mul(channels)?;
                         let end = start.checked_add(new_frame_size as usize * channels)?;
                         samples.extend_from_slice(frame.get(start..end)?);
                         if samples.len() > max_samples {

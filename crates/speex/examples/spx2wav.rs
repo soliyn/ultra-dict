@@ -8,9 +8,8 @@ fn main() {
             Some(wav) => {
                 let out = format!("{path}.wav");
                 std::fs::write(&out, wav.to_bytes()).expect("write output");
-                let seconds = wav.samples.len() as f64
-                    / f64::from(wav.sample_rate)
-                    / f64::from(wav.channels);
+                let seconds =
+                    wav.samples.len() as f64 / f64::from(wav.sample_rate) / f64::from(wav.channels);
                 println!(
                     "{path}: {} Hz, {} channel(s), {seconds:.2} s -> {out}",
                     wav.sample_rate, wav.channels

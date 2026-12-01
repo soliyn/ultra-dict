@@ -240,3 +240,35 @@ fn a_wav_is_written_as_a_16_bit_pcm_riff_file() {
     ];
     assert_eq!(wav.to_bytes(), expected);
 }
+
+#[test]
+fn extreme_granule_positions_are_refused_or_decoded_without_overflow() {
+    use ogg::writing::{PacketWriteEndInfo, PacketWriter};
+    let packets = packets("nb.spx");
+    for extreme in [
+        u64::MAX,
+        i64::MAX as u64,
+        i64::MIN as u64,
+        i64::MAX as u64 - 1,
+    ] {
+        let mut out = Vec::new();
+        let mut writer = PacketWriter::new(std::io::Cursor::new(&mut out));
+        let n = packets.len();
+        for (i, packet) in packets.iter().enumerate() {
+            let info = if i + 1 == n {
+                PacketWriteEndInfo::EndStream
+            } else {
+                PacketWriteEndInfo::EndPage
+            };
+            // Alternate an extreme position with 1, so the differences
+            // between pages are extreme both ways.
+            let granule = if i % 2 == 0 { extreme } else { 1 };
+            writer
+                .write_packet(packet.clone(), 1, info, granule)
+                .unwrap();
+        }
+        drop(writer);
+        // Either outcome is fine; panicking on overflow is not.
+        let _ = speex::decode(&out);
+    }
+}
