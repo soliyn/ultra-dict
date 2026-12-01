@@ -1102,6 +1102,41 @@ body,
   margin: 0 0 8px;
 }
 
+.about .about-legal {
+  font-size: 0.9em;
+  color: var(--fg-muted);
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.about-text-dialog {
+  width: min(720px, 80vw);
+  height: min(600px, 80vh);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+
+.about-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0 20px 20px;
+  padding: 8px 12px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.about-text:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
 .about-actions {
   display: flex;
   justify-content: flex-end;
