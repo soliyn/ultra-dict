@@ -86,7 +86,8 @@ fn main() -> ExitCode {
 
     verify(&out_dir.join(DICTIONARY_FIXTURES));
     verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
-    println!("verified with mdictlib");
+    verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
+    println!("verified the contents");
     ExitCode::SUCCESS
 }
 
@@ -824,6 +825,22 @@ const DSL_BASIC: &str = concat!(
     "crlf\r\n",
     "\t[m1]строка[/m]\r\n",
 );
+
+/// Decodes `dsl/basic.dsl` independently of the app's reader and checks
+/// its header and headword lines.
+fn verify_dsl_basic(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/basic.dsl")).expect("read basic.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    assert!(text.starts_with("#NAME\t\"Basic DSL Test\"\n"));
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["apple", "bank", "bank", "résumé", "fish \\(n.\\)", "crlf"]);
+}
 
 fn utf16le_with_bom(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0xFE];

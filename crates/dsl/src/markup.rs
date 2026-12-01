@@ -16,11 +16,7 @@ pub fn body_to_html(body: &str) -> String {
 fn render_line(html: &mut String, line: &str) {
     let (level, mut rest) = margin(line);
     match level {
-        Some(level) => {
-            html.push_str(r#"<div class="dsl-m"#);
-            html.push(level);
-            html.push_str(r#"">"#);
-        }
+        Some(level) => html.push_str(&format!(r#"<div class="dsl-m{level}">"#)),
         None => html.push_str(r#"<div class="dsl-line">"#),
     }
     let mut open: Vec<&str> = Vec::new();
@@ -54,19 +50,19 @@ fn render_line(html: &mut String, line: &str) {
     html.push_str("</div>");
 }
 
-/// The indentation level a line's leading `[m]` (`'0'`) or `[m1]`…`[m9]`
+/// The indentation level (0 to 9) a line's leading `[m]` or `[m1]`…`[m9]`
 /// sets, and the rest of the line. Its `[/m]` is left to be dropped as a
 /// stray close.
-fn margin(line: &str) -> (Option<char>, &str) {
+fn margin(line: &str) -> (Option<u32>, &str) {
     let Some(rest) = line.strip_prefix("[m") else {
         return (None, line);
     };
     if let Some(rest) = rest.strip_prefix(']') {
-        return (Some('0'), rest);
+        return (Some(0), rest);
     }
     let mut chars = rest.chars();
     match (chars.next(), chars.next()) {
-        (Some(level @ '1'..='9'), Some(']')) => (Some(level), &rest[2..]),
+        (Some(digit @ '1'..='9'), Some(']')) => (digit.to_digit(10), &rest[2..]),
         _ => (None, line),
     }
 }

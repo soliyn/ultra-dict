@@ -2043,6 +2043,26 @@ fn the_startup_check_reindexes_a_changed_dsl_file_and_marks_a_deleted_one_missin
 }
 
 #[test]
+fn a_missing_dsl_dictionary_can_be_relocated() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/basic.dsl");
+    library.rename(dsl.id, "Mine").unwrap();
+    let dsl = current(&library, dsl.id);
+    let moved = dir.path().join("moved.dsl");
+    fs::rename(&dsl.path, &moved).unwrap();
+    library.check_files().unwrap();
+    assert_eq!(current(&library, dsl.id).status, Status::Missing);
+
+    library.relocate(dsl.id, &moved).unwrap();
+    index_all(&library);
+    let relocated = current(&library, dsl.id);
+    assert_eq!(relocated.status, Status::Ready);
+    assert_eq!(settings(&relocated), settings(&dsl));
+    assert!(entries(&library, "apple")[0].contains("яблоко"));
+}
+
+#[test]
 fn history_survives_reopening_and_can_be_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("library.sqlite3");

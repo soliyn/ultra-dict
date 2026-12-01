@@ -40,7 +40,7 @@ pub struct Headword {
     pub text: String,
     /// Byte offset of the card's first headword line, for
     /// [`Dictionary::card_html`].
-    pub card: u64,
+    pub card_offset: u64,
 }
 
 /// Why a DSL file could not be read.
@@ -151,7 +151,7 @@ impl Dictionary {
                 match kind(&line.text) {
                     LineKind::Headword => {
                         let card = *card.get_or_insert(line.offset);
-                        return Some(Ok(Headword { text: headword_text(&line.text), card }));
+                        return Some(Ok(Headword { text: headword_text(&line.text), card_offset: card }));
                     }
                     LineKind::Body => card = None,
                     LineKind::Empty => {}

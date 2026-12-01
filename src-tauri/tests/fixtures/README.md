@@ -4,7 +4,7 @@ Tiny MDict and DSL dictionaries for the automated Rust tests (see `docs/spec-v1.
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, and the `speex` crate's encoder for Speex sounds). It also writes the Speex streams in `crates/speex/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -12,7 +12,7 @@ cargo run              # rewrite every fixture in this folder
 cargo run -- --check   # exit non-zero if a committed fixture differs from a fresh build
 ```
 
-Output is byte-for-byte deterministic. Both modes then reopen every fixture with `mdictlib` and check the contents listed below. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
+Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL one by decoding its text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
 
 `.gitattributes` marks this folder `-text`, so git never rewrites line endings here (that would break `--check`).
 
@@ -69,7 +69,7 @@ One headword, `hello`, whose sound links point at Speex files, for serving Speex
 
 ### `dsl/` — `basic.dsl`
 
-A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF line endings and tab-indented card bodies, as Lingvo writes them. Its header declares `#NAME "Basic DSL Test"` and the index and contents languages. `make-fixtures` doesn't reopen it; the format and library tests read it.
+A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF line endings and tab-indented card bodies, as Lingvo writes them. Its header declares `#NAME "Basic DSL Test"` and the index and contents languages. `make-fixtures` checks its byte-order mark, `#NAME` and headword lines; the format and library tests read the cards.
 
 | Headword(s) | What it covers |
 |---|---|
