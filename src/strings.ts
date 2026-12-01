@@ -101,6 +101,16 @@ export const strings = {
   appName: "Ultra Dict",
   appVersion: (version: string) => `Version ${version}`,
   appDescription: "A desktop dictionary for MDict dictionaries.",
+  aboutCopyright: "Copyright © 2026 Sergiy Oliynyk",
+  aboutLicence:
+    "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3.",
+  aboutWarranty: "It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law.",
+  aboutSource: "Source code",
+  aboutLicenceButton: "Licence",
+  aboutNotices: "Third-party notices",
+  aboutLicenceTitle: "Licence",
+  aboutNoticesTitle: "Third-party notices",
+  aboutTextUnavailable: "This text could not be loaded.",
   indexingStatus: (title: string, done: number, total: number) => `Indexing ${title}… ${percent(done, total)}%`,
   enabledLabel: (title: string) => `Use ${title}`,
   statusReady: (count: number) =>
