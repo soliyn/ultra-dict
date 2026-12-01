@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Builds and tests on every platform we ship for (docs/spec-v1.md:
+  # Windows first, macOS and Linux kept buildable).
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            crates/speex
+
+      - run: bun install --frozen-lockfile
+      # Type-checks the frontend, and writes the dist/ the Rust build embeds.
+      - run: bun run build
+
+      - name: Clippy (app)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (app)
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Clippy (speex)
+        working-directory: crates/speex
+        run: cargo clippy --all-targets --features encode -- -D warnings
+      - name: Test (speex)
+        working-directory: crates/speex
+        run: cargo test
+
+  # Generated files that must match their sources.
+  generated:
+    name: Generated files
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/make-fixtures
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - run: bun install --frozen-lockfile
+      - name: Third-party notices are current
+        run: bun run notices --check
+      - name: Test fixtures are current
+        working-directory: tools/make-fixtures
+        run: cargo run -- --check

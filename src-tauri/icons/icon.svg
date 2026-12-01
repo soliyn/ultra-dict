@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="208" fill="url(#bg)"/>
+  <!-- open book: two pages meeting at the spine -->
+  <path d="M512 300 C 420 236 300 220 196 236 L 196 744 C 300 728 420 744 512 808 Z" fill="#ffffff"/>
+  <path d="M512 300 C 604 236 724 220 828 236 L 828 744 C 724 728 604 744 512 808 Z" fill="#dbeafe"/>
+  <!-- text lines on the left page -->
+  <g stroke="#93c5fd" stroke-width="28" stroke-linecap="round">
+    <path d="M262 364 C 330 358 392 368 446 392"/>
+    <path d="M262 460 C 330 454 392 464 446 488"/>
+    <path d="M262 556 C 330 550 392 560 446 584"/>
+  </g>
+  <!-- magnifier on the right page: looking a word up -->
+  <circle cx="660" cy="470" r="92" fill="none" stroke="#1d4ed8" stroke-width="40"/>
+  <path d="M726 536 L 788 598" stroke="#1d4ed8" stroke-width="48" stroke-linecap="round"/>
+</svg>

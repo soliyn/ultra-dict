@@ -1,7 +1,7 @@
 [package]
 name = "ultra-dict"
 version = "0.1.0"
-description = "A Tauri App"
+description = "A desktop dictionary app for MDict dictionaries"
 authors = ["Sergiy Oliynyk"]
 license = "AGPL-3.0-only"
 publish = false
