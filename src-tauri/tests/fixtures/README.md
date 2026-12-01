@@ -74,4 +74,4 @@ One headword, `hello`, whose sound links point at Speex files, for serving Speex
 
 ## Licence
 
-Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed), the WAV samples (computed square wave) and the Speex sounds (computed triangle waves). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is MIT, like the rest of the repository.
+Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed), the WAV samples (computed square wave) and the Speex sounds (computed triangle waves). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is AGPL-3.0-only, like the rest of the repository.
