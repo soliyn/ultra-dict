@@ -2,6 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use super::Resource;
+
 /// A resource path as articles write it, reduced to plain segments.
 ///
 /// Accepts `/` or `\` separators, ignores leading separators, empty and `.`
@@ -33,6 +35,23 @@ pub(super) fn loose_file(folder: &Path, segments: &[&str]) -> Option<PathBuf> {
     (inside && real.is_file()).then_some(real)
 }
 
+/// Resource `bytes` read from `path`, with their content type, in a form the
+/// webview can use: Ogg Speex, which no webview plays, becomes WAV. Only
+/// Ogg extensions are tried, so other resources cost nothing; anything that
+/// doesn't decode is served as it is.
+pub(super) fn playable(path: &str, bytes: Vec<u8>) -> Resource {
+    let content_type = content_type(path);
+    if content_type.starts_with("audio/ogg")
+        && let Some(wav) = speex::decode(&bytes)
+    {
+        return Resource {
+            bytes: wav.to_bytes(),
+            content_type: "audio/wav",
+        };
+    }
+    Resource { bytes, content_type }
+}
+
 /// The MIME type for a resource, by file extension.
 pub(super) fn content_type(path: &str) -> &'static str {
     let ext = path
@@ -60,7 +79,9 @@ pub(super) fn content_type(path: &str) -> &'static str {
         "eot" => "application/vnd.ms-fontobject",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
-        "ogg" | "oga" | "spx" => "audio/ogg",
+        "ogg" | "oga" => "audio/ogg",
+        // Served under this type only if it doesn't decode (see `playable`).
+        "spx" => "audio/ogg; codecs=speex",
         "m4a" => "audio/mp4",
         "mp4" => "video/mp4",
         _ => "application/octet-stream",

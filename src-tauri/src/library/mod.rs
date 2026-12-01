@@ -863,6 +863,9 @@ impl Library {
     /// that would leave the folder (`..`, absolute paths), which are refused.
     /// Dictionaries routinely reference resources the user's copy lacks, so
     /// none of this is an error. `Err` means the database failed.
+    ///
+    /// Ogg Speex sounds come back decoded, as WAV, because no webview plays
+    /// Speex; a Speex file that doesn't decode comes back as it is.
     pub fn resource(&self, id: DictionaryId, path: &str) -> Result<Option<Resource>, LibraryError> {
         let Some(segments) = resource::segments(path) else {
             return Ok(None);
@@ -876,7 +879,6 @@ impl Library {
             return Ok(None);
         };
         let relative = segments.join("/");
-        let content_type = resource::content_type(&relative);
 
         // A dictionary or resource file that can't be read only means this
         // resource isn't there; the article itself reports unreadable files.
@@ -889,7 +891,7 @@ impl Library {
             let folder = dict_path.parent()?;
             fs::read(resource::loose_file(folder, &segments)?).ok()
         });
-        Ok(bytes.map(|bytes| Resource { bytes, content_type }))
+        Ok(bytes.map(|bytes| resource::playable(&relative, bytes)))
     }
 
     /// The open reader for dictionary `id`, opening `path` if needed.
@@ -1089,7 +1091,7 @@ pub struct ArticleSection {
 pub struct Resource {
     pub bytes: Vec<u8>,
     /// MIME type, from the file extension (`application/octet-stream` if
-    /// unknown).
+    /// unknown), or `audio/wav` for Speex decoded to WAV.
     pub content_type: &'static str,
 }
 

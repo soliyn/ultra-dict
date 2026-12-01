@@ -620,6 +620,34 @@ fn resources_come_from_the_mdd_with_a_content_type() {
 }
 
 #[test]
+fn speex_sounds_are_served_as_wav() {
+    let (_dir, mut library) = new_library();
+    let speex = add(&mut library, "speex/speex.mdx");
+    // From the .mdd (narrowband, 8 kHz) and beside the .mdx (wideband, 16 kHz).
+    for (path, rate) in [("hello.spx", 8000u32), ("loose.spx", 16000)] {
+        let sound = resource(&library, &speex, path).unwrap_or_else(|| panic!("{path}"));
+        assert_eq!(sound.content_type, "audio/wav", "{path}");
+        assert_eq!(&sound.bytes[..4], b"RIFF", "{path}");
+        assert_eq!(&sound.bytes[8..12], b"WAVE", "{path}");
+        assert_eq!(sound.bytes[24..28], rate.to_le_bytes(), "{path}");
+    }
+}
+
+#[test]
+fn audio_that_isnt_speex_is_served_as_it_is() {
+    let (_dir, mut library) = new_library();
+    let speex = add(&mut library, "speex/speex.mdx");
+    // A .spx that won't decode keeps a type no webview mistakes for Vorbis,
+    // so it fails to play as an unsupported format.
+    let broken = resource(&library, &speex, "broken.spx").expect("broken.spx");
+    assert_eq!(broken.content_type, "audio/ogg; codecs=speex");
+    assert_eq!(broken.bytes, b"not a Speex stream");
+    let ogg = resource(&library, &speex, "tone.ogg").expect("tone.ogg");
+    assert_eq!(ogg.content_type, "audio/ogg");
+    assert_eq!(&ogg.bytes[..4], b"OggS");
+}
+
+#[test]
 fn resource_paths_accept_leading_and_back_slashes() {
     let (_dir, mut library) = new_library();
     let basic = add(&mut library, "basic/basic.mdx");
