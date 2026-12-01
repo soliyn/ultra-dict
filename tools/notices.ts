@@ -153,7 +153,8 @@ function generate(): string {
 
 const text = generate();
 if (process.argv.includes("--check")) {
-  const current = existsSync(output) ? readFileSync(output, "utf8") : "";
+  // Git may have checked it out with CRLF line ends.
+  const current = existsSync(output) ? readFileSync(output, "utf8").replace(/\r\n/g, "\n") : "";
   if (current !== text) {
     console.error(`${output} is out of date: run \`bun run notices\``);
     process.exit(1);
