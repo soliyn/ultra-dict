@@ -1,0 +1,17 @@
+[package]
+name = "speex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Decodes Ogg Speex (.spx) to WAV, over the vendored libspeex decoder"
+license = "MIT AND BSD-3-Clause"
+
+[features]
+# The libspeex encoder, for generating test fixtures (tools/make-fixtures).
+encode = []
+
+[dependencies]
+ogg = "0.9"
+
+[build-dependencies]
+cc = "1"

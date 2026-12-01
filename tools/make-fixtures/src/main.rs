@@ -5,12 +5,18 @@
 //! ```text
 //! cargo run                 # (re)write the fixtures
 //! cargo run -- --check      # fail if the committed fixtures differ from a fresh build
-//! cargo run -- <OUT_DIR>    # write somewhere else
+//! cargo run -- <OUT_DIR>    # write somewhere else (laid out like the repo root)
 //! ```
 //!
-//! Output is byte-for-byte deterministic: no timestamps, no floating point,
-//! fixed insertion order. After writing (or checking), every fixture is
-//! reopened with `mdictlib` and its expected contents are asserted.
+//! It writes two folders: the dictionaries in `src-tauri/tests/fixtures` and
+//! the Speex streams the `speex` crate's tests decode, in
+//! `crates/speex/tests/fixtures`.
+//!
+//! Output is byte-for-byte deterministic: no timestamps, fixed insertion
+//! order, and no floating point except inside the Speex encoder (so the
+//! `.spx` files are reproducible on one platform, not necessarily across
+//! compilers). After writing (or checking), every dictionary is reopened
+//! with `mdictlib` and its expected contents are asserted.
 //!
 //! All dictionary text, CSS, the image and the sound are written in this file
 //! and are original; see `src-tauri/tests/fixtures/README.md` for the licence.
@@ -24,6 +30,10 @@ use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression
 
 /// Relative path (with `/` separators) → file bytes.
 type Files = BTreeMap<&'static str, Vec<u8>>;
+
+/// Where the two fixture folders sit, relative to the repo root.
+const DICTIONARY_FIXTURES: &str = "src-tauri/tests/fixtures";
+const SPEEX_FIXTURES: &str = "crates/speex/tests/fixtures";
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -42,9 +52,7 @@ fn main() -> ExitCode {
             }
         }
     }
-    let out_dir = out_dir.unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/tests/fixtures")
-    });
+    let out_dir = out_dir.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
 
     let files = build_all();
 
@@ -76,7 +84,8 @@ fn main() -> ExitCode {
         println!("total {total} bytes in {} files", files.len());
     }
 
-    verify(&out_dir);
+    verify(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified with mdictlib");
     ExitCode::SUCCESS
 }
@@ -85,7 +94,18 @@ fn main() -> ExitCode {
 // Fixture content
 // ---------------------------------------------------------------------------
 
-fn build_all() -> Files {
+/// Every fixture, keyed by its path from the repo root.
+fn build_all() -> BTreeMap<String, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for (root, files) in [(DICTIONARY_FIXTURES, build_dictionaries()), (SPEEX_FIXTURES, build_speex_streams())] {
+        for (rel, bytes) in files {
+            all.insert(format!("{root}/{rel}"), bytes);
+        }
+    }
+    all
+}
+
+fn build_dictionaries() -> Files {
     let mut files = Files::new();
     build_basic(&mut files);
     build_multivolume(&mut files);
@@ -94,6 +114,7 @@ fn build_all() -> Files {
     build_encrypted(&mut files);
     build_damaged(&mut files);
     build_scripts(&mut files);
+    build_speex_dictionary(&mut files);
     files
 }
 
@@ -660,4 +681,110 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+// ---------------------------------------------------------------------------
+// Speex
+// ---------------------------------------------------------------------------
+
+/// The Speex streams for the `speex` crate's decoding tests: one per mode,
+/// a header rate that isn't the mode's own (as `speexenc` writes for
+/// 44.1 kHz input), stereo, and an Ogg stream that isn't Speex. Each holds
+/// a triangle wave whose period is a whole number of samples, so its pitch
+/// is exact: the tests detect it to catch audio played at the wrong rate.
+fn build_speex_streams() -> Files {
+    use speex::Mode::{Narrowband, UltraWideband, Wideband};
+    let mut files = Files::new();
+    // (file, mode, header rate, period in samples → tone, VBR)
+    files.insert("nb.spx", spx_tone(Narrowband, 8000, 16, 1, false)); // 500 Hz
+    files.insert("wb.spx", spx_tone(Wideband, 16000, 16, 1, false)); // 1000 Hz
+    files.insert("uwb.spx", spx_tone(UltraWideband, 32000, 32, 1, true)); // 1000 Hz
+    files.insert("uwb-44100.spx", spx_tone(UltraWideband, 44100, 49, 1, true)); // 900 Hz
+    files.insert("stereo.spx", spx_tone(Narrowband, 8000, 16, 2, false)); // 500 Hz
+    files.insert("not-speex.ogg", ogg_not_speex());
+    files
+}
+
+/// 0.3 s of a triangle wave with the given period, as Ogg Speex in pages of
+/// 10 packets (so every stream spans several pages).
+fn spx_tone(mode: speex::Mode, rate: u32, period: u32, channels: u16, vbr: bool) -> Vec<u8> {
+    let samples: Vec<i16> = (0..rate * 3 / 10)
+        .flat_map(|i| {
+            let sample = triangle(i, period);
+            std::iter::repeat_n(sample, usize::from(channels))
+        })
+        .collect();
+    let options = speex::EncodeOptions {
+        mode,
+        rate,
+        channels,
+        quality: 8,
+        vbr,
+        packets_per_page: 10,
+        serial: 0x5350_5821,
+    };
+    speex::encode(&samples, &options)
+}
+
+/// A triangle wave at amplitude 8,000, computed in integers.
+fn triangle(i: u32, period: u32) -> i16 {
+    let phase = (i % period) as i32;
+    let half = period as i32 / 2;
+    let up = if phase < half { phase } else { period as i32 - phase };
+    // `up` runs 0..=half and back; centre it and scale to ±8000.
+    ((up * 2 - half) * 8000 / half) as i16
+}
+
+/// A valid Ogg stream whose first packet is not a Speex header.
+fn ogg_not_speex() -> Vec<u8> {
+    use ogg::writing::{PacketWriteEndInfo, PacketWriter};
+    let mut out = Vec::new();
+    let mut writer = PacketWriter::new(std::io::Cursor::new(&mut out));
+    writer
+        .write_packet(&b"vorbis not really"[..], 7, PacketWriteEndInfo::EndPage, 0)
+        .unwrap();
+    writer
+        .write_packet(&[0u8; 32][..], 7, PacketWriteEndInfo::EndStream, 100)
+        .unwrap();
+    drop(writer);
+    out
+}
+
+/// `speex/`: a dictionary whose sounds are Speex, for the library's
+/// conversion to WAV: `hello.spx` (Ogg Speex) and `broken.spx` (not Speex)
+/// in the `.mdd`, `tone.ogg` (Ogg, not Speex) in the `.mdd`, and
+/// `loose.spx` (Ogg Speex) beside the `.mdx`.
+fn build_speex_dictionary(files: &mut Files) {
+    let mut mdx = MdxBuilder::new();
+    mdx.header_attribute("Title", "Speex Test Dictionary").unwrap();
+    mdx.add_entry("hello", SPEEX_ENTRY).unwrap();
+    files.insert("speex/speex.mdx", finish_mdx(mdx));
+
+    let mut mdd = MddBuilder::new();
+    mdd.add_resource("\\hello.spx", &spx_tone(speex::Mode::Narrowband, 8000, 16, 1, false))
+        .unwrap();
+    mdd.add_resource("\\broken.spx", b"not a Speex stream").unwrap();
+    mdd.add_resource("\\tone.ogg", &ogg_not_speex()).unwrap();
+    files.insert("speex/speex.mdd", finish_mdd(mdd));
+    files.insert(
+        "speex/loose.spx",
+        spx_tone(speex::Mode::Wideband, 16000, 16, 1, false),
+    );
+}
+
+const SPEEX_ENTRY: &str = concat!(
+    r#"<div class="entry"><b>hello</b> "#,
+    r#"<a href="sound://hello.spx">mdd</a> "#,
+    r#"<a href="sound://loose.spx">loose</a> "#,
+    r#"<a href="sound://broken.spx">broken</a></div>"#,
+);
+
+fn verify_speex_dictionary(dir: &Path) {
+    let mdx = MdxFile::open(dir.join("speex/speex.mdx")).expect("open speex.mdx");
+    assert_eq!(mdx.len(), 1);
+    let mdd = MddFile::open(dir.join("speex/speex.mdd")).expect("open speex.mdd");
+    assert!(mdd_bytes(&mdd, "\\hello.spx").starts_with(b"OggS"));
+    assert_eq!(mdd_bytes(&mdd, "\\broken.spx"), b"not a Speex stream");
+    assert!(mdd_bytes(&mdd, "\\tone.ogg").starts_with(b"OggS"));
+    assert!(fs::read(dir.join("speex/loose.spx")).unwrap().starts_with(b"OggS"));
 }
