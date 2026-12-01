@@ -31,6 +31,8 @@ tauri-plugin-dialog = "2"
 percent-encoding = "2"
 # Canonical paths without the `\\?\` prefix on Windows (src/library/mod.rs).
 dunce = "1"
+# Speex sounds, which no webview plays, decoded to WAV (src/library/resource.rs).
+speex = { path = "../crates/speex" }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
