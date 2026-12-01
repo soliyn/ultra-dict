@@ -24,7 +24,7 @@ impl Format for Mdict {
         "MDict"
     }
 
-    fn extensions(&self) -> &'static [&'static str] {
+    fn suffixes(&self) -> &'static [&'static str] {
         &["mdx"]
     }
 

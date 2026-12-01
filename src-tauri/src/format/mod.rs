@@ -17,8 +17,11 @@ pub trait Format: Sync {
     /// Short human-readable name, e.g. `"MDict"`.
     fn name(&self) -> &'static str;
 
-    /// Lowercase file extensions (without the dot) this format opens.
-    fn extensions(&self) -> &'static [&'static str];
+    /// Lowercase file-name suffixes this format opens, without the leading
+    /// dot: `"mdx"`, or a compound one such as `"dsl.dz"`. A file matches
+    /// when its name is a non-empty stem, a dot and the suffix, in any letter
+    /// case. If several formats match, the one with the longest suffix wins.
+    fn suffixes(&self) -> &'static [&'static str];
 
     /// Opens the dictionary at `path` and reads its metadata.
     ///
@@ -76,24 +79,34 @@ pub trait Dictionary: Send + Sync {
 /// Every compiled-in format.
 static FORMATS: &[&dyn Format] = &[&mdict::Mdict];
 
-/// Opens `path` with the format its extension selects.
+/// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
     format_for(path)
         .ok_or_else(|| FormatError::Unsupported("not a supported dictionary file".to_owned()))?
         .open(path)
 }
 
-/// Whether some compiled-in format opens files like `path` (by extension).
+/// Whether some compiled-in format opens files like `path` (by file-name
+/// suffix). The one check for what counts as a dictionary file.
 pub fn is_dictionary_file(path: &Path) -> bool {
     format_for(path).is_some()
 }
 
 fn format_for(path: &Path) -> Option<&'static dyn Format> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     FORMATS
         .iter()
-        .copied()
-        .find(|format| format.extensions().contains(&ext.as_str()))
+        .flat_map(|&format| format.suffixes().iter().map(move |suffix| (format, *suffix)))
+        .filter(|(_, suffix)| has_suffix(&name, suffix))
+        .max_by_key(|(_, suffix)| suffix.len())
+        .map(|(format, _)| format)
+}
+
+/// Whether `name` is a non-empty stem, a dot and `suffix`.
+fn has_suffix(name: &str, suffix: &str) -> bool {
+    name.strip_suffix(suffix)
+        .and_then(|rest| rest.strip_suffix('.'))
+        .is_some_and(|stem| !stem.is_empty())
 }
 
 /// Dictionary metadata shown in the library.
@@ -310,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_are_chosen_by_extension() {
+    fn formats_are_chosen_by_file_name_suffix() {
         assert!(is_dictionary_file(Path::new("a.mdx")));
         assert!(is_dictionary_file(Path::new("A.MDX")));
         assert!(!is_dictionary_file(Path::new("a.mdd")));
