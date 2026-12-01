@@ -1,6 +1,21 @@
 # Third-party notices
 
-ultra-dict is MIT-licensed. This file lists third-party code vendored into this repository and the notice each one requires. Dependencies fetched by Cargo or bun carry their own licences, and are not listed here yet. Shipping all notices with the installed app is pre-release work (`docs/spec-v1.md`, "Scope").
+ultra-dict is licensed under AGPL-3.0-only (`LICENSE`). This file lists third-party code vendored into this repository, plus code we ship whose notice its own package leaves out, and the notice each one requires. Other dependencies fetched by Cargo or bun carry their own licences, and are not listed here yet. Shipping all notices with the installed app is pre-release work (`docs/spec-v1.md`, "Scope").
+
+## mdict-rs
+
+- Where: inside the `mdictlib` 0.2.8 crate (fetched by Cargo, MIT as published), which reads MDict files.
+- Why it's listed: about half of `mdict-rs`'s distinctive source lines appear verbatim in `mdictlib`, which doesn't credit it (issue #2). We treat that code as `mdict-rs`'s and give its notice here.
+- Licence: AGPL-3.0-only, the same licence as ultra-dict. Full text: `LICENSE`.
+- Source: https://github.com/Initsnow/mdict-rs
+
+```text
+mdict-rs
+Copyright (C) 2026 Initsnow
+
+Licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only).
+```
 
 ## libspeex 1.2.1
 

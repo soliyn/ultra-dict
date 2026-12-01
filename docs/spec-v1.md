@@ -8,9 +8,12 @@ A desktop dictionary app: the user adds dictionary files of various formats and 
 
 **Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
 
-License: MIT.
+License: AGPL-3.0-only (`LICENSE`). Chosen so the app can ship `mdictlib`, which appears to contain AGPL-3.0-only `mdict-rs` code (see MDict below). AGPL-3.0-only matches `mdict-rs`'s licence. Switching back to a permissive licence would mean replacing `mdictlib` first.
 
-**Before any release:** the installed app must carry its dependencies' licence notices, including the BSD-3-Clause notice of the vendored libspeex (listed with any other bundled code in `THIRD-PARTY-NOTICES.md`), for example generated for every crate with a tool such as `cargo-about` and shown from Help > About. Like the `mdictlib` release blocker below, this is pre-release work.
+**Before any release:**
+
+- The installed app must carry its dependencies' licence notices: the BSD-3-Clause notice of the vendored libspeex and the `mdict-rs` attribution (both in `THIRD-PARTY-NOTICES.md`), plus the notices of every Cargo and bun dependency, for example generated with a tool such as `cargo-about`. Help > About shows them.
+- Every binary must come with its Corresponding Source (AGPL-3.0 §6): publish the source of each released version, and have Help > About state the licence and link to that source.
 
 ## Formats
 
@@ -21,7 +24,7 @@ License: MIT.
 
 - Parsed with the `mdictlib` crate, 0.2.8 pinned exactly, `lzo` feature enabled. It passed on all 25 local dictionaries (issue #2).
 - **Replaceable layer:** `mdictlib` is used only inside the MDict adapter. No `mdictlib` type, error or concept leaks out of it; the entry locator stored in SQLite is our own opaque value (physical position in the file). The Library tests drive only our interfaces, so they double as the acceptance suite for a replacement reader.
-- **Release blocker:** `mdictlib`'s MIT license is in doubt. About half of `mdict-rs`'s (AGPL-3.0) distinctive source lines appear verbatim in it, with no attribution (#2). Before any public release or distribution, replace it with our own MIT reader (written from format documentation, not from GPL/AGPL code such as GoldenDict-ng or `readmdict`), or get its licensing confirmed by the authors.
+- **Licence:** `mdictlib` is published as MIT, but about half of `mdict-rs`'s (AGPL-3.0-only) distinctive source lines appear verbatim in it, with no attribution (#2). The app is therefore AGPL-3.0-only, so whichever licence that code is really under, we may ship it. `mdictlib` dropped the `mdict-rs` copyright notice, so `THIRD-PARTY-NOTICES.md` supplies it. This replaces the earlier release blocker (replace `mdictlib` with our own MIT reader, or get its licence confirmed).
 - Supported: MDX v1.2 and v2.0; zlib and LZO; key-index encryption (`Encrypted="2"`). MDX 3.0 is not supported.
 - Dictionaries requiring a registration key (`Encrypted="1"`) are rejected with a clear "unsupported: needs registration key" error.
 - Companion resources: `name.mdd`, `name.1.mdd`, `name.2.mdd`, … next to the `.mdx` are discovered automatically, searched in volume order.

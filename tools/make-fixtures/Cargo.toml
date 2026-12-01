@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "Generates the tiny MDict test dictionaries in src-tauri/tests/fixtures"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [dependencies]
 # Same pin as the app's MDict adapter (docs/spec-v1.md).
