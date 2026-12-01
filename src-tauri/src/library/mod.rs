@@ -966,9 +966,9 @@ fn folder_error(path: &Path, error: io::Error) -> LibraryError {
 
 /// Every dictionary file under `folder`, recursively, sorted by path.
 ///
-/// Only `.mdx` files (any letter case) for now; companion files such as
-/// `.mdd` volumes are found from them. Linked subfolders are not followed,
-/// so a link loop can't trap the scan. Subfolders that can't be read are
+/// A dictionary file is whatever [`format::is_dictionary_file`] accepts;
+/// companion files such as `.mdd` volumes are found from them. Linked
+/// subfolders are not followed, so a link loop can't trap the scan. Subfolders that can't be read are
 /// skipped; `folder` itself must be readable.
 fn find_dictionary_files(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
     let mut found = Vec::new();
@@ -984,17 +984,13 @@ fn find_dictionary_files(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
             let path = entry.path();
             if kind.is_dir() {
                 pending.push(path);
-            } else if is_dictionary_file(&path) && path.is_file() {
+            } else if format::is_dictionary_file(&path) && path.is_file() {
                 found.push(path);
             }
         }
     }
     found.sort();
     Ok(found)
-}
-
-fn is_dictionary_file(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mdx"))
 }
 
 /// Every dictionary id, in library order.

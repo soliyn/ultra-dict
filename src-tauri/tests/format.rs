@@ -184,7 +184,17 @@ fn missing_file_is_an_io_error() {
 }
 
 #[test]
-fn unknown_extension_is_unsupported() {
+fn dictionary_files_are_recognised_by_their_file_name_suffix() {
+    for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx"] {
+        assert!(format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+    for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a."] {
+        assert!(!format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn unknown_suffix_is_unsupported() {
     let err = format::open(&fixture("loose-css/loose.css")).err().unwrap();
     assert!(matches!(err, FormatError::Unsupported(_)), "{err:?}");
 }
