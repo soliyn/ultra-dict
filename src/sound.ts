@@ -25,8 +25,9 @@ let current: HTMLAudioElement | null = null;
 /**
  * Plays `path` from dictionary `dictId`, stopping whatever was playing.
  *
- * The webview plays mp3, wav and ogg; anything else (e.g. Speex `.spx`)
- * fails as "unsupported". A missing resource fails the same way to the
+ * The webview plays mp3, wav and ogg, and Speex `.spx`, which the `dict`
+ * scheme serves decoded to WAV; anything else (including Speex that won't
+ * decode) fails as "unsupported". A missing resource fails the same way to the
  * audio element, so only after a failure is the URL fetched to tell the two
  * apart.
  */

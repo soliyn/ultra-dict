@@ -6,9 +6,11 @@ A desktop dictionary app: the user adds dictionary files of various formats and 
 
 **In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict format, everything below.
 
-**Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; Speex (`.spx`) audio; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
+**Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
 
 License: MIT.
+
+**Before any release:** the installed app must carry its dependencies' licence notices, including the BSD-3-Clause notice of the vendored libspeex (listed with any other bundled code in `THIRD-PARTY-NOTICES.md`), for example generated for every crate with a tool such as `cargo-about` and shown from Help > About. Like the `mdictlib` release blocker below, this is pre-release work.
 
 ## Formats
 
@@ -79,7 +81,7 @@ Indexing:
   - Paths escaping the folder (`..`) are refused.
 - **Stylesheets:** articles get whatever stylesheet they link to (no picker in v1, even where a dictionary ships alternative stylesheets).
 - **Links:** `entry://word` (and equivalent in-dictionary links) become in-app lookups and push history.
-- **Sound:** `sound://…` links play audio the webview supports (mp3, wav, ogg). Other formats show "can't play this format".
+- **Sound:** `sound://…` links play audio the webview supports (mp3, wav, ogg), and Speex (`.spx`), which the `dict` scheme serves decoded to WAV (`crates/speex`, over the vendored libspeex reference decoder). Other formats, and Speex that won't decode, show "can't play this format".
 - **Scripts:** dictionary JS is controlled by a per-dictionary "Allow scripts" toggle, default off. Enabled scripts run in a sandboxed, opaque-origin iframe. **Requirement:** a dictionary script must not be able to reach the Tauri IPC / backend commands. This is verified in the first slice.
   - Verified on Windows (issue #12) with `tools/isolation-check`, which reruns the check against the live app. Tauri injects its internals into every frame, but it refuses IPC from the opaque origin, and a frame's `postMessage` never reaches it.
   - The app disables Chromium's `IsolateSandboxedIframes`. WebView2 doesn't route an isolated frame process's first requests through custom schemes, so scripted frames would lose their `dict` resources. The opaque origin still provides the isolation.
@@ -95,7 +97,7 @@ Plain React with hooks and plain CSS; no router or state library until a concret
 
 ## Testing
 
-- **Automated (Rust, `cargo test`):** format adapter, index (folding, prefix search, exact-case ordering, redirects and loop guard), resource resolution (mdd → folder, `..` refusal). They run against one or two tiny, freely licensed sample dictionaries committed to the repo.
+- **Automated (Rust, `cargo test`):** format adapter, index (folding, prefix search, exact-case ordering, redirects and loop guard), resource resolution (mdd → folder, `..` refusal), Speex decoding (in `crates/speex`, on generated tones whose length and pitch are checked). They run against one or two tiny, freely licensed sample dictionaries committed to the repo.
 - **Manual reference set** (the developer's own dictionaries; local only, never committed). It covers these roles:
   - a small dictionary that ships JS
   - one with multi-volume `.mdd`

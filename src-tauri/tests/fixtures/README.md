@@ -4,7 +4,7 @@ Tiny MDict dictionaries for the automated Rust tests (see `docs/spec-v1.md`, "Te
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`):
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, and the `speex` crate's encoder for Speex sounds). It also writes the Speex streams in `crates/speex/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -63,6 +63,10 @@ Eight headwords (`alpha` … `hotel`), each in its own **uncompressed** key bloc
 
 One headword, `probe`, for the "Allow scripts" isolation check (`tools/isolation-check`). The entry has three scripts, and each one replaces a "did not run" line when it runs: an inline script, `probe.js` (only in `scripts.mdd`) and `loose.js` (a plain file beside the `.mdx`). `probe.js` also tries every route from the frame to the app and its backend, and writes the outcome into the page. Routes that could change anything call `add_file` with a marker path (`ultra-dict-ipc-probe-<route>.mdx`).
 
+### `speex/` — `speex.mdx` + `speex.mdd` + `loose.spx`
+
+One headword, `hello`, whose sound links point at Speex files, for serving Speex as WAV. `speex.mdd` holds `\hello.spx` (Ogg Speex, narrowband, 8 kHz), `\broken.spx` (the text `not a Speex stream`) and `\tone.ogg` (an Ogg stream that isn't Speex). `loose.spx` (Ogg Speex, wideband, 16 kHz) is a plain file beside the `.mdx`. The Speex files are 0.3 s triangle waves encoded with the vendored libspeex. That encoder computes in floating point, so they are byte-for-byte reproducible on one platform but may differ on another compiler.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.
@@ -70,4 +74,4 @@ One headword, `probe`, for the "Allow scripts" isolation check (`tools/isolation
 
 ## Licence
 
-Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed) and the WAV samples (computed square wave). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is MIT, like the rest of the repository.
+Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed), the WAV samples (computed square wave) and the Speex sounds (computed triangle waves). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is MIT, like the rest of the repository.
