@@ -16,8 +16,9 @@ Package manager is **bun** (Tauri's `beforeDevCommand`/`beforeBuildCommand` call
 - `bun run notices`: regenerate `src/generated/third-party-notices.txt` (Help > About's "Third-party notices") after adding, removing or upgrading any Rust or npm dependency; `bun run notices --check` fails if it is stale. Needs `cargo install cargo-about --locked --features cli`; its settings, including the accepted licences, are in `about.toml`.
 - `ULTRA_DICT_LIBRARY=<file> bun run tauri dev`: run the app on another library database, leaving the real one (in the app data dir) untouched. Debug builds only.
 - `tools/isolation-check/`: the script-isolation check against the running app (see its README). Rerun it after upgrading Tauri, wry or WebView2, or changing how article frames are built.
+- `bun run tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`: regenerate the app icons from their SVG source (then delete the `android/` and `ios/` sets it also writes).
 
-No test suite or linter config exists yet.
+CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. On Windows, macOS and Linux it runs `bun run build`, then `cargo clippy -D warnings` and `cargo test` in `src-tauri/` and `crates/speex/`. On Linux it also runs `bun run notices --check` and `make-fixtures --check`. There are no frontend tests or JS linter yet.
 
 ## Architecture
 
