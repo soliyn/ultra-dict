@@ -4,10 +4,14 @@
 //! here.
 //!
 //! A DSL dictionary `x.dsl` (or `x.dsl.dz`) may have companion files beside
-//! it: `x_abrv.dsl` explains its labels. They are read when first needed,
-//! and read again whenever they change, so editing one needs no reindex.
+//! it: `x_abrv.dsl` explains its labels, and `x.dsl.files.zip` or an
+//! `x.dsl.files` folder holds its pictures and sounds. They are read when
+//! first needed, and read again whenever they change, so editing one needs
+//! no reindex.
 
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
@@ -45,6 +49,7 @@ impl Format for Dsl {
             metadata,
             path: path.to_owned(),
             abbreviations: Fresh::default(),
+            archive: Fresh::default(),
         }))
     }
 }
@@ -64,19 +69,32 @@ struct DslDictionary {
     metadata: Metadata,
     path: PathBuf,
     abbreviations: Fresh<dsl::Abbreviations>,
+    archive: Fresh<Archive>,
 }
 
 impl DslDictionary {
-    /// `<name><ending>` beside the dictionary, for the first of `endings`
-    /// that exists.
-    fn companion(&self, endings: &[&str]) -> Option<PathBuf> {
+    /// `<name><ending>` beside the dictionary, `<name>` being its file name
+    /// without `.dsl` or `.dsl.dz`, for the first of `endings` that is a
+    /// file (or a folder, if `folder`).
+    fn companion(&self, endings: &[&str], folder: bool) -> Option<PathBuf> {
         let name = self.path.file_name()?.to_str()?;
         let stem = stem(name)?;
-        endings.iter().map(|ending| self.path.with_file_name(format!("{stem}{ending}"))).find(|path| path.is_file())
+        endings
+            .iter()
+            .map(|ending| self.path.with_file_name(format!("{stem}{ending}")))
+            .find(|path| if folder { path.is_dir() } else { path.is_file() })
     }
 
     fn abbreviations_file(&self) -> Option<PathBuf> {
-        self.companion(&["_abrv.dsl.dz", "_abrv.dsl"])
+        self.companion(&["_abrv.dsl.dz", "_abrv.dsl"], false)
+    }
+
+    fn resource_archive(&self) -> Option<PathBuf> {
+        self.companion(&[".dsl.files.zip", ".dsl.dz.files.zip"], false)
+    }
+
+    fn resource_folder(&self) -> Option<PathBuf> {
+        self.companion(&[".dsl.files", ".dsl.dz.files", ".files"], true)
     }
 }
 
@@ -86,7 +104,10 @@ impl Dictionary for DslDictionary {
     }
 
     fn companion_files(&self) -> Vec<PathBuf> {
-        self.abbreviations_file().into_iter().collect()
+        [self.abbreviations_file(), self.resource_archive(), self.resource_folder()]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn headword_count(&self) -> u64 {
@@ -113,8 +134,63 @@ impl Dictionary for DslDictionary {
         Ok(format!("<style>{}</style>{card}", dsl::STYLESHEET))
     }
 
-    fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
-        Ok(None)
+    /// From the resource archive first, then the resource folder.
+    fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        let segments: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").collect();
+        if segments.is_empty() || segments.iter().any(|s| *s == ".." || s.contains(':')) {
+            return Ok(None);
+        }
+        let name = segments.join("/");
+        if let Some(archive) = self.archive.get(self.resource_archive(), |path| Archive::open(path).ok())
+            && let Some(bytes) = archive.read(&name)?
+        {
+            return Ok(Some(bytes));
+        }
+        let Some(folder) = self.resource_folder() else {
+            return Ok(None);
+        };
+        let file = segments.iter().fold(folder.clone(), |path, segment| path.join(segment));
+        // Only a file really inside the folder, not one a link leads to.
+        let inside = match (file.canonicalize(), folder.canonicalize()) {
+            (Ok(file), Ok(folder)) => file.starts_with(folder) && file.is_file(),
+            _ => false,
+        };
+        if !inside {
+            return Ok(None);
+        }
+        Ok(Some(fs::read(file).map_err(FormatError::Io)?))
+    }
+}
+
+/// An opened resource archive, its entries also findable in any letter case.
+struct Archive {
+    zip: Mutex<zip::ZipArchive<File>>,
+    by_lowercase: HashMap<String, String>,
+}
+
+impl Archive {
+    fn open(path: &Path) -> Result<Self, zip::result::ZipError> {
+        let zip = zip::ZipArchive::new(File::open(path)?)?;
+        let by_lowercase = zip
+            .file_names()
+            .filter_map(Result::ok)
+            .map(|name| (name.to_lowercase(), name.into_owned()))
+            .collect();
+        Ok(Self { zip: Mutex::new(zip), by_lowercase })
+    }
+
+    /// The bytes of entry `name` (a `/`-separated path), or `None` if there
+    /// is none by that name.
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        let mut zip = self.zip.lock().unwrap_or_else(PoisonError::into_inner);
+        let name = match self.by_lowercase.get(&name.to_lowercase()) {
+            Some(stored) => stored.clone(),
+            None => return Ok(None),
+        };
+        let mut entry = zip.by_name(&name).map_err(|e| FormatError::Corrupt(e.to_string()))?;
+        let mut bytes = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0).min(1 << 24));
+        entry.read_to_end(&mut bytes).map_err(FormatError::Io)?;
+        Ok(Some(bytes))
     }
 }
 

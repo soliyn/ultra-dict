@@ -2112,6 +2112,28 @@ fn a_folder_scan_skips_dsl_abbreviation_files() {
 }
 
 #[test]
+fn dsl_pictures_and_sounds_come_from_the_resource_archive_or_folder() {
+    let (_dir, mut library) = new_library();
+    for (rel, companion) in [
+        ("dsl-resources/zipped.dsl", "zipped.dsl.files.zip"),
+        ("dsl-resources/foldered.dsl.dz", "foldered.dsl.dz.files"),
+    ] {
+        let dsl = add(&mut library, rel);
+        let png = library.resource(dsl.id, "cat.png").unwrap().unwrap_or_else(|| panic!("{rel}: cat.png"));
+        assert!(png.bytes.starts_with(b"\x89PNG"), "{rel}");
+        assert_eq!(png.content_type, "image/png");
+        let wav = library.resource(dsl.id, "sounds/cat.wav").unwrap().unwrap_or_else(|| panic!("{rel}: cat.wav"));
+        assert!(wav.bytes.starts_with(b"RIFF"), "{rel}");
+        assert_eq!(wav.content_type, "audio/wav");
+        assert_eq!(library.resource(dsl.id, "/cat.png").unwrap().map(|r| r.bytes), Some(png.bytes), "{rel}");
+        assert!(library.resource(dsl.id, "missing.wav").unwrap().is_none(), "{rel}");
+        assert!(library.resource(dsl.id, "../dsl/basic.dsl").unwrap().is_none(), "{rel}");
+        let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+        assert_eq!(companions, [dsl.path.with_file_name(companion)], "{rel}");
+    }
+}
+
+#[test]
 fn a_compressed_dsl_dictionary_is_indexed_searched_and_read() {
     let (_dir, mut library) = new_library();
     let dsl = add(&mut library, "dsl-dz/basic.dsl.dz");

@@ -92,6 +92,7 @@ fn main() -> ExitCode {
     verify_dsl_headwords(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_markup(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -127,6 +128,7 @@ fn build_dictionaries() -> Files {
     build_dsl_headwords(&mut files);
     build_dsl_markup(&mut files);
     build_dsl_abbreviations(&mut files);
+    build_dsl_resources(&mut files);
     files
 }
 
@@ -1131,4 +1133,53 @@ fn verify_dsl_abbreviations(dir: &Path) {
     let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
     let text = String::from_utf16(&units).expect("valid UTF-16");
     assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nn\n\tnoun\n"));
+}
+
+/// `dsl-resources/`: pictures and sounds shipped with a DSL dictionary, in
+/// a resource archive (`zipped.dsl.files.zip`) and in a resource folder
+/// (`foldered.dsl.dz.files/`).
+fn build_dsl_resources(files: &mut Files) {
+    let card = |name: &str| {
+        format!("#NAME\t\"{name}\"\n\ncat\n\t[m1][s]cat.png[/s] [s]sounds/cat.wav[/s] [s]missing.wav[/s]\n")
+    };
+    let picture = png_checker(4, [0x30, 0x90, 0x30]);
+    let sound = wav_square();
+    files.insert("dsl-resources/zipped.dsl", utf16le_with_bom(&card("Zipped Resources")));
+    files.insert(
+        "dsl-resources/zipped.dsl.files.zip",
+        stored_zip(&[("cat.png", &picture), ("sounds/cat.wav", &sound)]),
+    );
+    let text = utf16le_with_bom(&card("Foldered Resources"));
+    files.insert("dsl-resources/foldered.dsl.dz", dictzip(&text, DICTZIP_CHUNK));
+    files.insert("dsl-resources/foldered.dsl.dz.files/cat.png", picture);
+    files.insert("dsl-resources/foldered.dsl.dz.files/sounds/cat.wav", sound);
+}
+
+/// A zip archive of `entries`, uncompressed and dated 1980-01-01, so that
+/// it is byte-for-byte reproducible.
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .last_modified_time(zip::DateTime::default())
+        .unix_permissions(0o644);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        zip.start_file(*name, options).expect("start zip entry");
+        zip.write_all(bytes).expect("write zip entry");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+fn verify_dsl_resources(dir: &Path) {
+    let dir = dir.join("dsl-resources");
+    let file = fs::File::open(dir.join("zipped.dsl.files.zip")).expect("open zipped.dsl.files.zip");
+    let mut zip = zip::ZipArchive::new(file).expect("valid zip");
+    assert_eq!(zip.len(), 2);
+    let mut png = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_name("cat.png").expect("cat.png in the zip"), &mut png).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert!(zip.by_name("sounds/cat.wav").is_ok());
+    assert!(fs::read(dir.join("foldered.dsl.dz.files/sounds/cat.wav")).unwrap().starts_with(b"RIFF"));
 }

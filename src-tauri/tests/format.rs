@@ -304,7 +304,7 @@ fn a_dsl_files_codepage_header_names_its_encoding() {
 }
 
 #[test]
-fn dsl_has_no_bundled_resources_yet() {
+fn a_dsl_dictionary_without_resource_files_has_no_bundled_resources() {
     assert_eq!(open("dsl/basic.dsl").resource("a.png").unwrap(), None);
 }
 

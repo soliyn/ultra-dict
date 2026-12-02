@@ -97,6 +97,15 @@ Three cards in UTF-16LE. `cat` uses every kind of markup in one card: `[b]`, `[p
 
 `dsl/markup_abrv.dsl` is its abbreviations file: `n` means `noun` (the tooltip of `cat`'s `[p]n[/p]`), and `сущ.` means `[i]имя[/i] существительное`. A folder scan must not add it as a dictionary.
 
+### `dsl-resources/` — pictures and sounds shipped with DSL dictionaries
+
+Two one-card dictionaries whose `cat` card shows `cat.png`, and plays `sounds/cat.wav` and `missing.wav` (which neither has):
+
+- `zipped.dsl` keeps its resources in the archive `zipped.dsl.files.zip` (entries stored uncompressed and dated 1980-01-01, so the file is reproducible).
+- `foldered.dsl.dz` (dictzip) keeps them in the folder `foldered.dsl.dz.files/`.
+
+The picture is a 4×4 PNG and the sound the same square wave as `basic/`'s `hello.wav`. `make-fixtures` checks the archive's entries and the folder's sound.
+
 ### `dsl-encodings/` — one small DSL dictionary per encoding
 
 All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the cards `кошка` and `собака`), so they must read the same as `utf16le.dsl`. The headwords are Russian, so a wrong guess of the encoding shows. `make-fixtures` decodes each file independently of the app's reader and checks its text.

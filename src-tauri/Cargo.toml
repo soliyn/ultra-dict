@@ -37,6 +37,8 @@ dunce = "1"
 speex = { path = "../crates/speex" }
 # DSL dictionaries. Used only inside src/format/dsl.rs.
 dsl = { path = "../crates/dsl" }
+# The resource archives (`.files.zip`) of DSL dictionaries. Used only inside src/format/dsl.rs.
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
