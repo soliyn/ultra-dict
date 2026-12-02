@@ -18,7 +18,7 @@ fn cards(dict: &Dictionary) -> Vec<(String, String)> {
         .unwrap()
         .map(|h| {
             let h = h.unwrap();
-            (h.text, dict.card_html(h.card_offset).unwrap())
+            (h.text, dict.card_html(h.offset).unwrap())
         })
         .collect()
 }
@@ -40,7 +40,7 @@ fn cards_across_chunk_boundaries_read_as_in_the_plain_file() {
 fn cards_read_in_any_order() {
     let plain = Dictionary::open(&fixture("dsl/basic.dsl")).unwrap();
     let dict = Dictionary::open(&fixture("dsl-dz/basic.dsl.dz")).unwrap();
-    let offsets: Vec<u64> = plain.headwords().unwrap().map(|h| h.unwrap().card_offset).collect();
+    let offsets: Vec<u64> = plain.headwords().unwrap().map(|h| h.unwrap().offset).collect();
     for &offset in offsets.iter().rev().chain(&offsets) {
         assert_eq!(dict.card_html(offset).unwrap(), plain.card_html(offset).unwrap(), "{offset}");
     }

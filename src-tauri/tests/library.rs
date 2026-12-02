@@ -2015,6 +2015,46 @@ fn a_folder_scan_finds_dsl_dictionaries_beside_mdict_ones() {
     assert!(scan.added.iter().all(|d| d.status == Status::Ready), "{:?}", scan.added);
 }
 
+/// The heading of the first section of `word`'s article.
+fn heading(library: &Library, word: &str) -> String {
+    let entry = &entries(library, word)[0];
+    let start = entry.find(r#"<div class="dsl-headword">"#).expect("a DSL heading") + 26;
+    entry[start..start + entry[start..].find("</div>").unwrap()].to_owned()
+}
+
+#[test]
+fn every_spelling_a_dsl_card_declares_is_found() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl/headwords.dsl");
+    // colour, color; abjure; car, automobile; car park; tea; 16 of the 32
+    // spellings of a(b)(c)(d)(e)(f).
+    assert_eq!(dsl.headword_count, 2 + 1 + 2 + 1 + 1 + 16);
+
+    assert_eq!(search_all(&library, "colo"), ["color", "colour"]);
+    assert_eq!(heading(&library, "color"), "colo(u)r");
+    assert_eq!(entries(&library, "colour"), entries(&library, "color"));
+
+    assert_eq!(search_all(&library, "abjure"), ["abjure"]);
+    assert_eq!(search_all(&library, "to"), [] as [&str; 0], "the unsorted part isn't looked up");
+    assert_eq!(heading(&library, "abjure"), "to abjure");
+
+    assert_eq!(entries(&library, "automobile"), entries(&library, "car"));
+    let car = &entries(&library, "car")[0];
+    assert!(car.contains("автомобиль") && car.contains("see also: garage"), "{car}");
+    assert!(!car.contains("автостоянка"), "the subentry is not part of its card: {car}");
+
+    assert_eq!(search_all(&library, "car "), ["car park"]);
+    let park = &entries(&library, "car park")[0];
+    assert_eq!(heading(&library, "car park"), "car park");
+    assert!(park.contains("автостоянка"), "{park}");
+    assert!(!park.contains("автомобиль") && !park.contains("garage"), "only the subentry's block: {park}");
+
+    assert_eq!(search_all(&library, "tea"), ["tea"]);
+    let tea = &entries(&library, "tea")[0];
+    assert!(tea.contains("чай") && tea.contains("напиток"), "{tea}");
+    assert!(!tea.contains("check this") && !tea.contains("comment") && !tea.contains("editor"), "{tea}");
+}
+
 #[test]
 fn a_compressed_dsl_dictionary_is_indexed_searched_and_read() {
     let (_dir, mut library) = new_library();

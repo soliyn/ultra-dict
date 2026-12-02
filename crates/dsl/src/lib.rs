@@ -7,6 +7,7 @@
 
 mod dictzip;
 mod encoding;
+mod headword;
 mod lines;
 mod markup;
 mod source;
@@ -19,6 +20,7 @@ use encoding::TextEncoding;
 use lines::{Line, Lines};
 use source::Source;
 
+pub use headword::{MAX_FORMS, headword_display, headword_forms};
 pub use markup::body_to_html;
 
 /// The stylesheet for the HTML that [`Dictionary::card_html`] and
@@ -36,15 +38,14 @@ pub struct Header {
     pub contents_language: Option<String>,
 }
 
-/// A headword and the card it belongs to.
+/// A headword and the card (or subentry) it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headword {
-    /// The headword as it is looked up: escapes resolved, outer spaces
-    /// trimmed.
+    /// One form the headword is looked up by ([`headword_forms`]).
     pub text: String,
-    /// Byte offset of the card's first headword line, for
-    /// [`Dictionary::card_html`].
-    pub card_offset: u64,
+    /// Byte offset of the card's first headword line, or of a subentry's
+    /// `@` line, for [`Dictionary::card_html`].
+    pub offset: u64,
 }
 
 /// Why a DSL file could not be read.
@@ -145,31 +146,42 @@ impl Dictionary {
         self.len.saturating_sub(self.cards_start).div_ceil(AVERAGE_CARD_BYTES)
     }
 
-    /// Every headword in file order, read in one pass over the file.
+    /// Every headword in file order, read in one pass over the file: each
+    /// form ([`headword_forms`]) of each headword line, with its card's
+    /// offset, and of each `@` subentry, with the subentry's own offset.
     pub fn headwords(&self) -> Result<impl Iterator<Item = Result<Headword, Error>> + '_, Error> {
         let mut lines = self.lines_from(self.cards_start)?;
         let mut card = None;
+        let mut pending = std::collections::VecDeque::new();
         Ok(std::iter::from_fn(move || {
             loop {
+                if let Some(headword) = pending.pop_front() {
+                    return Some(Ok(headword));
+                }
                 let line = match lines.next_line() {
                     Ok(Some(line)) => line,
                     Ok(None) => return None,
                     Err(e) => return Some(Err(e.into())),
                 };
-                match kind(&line.text) {
-                    LineKind::Headword => {
-                        let card = *card.get_or_insert(line.offset);
-                        return Some(Ok(Headword { text: headword_text(&line.text), card_offset: card }));
+                let (text, offset) = match kind(&line.text) {
+                    LineKind::Headword => (line.text.as_str(), *card.get_or_insert(line.offset)),
+                    LineKind::Body => {
+                        card = None;
+                        match subentry_headword(&line.text) {
+                            Some(text) => (text, line.offset),
+                            None => continue,
+                        }
                     }
-                    LineKind::Body => card = None,
-                    LineKind::Empty => {}
-                }
+                    LineKind::Empty => continue,
+                };
+                pending.extend(headword_forms(text).into_iter().map(|text| Headword { text, offset }));
             }
         }))
     }
 
-    /// The card at `offset` as HTML: its headword as a heading, then its
-    /// body. The [`STYLESHEET`] styles it.
+    /// The card or subentry at `offset` as HTML: its headword as a heading
+    /// ([`headword_display`]), then its body. A card's body leaves out its
+    /// subentries. The [`STYLESHEET`] styles it.
     pub fn card_html(&self, offset: u64) -> Result<String, Error> {
         let not_a_card = || Error::NoSuchCard(offset);
         // A card starts a line: the first after the header, or one after a
@@ -182,22 +194,33 @@ impl Dictionary {
         }
         let mut lines = self.lines_from(offset)?;
         let first = lines.next_line()?.ok_or_else(not_a_card)?;
-        if kind(&first.text) != LineKind::Headword {
-            return Err(not_a_card());
-        }
+        let (heading, subentry) = match kind(&first.text) {
+            LineKind::Headword => (first.text.as_str(), false),
+            LineKind::Body => (subentry_headword(&first.text).ok_or_else(not_a_card)?, true),
+            LineKind::Empty => return Err(not_a_card()),
+        };
         let mut html = String::from(r#"<div class="dsl-headword">"#);
-        markup::push_text(&mut html, &headword_text(&first.text));
+        markup::push_text(&mut html, &headword_display(heading));
         html.push_str("</div>");
         let mut body = String::new();
-        let mut in_body = false;
+        let mut in_body = subentry;
+        let mut in_subentry = false;
         while let Some(line) = lines.next_line()? {
             match kind(&line.text) {
                 LineKind::Headword if in_body => break,
                 LineKind::Headword | LineKind::Empty => {}
                 LineKind::Body => {
                     in_body = true;
-                    body.push_str(&line.text);
-                    body.push('\n');
+                    let is_marker = line.text.trim_start().starts_with('@');
+                    if subentry && is_marker {
+                        break;
+                    }
+                    if is_marker {
+                        in_subentry = subentry_headword(&line.text).is_some();
+                    } else if !in_subentry {
+                        body.push_str(&line.text);
+                        body.push('\n');
+                    }
                 }
             }
         }
@@ -235,15 +258,9 @@ fn kind(line: &str) -> LineKind {
     }
 }
 
-/// A headword line as it is looked up: escapes resolved, trimmed.
-fn headword_text(line: &str) -> String {
-    let mut text = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => text.push(chars.next().unwrap_or('\\')),
-            _ => text.push(ch),
-        }
-    }
-    text.trim().to_owned()
+/// The headword of a body line that opens a subentry (`@ headword`), or
+/// `None` for any other line, the lone `@` that closes one included.
+fn subentry_headword(line: &str) -> Option<&str> {
+    let headword = line.trim().strip_prefix('@')?.trim();
+    (!headword.is_empty()).then_some(headword)
 }

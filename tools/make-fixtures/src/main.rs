@@ -89,6 +89,7 @@ fn main() -> ExitCode {
     verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_encodings(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_dictzip(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_headwords(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -121,6 +122,7 @@ fn build_dictionaries() -> Files {
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);
+    build_dsl_headwords(&mut files);
     files
 }
 
@@ -1023,4 +1025,47 @@ fn verify_dsl_dictzip(dir: &Path) {
     assert_eq!(count, plain.len().div_ceil(chunk));
     let compressed: usize = (0..count).map(|i| word(22 + 2 * i)).sum();
     assert_eq!(12 + word(10) + compressed + 8, file.len(), "the chunk sizes cover the deflate stream");
+}
+
+/// `dsl/headwords.dsl`: every way a DSL card declares its headwords.
+fn build_dsl_headwords(files: &mut Files) {
+    files.insert("dsl/headwords.dsl", utf16le_with_bom(DSL_HEADWORDS));
+}
+
+/// Optional and unsorted parts, a card with two headword lines and an `@`
+/// subentry, comments, and a line with more optional parts than the cap.
+const DSL_HEADWORDS: &str = concat!(
+    "#NAME\t\"Headwords DSL Test\"\n",
+    "\n",
+    "colo(u)r\n",
+    "\t[m1]цвет[/m]\n",
+    "{to }abjure\n",
+    "\t[m1]отрекаться[/m]\n",
+    "car\n",
+    "automobile\n",
+    "\t[m1]автомобиль[/m]\n",
+    "\t@ car park\n",
+    "\t[m1]автостоянка[/m]\n",
+    "\t@\n",
+    "\t[m1]see also: garage[/m]\n",
+    "{{editor's note}}tea\n",
+    "\t[m1]чай {{check this}}[/m]\n",
+    "\t{{a comment\n",
+    "\tover two lines}}[m1]напиток[/m]\n",
+    "a(b)(c)(d)(e)(f)\n",
+    "\t[m1]many optional parts[/m]\n",
+);
+
+fn verify_dsl_headwords(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/headwords.dsl")).expect("read headwords.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["colo(u)r", "{to }abjure", "car", "automobile", "{{editor's note}}tea", "a(b)(c)(d)(e)(f)"]);
+    assert!(text.contains("\t@ car park\n\t[m1]автостоянка[/m]\n\t@\n"));
 }

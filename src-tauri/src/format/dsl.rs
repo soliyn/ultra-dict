@@ -51,7 +51,7 @@ impl Dictionary for DslDictionary {
         match self.dsl.headwords() {
             Ok(headwords) => Box::new(headwords.map(|headword| {
                 let headword = headword.map_err(convert_error)?;
-                Ok(Headword { text: headword.text, locator: EntryLocator::from_raw(headword.card_offset) })
+                Ok(Headword { text: headword.text, locator: EntryLocator::from_raw(headword.offset) })
             })),
             Err(e) => Box::new(std::iter::once(Err(convert_error(e)))),
         }

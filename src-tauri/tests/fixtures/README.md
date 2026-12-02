@@ -79,6 +79,18 @@ A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF lin
 | `fish \(n.\)` | escaped parentheses in a headword, looked up as `fish (n.)` |
 | `crlf` | a card whose lines end in CRLF |
 
+### `dsl/headwords.dsl`
+
+Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make-fixtures` checks its headword lines and the subentry block.
+
+| Headword line(s) | What it covers |
+|---|---|
+| `colo(u)r` | an optional part: found as `colour` and `color`; the heading shows `colo(u)r` |
+| `{to }abjure` | an unsorted part: found as `abjure` only; the heading shows `to abjure` |
+| `car`, `automobile` | one card with two headword lines, holding the subentry `@ car park` (its own block, closed by a lone `@`) and a line after it that belongs to the card again |
+| `{{editor's note}}tea` | a comment in the headword, and in the body both a one-line comment and one over two lines |
+| `a(b)(c)(d)(e)(f)` | five optional parts, 32 spellings, capped at 16 |
+
 ### `dsl-encodings/` — one small DSL dictionary per encoding
 
 All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the cards `кошка` and `собака`), so they must read the same as `utf16le.dsl`. The headwords are Russian, so a wrong guess of the encoding shows. `make-fixtures` decodes each file independently of the app's reader and checks its text.

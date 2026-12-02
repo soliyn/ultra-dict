@@ -62,3 +62,20 @@ fn a_backslash_makes_the_next_character_plain_text() {
         r#"<div class="dsl-line">[<b>t</b>] [b] a\b {x} @ ~ end\</div>"#
     );
 }
+
+#[test]
+fn comments_are_removed_even_across_lines() {
+    assert_eq!(
+        body_to_html("\tкот {{a note}}[b]cat[/b]\n\t{{over\n\ttwo lines}}dog\n\t\\{{not a comment\\}}"),
+        concat!(
+            r#"<div class="dsl-line">кот <b>cat</b></div>"#,
+            r#"<div class="dsl-line">dog</div>"#,
+            r#"<div class="dsl-line">{{not a comment}}</div>"#,
+        )
+    );
+}
+
+#[test]
+fn an_unclosed_comment_is_text() {
+    assert_eq!(body_to_html("\ta {{b"), r#"<div class="dsl-line">a {{b</div>"#);
+}

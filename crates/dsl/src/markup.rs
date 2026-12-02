@@ -7,10 +7,43 @@
 /// dictionary ever reaches the page as markup.
 pub fn body_to_html(body: &str) -> String {
     let mut html = String::new();
-    for line in body.lines() {
+    for line in strip_comments(body).lines() {
         render_line(&mut html, line.trim());
     }
     html
+}
+
+/// `body` without its `{{comments}}`, which may span lines. An unclosed
+/// `{{` and an escaped `\{` are text.
+fn strip_comments(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = find_unescaped(rest, "{{") {
+        match rest[at + 2..].find("}}") {
+            Some(end) => {
+                out.push_str(&rest[..at]);
+                rest = &rest[at + 2 + end + 2..];
+            }
+            None => break,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where `pattern` first starts in `text` other than right after a `\`.
+fn find_unescaped(text: &str, pattern: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        if text[i..].starts_with('\\') {
+            i += 1 + text[i + 1..].chars().next().map_or(0, char::len_utf8);
+        } else if text[i..].starts_with(pattern) {
+            return Some(i);
+        } else {
+            i += text[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
 }
 
 fn render_line(html: &mut String, line: &str) {
