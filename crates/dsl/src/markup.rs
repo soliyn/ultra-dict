@@ -26,7 +26,7 @@ pub fn body_to_html_with(body: &str, abbreviation: &dyn Fn(&str) -> Option<Strin
 
 /// `body` without its `{{comments}}`, which may span lines. An unclosed
 /// `{{` and an escaped `\{` are text.
-fn strip_comments(body: &str) -> String {
+pub(crate) fn strip_comments(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(at) = find_unescaped(rest, "{{") {

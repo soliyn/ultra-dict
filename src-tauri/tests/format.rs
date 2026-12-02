@@ -313,7 +313,7 @@ fn dictionary_files_are_recognised_by_their_file_name_suffix() {
     for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx", "a.dsl", "A.DSL", "a.dsl.dz", "A.DSL.DZ"] {
         assert!(format::is_dictionary_file(Path::new(name)), "{name}");
     }
-    for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a.", "a.dz", "a.txt.dz"] {
+    for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a.", "a.dz", "a.txt.dz", "en_abrv.dsl", "En_ABRV.dsl.dz"] {
         assert!(!format::is_dictionary_file(Path::new(name)), "{name}");
     }
 }

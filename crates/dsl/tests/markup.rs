@@ -1,6 +1,6 @@
 //! The card-body converter, string in, HTML out.
 
-use dsl::body_to_html;
+use dsl::{body_to_html, body_to_html_with};
 
 #[test]
 fn plain_text_is_escaped_into_one_block_per_line() {
@@ -181,4 +181,21 @@ fn every_escape_is_plain_text() {
         r"[ ] ( ) { } &lt; &gt; @ ~ ^ # \ *"
     );
     assert_eq!(line(r"\<<not a ref>>"), "&lt;&lt;not a ref&gt;&gt;");
+}
+
+#[test]
+fn a_label_gets_its_meaning_as_a_tooltip() {
+    let meaning = |label: &str| match label {
+        "n" => Some("noun".to_owned()),
+        "q" => Some(r#"say "x" & <y>"#.to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        body_to_html_with("\t[p]n[/p] [p] q [/p] [p]adj[/p]", &meaning),
+        concat!(
+            r#"<div class="dsl-line"><span class="dsl-p" title="noun">n</span> "#,
+            r#"<span class="dsl-p" title="say &quot;x&quot; &amp; &lt;y&gt;"> q </span> "#,
+            r#"<span class="dsl-p">adj</span></div>"#,
+        )
+    );
 }

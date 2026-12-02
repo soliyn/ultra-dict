@@ -2061,7 +2061,7 @@ fn a_dsl_card_renders_its_markup_even_when_misnested() {
     add(&mut library, "dsl/markup.dsl");
     let cat = &entries(&library, "cat")[0];
     for expected in [
-        r#"<div class="dsl-m1"><b>1.</b> <span class="dsl-p">n</span> <span class="dsl-t">[kæt]</span> "#,
+        r#"<div class="dsl-m1"><b>1.</b> <span class="dsl-p" title="noun">n</span> <span class="dsl-t">[kæt]</span> "#,
         r#"<a class="dsl-sound" href="sound://cat.wav" title="cat.wav">"#,
         // [/c] closes the [i] opened inside it, and reopens it after.
         concat!(
@@ -2075,6 +2075,40 @@ fn a_dsl_card_renders_its_markup_even_when_misnested() {
         assert!(cat.contains(expected), "{expected}\nnot in\n{cat}");
     }
     assert!(cat.contains(".dsl-ex") && cat.contains("prefers-color-scheme: dark"), "the stylesheet: {cat}");
+}
+
+#[test]
+fn dsl_labels_are_explained_by_the_abbreviations_file_as_it_is_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/markup.dsl");
+    let abbreviations = dsl.path.with_file_name("markup_abrv.dsl");
+    let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+    assert_eq!(companions, std::slice::from_ref(&abbreviations));
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun">n</span>"#));
+
+    // No reindex: the next article reads the changed file.
+    fs::write(&abbreviations, dsl_file("n\n\tnoun (changed)\n")).unwrap();
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun (changed)">n</span>"#));
+    fs::remove_file(&abbreviations).unwrap();
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p">n</span>"#));
+    assert!(library.details(dsl.id).unwrap().companions.is_empty());
+}
+
+#[test]
+fn a_folder_scan_skips_dsl_abbreviation_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    for name in ["markup.dsl", "markup_abrv.dsl"] {
+        fs::copy(fixture(&format!("dsl/{name}")), dicts.join(name)).unwrap();
+    }
+    fs::copy(fixture("dsl/markup_abrv.dsl"), dicts.join("other_ABRV.dsl.dz")).unwrap();
+
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let scan = add_folder(&mut library, &dicts);
+    let files: Vec<_> = scan.added.iter().map(|d| d.path.file_name().unwrap().to_owned()).collect();
+    assert_eq!(files, ["markup.dsl"]);
 }
 
 #[test]

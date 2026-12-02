@@ -91,6 +91,7 @@ fn main() -> ExitCode {
     verify_dsl_dictzip(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_headwords(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_markup(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -125,6 +126,7 @@ fn build_dictionaries() -> Files {
     build_dsl_dictzip(&mut files);
     build_dsl_headwords(&mut files);
     build_dsl_markup(&mut files);
+    build_dsl_abbreviations(&mut files);
     files
 }
 
@@ -1107,4 +1109,26 @@ fn verify_dsl_markup(dir: &Path) {
         .collect();
     assert_eq!(headwords, ["cat", "dog", "hot dog"]);
     assert!(text.contains("[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]"));
+}
+
+/// `dsl/markup_abrv.dsl`: the abbreviations file of `markup.dsl`, which
+/// explains its `[p]n[/p]` label.
+fn build_dsl_abbreviations(files: &mut Files) {
+    files.insert("dsl/markup_abrv.dsl", utf16le_with_bom(DSL_ABBREVIATIONS));
+}
+
+const DSL_ABBREVIATIONS: &str = concat!(
+    "#NAME\t\"Markup DSL Test abbreviations\"\n",
+    "\n",
+    "n\n",
+    "\tnoun\n",
+    "сущ.\n",
+    "\t[i]имя[/i] существительное\n",
+);
+
+fn verify_dsl_abbreviations(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup_abrv.dsl")).expect("read markup_abrv.dsl");
+    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nn\n\tnoun\n"));
 }

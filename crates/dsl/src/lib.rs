@@ -5,6 +5,7 @@
 //! a tab or spaces. Cards are found by the byte offset of their first
 //! headword line, so one can be read without reading the rest of the file.
 
+mod abbreviations;
 mod dictzip;
 mod encoding;
 mod headword;
@@ -20,8 +21,9 @@ use encoding::TextEncoding;
 use lines::{Line, Lines};
 use source::Source;
 
+pub use abbreviations::Abbreviations;
 pub use headword::{MAX_FORMS, headword_display, headword_forms};
-pub use markup::body_to_html;
+pub use markup::{body_to_html, body_to_html_with};
 
 /// The stylesheet for the HTML that [`Dictionary::card_html`] and
 /// [`body_to_html`] write, with light and dark variants.
@@ -183,6 +185,12 @@ impl Dictionary {
     /// ([`headword_display`]), then its body. A card's body leaves out its
     /// subentries. The [`STYLESHEET`] styles it.
     pub fn card_html(&self, offset: u64) -> Result<String, Error> {
+        self.card_html_with(offset, &Abbreviations::default())
+    }
+
+    /// [`card_html`](Self::card_html), with `[p]` labels explained by
+    /// `abbreviations` in tooltips.
+    pub fn card_html_with(&self, offset: u64, abbreviations: &Abbreviations) -> Result<String, Error> {
         let not_a_card = || Error::NoSuchCard(offset);
         // A card starts a line: the first after the header, or one after a
         // line feed.
@@ -224,7 +232,7 @@ impl Dictionary {
                 }
             }
         }
-        html.push_str(&body_to_html(&body));
+        html.push_str(&body_to_html_with(&body, &|label| abbreviations.get(label).map(str::to_owned)));
         Ok(html)
     }
 

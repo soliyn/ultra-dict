@@ -95,6 +95,8 @@ Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make
 
 Three cards in UTF-16LE. `cat` uses every kind of markup in one card: `[b]`, `[p]`, `[t]` around escaped brackets, `[s]` for a sound (`cat.wav`) and a picture (`cat.png`), `[trn]`, `[c red]`, `[i]`, `[ex]`, `[lang id=1033]`, `[com]`, `[ref]`, `<<…>>` and `[url]`. Its translation line is misnested the way Lingvo dictionaries often are: `[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]`. `dog` and `hot dog` are the targets of its references. `make-fixtures` checks the headword lines and the misnested line.
 
+`dsl/markup_abrv.dsl` is its abbreviations file: `n` means `noun` (the tooltip of `cat`'s `[p]n[/p]`), and `сущ.` means `[i]имя[/i] существительное`. A folder scan must not add it as a dictionary.
+
 ### `dsl-encodings/` — one small DSL dictionary per encoding
 
 All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the cards `кошка` and `собака`), so they must read the same as `utf16le.dsl`. The headwords are Russian, so a wrong guess of the encoding shows. `make-fixtures` decodes each file independently of the app's reader and checks its text.

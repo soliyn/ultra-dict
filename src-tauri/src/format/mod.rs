@@ -25,6 +25,15 @@ pub trait Format: Sync {
     /// and on a tie the one listed first in [`FORMATS`].
     fn suffixes(&self) -> &'static [&'static str];
 
+    /// Whether a file with this (lowercase) name, though it has one of the
+    /// format's suffixes, is part of another dictionary rather than one of
+    /// its own (DSL abbreviation files, `x_abrv.dsl`). Formats without such
+    /// files keep the default.
+    fn is_companion(&self, name: &str) -> bool {
+        let _ = name;
+        false
+    }
+
     /// Opens the dictionary at `path` and reads its metadata.
     ///
     /// Opening must be cheap compared to enumerating headwords: it is also
@@ -89,9 +98,11 @@ pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
 }
 
 /// Whether some compiled-in format opens files like `path` (by file-name
-/// suffix). The one check for what counts as a dictionary file.
+/// suffix), as a dictionary of its own rather than part of another. The one
+/// check for what counts as a dictionary file.
 pub fn is_dictionary_file(path: &Path) -> bool {
-    format_for(path).is_some()
+    let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    format_for(path).is_some_and(|format| !format.is_companion(&name))
 }
 
 /// `files` (dictionary files found together, e.g. by a folder scan) less
