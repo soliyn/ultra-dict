@@ -87,6 +87,7 @@ fn main() -> ExitCode {
     verify(&out_dir.join(DICTIONARY_FIXTURES));
     verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_encodings(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -117,6 +118,7 @@ fn build_dictionaries() -> Files {
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
     build_dsl_basic(&mut files);
+    build_dsl_encodings(&mut files);
     files
 }
 
@@ -842,8 +844,86 @@ fn verify_dsl_basic(dir: &Path) {
     assert_eq!(headwords, ["apple", "bank", "bank", "résumé", "fish \\(n.\\)", "crlf"]);
 }
 
+/// `dsl-encodings/`: one small dictionary written in each encoding a DSL
+/// file comes in. All but `latin.dsl` hold the same text, so they must read
+/// the same as `utf16le.dsl`.
+fn build_dsl_encodings(files: &mut Files) {
+    let mut utf16le_no_bom = utf16le_with_bom(DSL_ENCODINGS);
+    utf16le_no_bom.drain(..2);
+    let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+    utf8.extend(DSL_ENCODINGS.as_bytes());
+    files.insert("dsl-encodings/utf16le.dsl", utf16le_with_bom(DSL_ENCODINGS));
+    files.insert("dsl-encodings/utf16le-no-bom.dsl", utf16le_no_bom);
+    files.insert("dsl-encodings/utf16be.dsl", utf16be_with_bom(DSL_ENCODINGS));
+    files.insert("dsl-encodings/utf8.dsl", utf8);
+    files.insert("dsl-encodings/utf8-no-bom.dsl", DSL_ENCODINGS.as_bytes().to_vec());
+    files.insert("dsl-encodings/cp1251.dsl", single_byte(encoding_rs::WINDOWS_1251, DSL_ENCODINGS));
+    files.insert("dsl-encodings/latin.dsl", single_byte(encoding_rs::WINDOWS_1252, DSL_LATIN));
+}
+
+/// Russian headwords, so that a wrong guess of the encoding shows.
+const DSL_ENCODINGS: &str = concat!(
+    "#NAME\t\"Encodings DSL Test\"\n",
+    "#INDEX_LANGUAGE\t\"Russian\"\n",
+    "#CONTENTS_LANGUAGE\t\"English\"\n",
+    "\n",
+    "кошка\n",
+    "\t[m1][b]cat[/b][/m]\n",
+    "\n",
+    "собака\n",
+    "\t[m1]dog \\[n\\][/m]\n",
+);
+
+/// Windows-1252 without a byte-order mark, declared by `#CODEPAGE`: read as
+/// the Windows-1251 fallback, `café` would come out as `cafй`.
+const DSL_LATIN: &str = concat!(
+    "#NAME\t\"Latin DSL Test\"\n",
+    "#CODEPAGE\t\"Latin\"\n",
+    "\n",
+    "café\n",
+    "\t[m1]coffee shop[/m]\n",
+);
+
+/// Decodes the `dsl-encodings/` files independently of the app's reader and
+/// checks that each holds its text.
+fn verify_dsl_encodings(dir: &Path) {
+    let read = |name: &str| fs::read(dir.join("dsl-encodings").join(name)).expect("read encodings fixture");
+    let utf16 = |bytes: &[u8], from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|p| from([p[0], p[1]])).collect();
+        String::from_utf16(&units).expect("valid UTF-16")
+    };
+    let le = read("utf16le.dsl");
+    assert_eq!(le[..2], [0xFF, 0xFE]);
+    assert_eq!(utf16(&le[2..], u16::from_le_bytes), DSL_ENCODINGS);
+    assert_eq!(utf16(&read("utf16le-no-bom.dsl"), u16::from_le_bytes), DSL_ENCODINGS);
+    let be = read("utf16be.dsl");
+    assert_eq!(be[..2], [0xFE, 0xFF]);
+    assert_eq!(utf16(&be[2..], u16::from_be_bytes), DSL_ENCODINGS);
+    assert_eq!(read("utf8.dsl")[3..], *DSL_ENCODINGS.as_bytes());
+    assert_eq!(read("utf8-no-bom.dsl"), DSL_ENCODINGS.as_bytes());
+    let cp1251 = read("cp1251.dsl");
+    let (cp1251, _, bad) = encoding_rs::WINDOWS_1251.decode(&cp1251);
+    assert!(!bad && cp1251 == DSL_ENCODINGS);
+    let latin = read("latin.dsl");
+    let (latin, _, bad) = encoding_rs::WINDOWS_1252.decode(&latin);
+    assert!(!bad && latin == DSL_LATIN);
+}
+
 fn utf16le_with_bom(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     bytes
+}
+
+fn utf16be_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFE, 0xFF];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+    bytes
+}
+
+/// `text` in a single-byte encoding that has every character of it.
+fn single_byte(encoding: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
+    let (bytes, _, unmappable) = encoding.encode(text);
+    assert!(!unmappable, "{text:?} fits {}", encoding.name());
+    bytes.into_owned()
 }

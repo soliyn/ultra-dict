@@ -5,15 +5,18 @@
 //! a tab or spaces. Cards are found by the byte offset of their first
 //! headword line, so one can be read without reading the rest of the file.
 
+mod encoding;
 mod lines;
 mod markup;
+mod source;
 
 use std::fmt;
-use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
+use encoding::TextEncoding;
 use lines::{Line, Lines};
+use source::Source;
 
 pub use markup::body_to_html;
 
@@ -78,8 +81,8 @@ impl From<io::Error> for Error {
     }
 }
 
-/// Byte-order mark of UTF-16LE, the encoding ABBYY Lingvo writes.
-const UTF16LE_BOM: [u8; 2] = [0xFF, 0xFE];
+/// How much of the start of a file encoding detection looks at.
+const ENCODING_SAMPLE: usize = 64 * 1024;
 
 /// Rough size of one card in bytes, for [`Dictionary::estimated_card_count`].
 const AVERAGE_CARD_BYTES: u64 = 700;
@@ -87,7 +90,8 @@ const AVERAGE_CARD_BYTES: u64 = 700;
 /// An opened DSL file. Opening reads only the header.
 #[derive(Debug)]
 pub struct Dictionary {
-    path: PathBuf,
+    source: Source,
+    encoding: TextEncoding,
     header: Header,
     /// Offset of the first line after the header.
     cards_start: u64,
@@ -96,14 +100,11 @@ pub struct Dictionary {
 
 impl Dictionary {
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
-        let mut bom = [0u8; 2];
-        if file.read(&mut bom)? < 2 || bom != UTF16LE_BOM {
-            return Err(Error::Unsupported("only UTF-16LE DSL files are supported".to_owned()));
-        }
+        let source = Source::open(path)?;
+        let len = source.len();
+        let (encoding, bom) = encoding::detect(&source.read_at(0, ENCODING_SAMPLE)?);
         let mut header = Header::default();
-        let mut lines = Lines::new(BufReader::new(file), 2);
+        let mut lines = Lines::new(source.reader_at(bom)?, encoding, bom);
         let mut cards_start = len;
         while let Some(Line { offset, text }) = lines.next_line()? {
             let Some(directive) = text.strip_prefix('#') else {
@@ -119,16 +120,17 @@ impl Dictionary {
                 _ => {}
             }
         }
-        Ok(Self { path: path.to_owned(), header, cards_start, len })
+        drop(lines);
+        Ok(Self { source, encoding, header, cards_start, len })
     }
 
     pub fn header(&self) -> &Header {
         &self.header
     }
 
-    /// The text encoding of the file.
+    /// The text encoding of the file, e.g. `"UTF-16LE"` or `"windows-1251"`.
     pub fn encoding(&self) -> &'static str {
-        "UTF-16LE"
+        self.encoding.name()
     }
 
     /// About how many cards the file holds, from its size, for progress
@@ -168,8 +170,8 @@ impl Dictionary {
         // line feed.
         if offset < self.cards_start
             || offset >= self.len
-            || offset % 2 == 1
-            || offset != self.cards_start && !line_ended(&self.path, offset)?
+            || !offset.is_multiple_of(self.encoding.unit() as u64)
+            || offset != self.cards_start && !self.line_ended(offset)?
         {
             return Err(not_a_card());
         }
@@ -198,20 +200,18 @@ impl Dictionary {
         Ok(html)
     }
 
-    fn lines_from(&self, offset: u64) -> Result<Lines<BufReader<File>>, Error> {
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(offset))?;
-        Ok(Lines::new(BufReader::new(file), offset))
+    fn lines_from(&self, offset: u64) -> Result<Lines<Box<dyn io::BufRead + '_>>, Error> {
+        Ok(Lines::new(self.source.reader_at(offset)?, self.encoding, offset))
     }
-}
 
-/// Whether the two bytes before `offset` are a line feed.
-fn line_ended(path: &Path, offset: u64) -> Result<bool, Error> {
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset - 2))?;
-    let mut unit = [0u8; 2];
-    file.read_exact(&mut unit)?;
-    Ok(unit == [0x0A, 0x00])
+    /// Whether a line feed ends just before `offset`.
+    fn line_ended(&self, offset: u64) -> Result<bool, Error> {
+        let line_feed = self.encoding.line_feed();
+        let Some(start) = offset.checked_sub(line_feed.len() as u64) else {
+            return Ok(false);
+        };
+        Ok(self.source.read_at(start, line_feed.len())? == line_feed)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

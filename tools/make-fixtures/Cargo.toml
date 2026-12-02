@@ -12,3 +12,4 @@ mdictlib = { version = "=0.2.8", features = ["lzo"] }
 # The Speex fixtures are encoded with the app's own vendored libspeex.
 speex = { path = "../../crates/speex", features = ["encode"] }
 ogg = "0.9"
+encoding_rs = "0.8"

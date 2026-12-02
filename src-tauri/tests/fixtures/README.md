@@ -12,7 +12,7 @@ cargo run              # rewrite every fixture in this folder
 cargo run -- --check   # exit non-zero if a committed fixture differs from a fresh build
 ```
 
-Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL one by decoding its text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
+Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL ones by decoding their text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
 
 `.gitattributes` marks this folder `-text`, so git never rewrites line endings here (that would break `--check`).
 
@@ -78,6 +78,20 @@ A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF lin
 | `résumé` | a body holding `Ċ` (U+010A) and `ਕ` (U+0A15), whose UTF-16LE bytes include 0x0A without being a line feed |
 | `fish \(n.\)` | escaped parentheses in a headword, looked up as `fish (n.)` |
 | `crlf` | a card whose lines end in CRLF |
+
+### `dsl-encodings/` — one small DSL dictionary per encoding
+
+All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the cards `кошка` and `собака`), so they must read the same as `utf16le.dsl`. The headwords are Russian, so a wrong guess of the encoding shows. `make-fixtures` decodes each file independently of the app's reader and checks its text.
+
+| File | Encoding | How the reader tells |
+|---|---|---|
+| `utf16le.dsl` | UTF-16LE | byte-order mark |
+| `utf16le-no-bom.dsl` | UTF-16LE | zero bytes in the high halves |
+| `utf16be.dsl` | UTF-16BE | byte-order mark |
+| `utf8.dsl` | UTF-8 | byte-order mark |
+| `utf8-no-bom.dsl` | UTF-8 | decodes cleanly as UTF-8 |
+| `cp1251.dsl` | Windows-1251 | the last resort |
+| `latin.dsl` | Windows-1252 | its `#CODEPAGE "Latin"` header; one card, `café`, which the Windows-1251 fallback would read as `cafй` |
 
 ### Not covered
 

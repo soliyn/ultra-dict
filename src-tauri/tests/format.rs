@@ -260,6 +260,49 @@ fn dsl_locator_that_is_no_card_is_an_error() {
     }
 }
 
+/// Every headword with its entry, in file order.
+fn cards(dict: &dyn Dictionary) -> Vec<(String, String)> {
+    headwords(dict)
+        .into_iter()
+        .map(|h| {
+            let entry = dict.entry(h.locator).unwrap_or_else(|e| panic!("entry {:?}: {e}", h.text));
+            (h.text, entry)
+        })
+        .collect()
+}
+
+#[test]
+fn dsl_files_in_every_encoding_read_the_same() {
+    let reference = open("dsl-encodings/utf16le.dsl");
+    let expected = cards(reference.as_ref());
+    assert_eq!(
+        expected.iter().map(|(word, _)| word.as_str()).collect::<Vec<_>>(),
+        ["кошка", "собака"]
+    );
+    assert!(expected[1].1.ends_with(r#"<div class="dsl-m1">dog [n]</div>"#), "{}", expected[1].1);
+    for (file, encoding) in [
+        ("utf16le.dsl", "UTF-16LE"),
+        ("utf16le-no-bom.dsl", "UTF-16LE"),
+        ("utf16be.dsl", "UTF-16BE"),
+        ("utf8.dsl", "UTF-8"),
+        ("utf8-no-bom.dsl", "UTF-8"),
+        ("cp1251.dsl", "windows-1251"),
+    ] {
+        let dict = open(&format!("dsl-encodings/{file}"));
+        assert_eq!(dict.metadata().title, "Encodings DSL Test", "{file}");
+        assert_eq!(dict.metadata().details.encoding.as_deref(), Some(encoding), "{file}");
+        assert_eq!(cards(dict.as_ref()), expected, "{file}");
+    }
+}
+
+#[test]
+fn a_dsl_files_codepage_header_names_its_encoding() {
+    let dict = open("dsl-encodings/latin.dsl");
+    assert_eq!(dict.metadata().details.encoding.as_deref(), Some("windows-1252"));
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["café"]);
+}
+
 #[test]
 fn dsl_has_no_bundled_resources_yet() {
     assert_eq!(open("dsl/basic.dsl").resource("a.png").unwrap(), None);
