@@ -87,3 +87,28 @@ fn anything_unresolvable_is_an_empty_404() {
         assert!(response.body().is_empty(), "{path}");
     }
 }
+
+#[test]
+fn a_dictionary_icon_is_served_at_its_own_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let icon = library.add_file(&fixture("icon/icon.mdx")).unwrap().id.to_raw();
+    let plain = library.add_file(&fixture("basic/basic.mdx")).unwrap().id.to_raw();
+    let mut indexer = library.indexer().unwrap();
+    while indexer.index_next(|_, _| ControlFlow::Continue(())).unwrap().is_some() {}
+
+    let response = respond(&library, &format!("/icon/{icon}"));
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(header_of(&response, header::CONTENT_TYPE), Some("image/bmp"));
+    assert_eq!(response.body(), &std::fs::read(fixture("icon/icon.bmp")).unwrap());
+    assert_eq!(header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN), Some("*"));
+
+    for path in [format!("/icon/{plain}"), "/icon/999".to_owned(), "/icon/x".to_owned(), "/icon/".to_owned()] {
+        let response = respond(&library, &path);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(response.body().is_empty(), "{path}");
+    }
+    // A resource called `icon` is still a resource.
+    assert_eq!(respond(&library, &format!("/{icon}/icon")).status(), StatusCode::NOT_FOUND);
+    assert_eq!(respond(&library, &format!("/{plain}/img/dot.png")).status(), StatusCode::OK);
+}

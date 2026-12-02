@@ -25,6 +25,8 @@ export interface DictionaryInfo {
   /** Whether the dictionary's own JavaScript may run in its articles. */
   allowScripts: boolean;
   headwordCount: number;
+  /** Whether it has an icon, served at `iconUrl(id)` (src/resources.ts). */
+  hasIcon: boolean;
 }
 
 /**

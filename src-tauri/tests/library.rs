@@ -833,7 +833,7 @@ fn an_old_library_is_upgraded_in_place() {
 
     let mut library = Library::open(&db).unwrap();
     let old = library.dictionaries().unwrap().remove(0);
-    assert_eq!((old.title.as_str(), old.allow_scripts), ("Old", false));
+    assert_eq!((old.title.as_str(), old.allow_scripts, old.has_icon), ("Old", false, false));
     assert_eq!(library.search("g", 0, 10).unwrap().items, ["go"]);
     assert_eq!(old.file_title, "Old");
     assert!(library.set_allow_scripts(old.id, true).unwrap().allow_scripts);
@@ -2119,7 +2119,14 @@ fn dsl_details_show_the_annotation_languages_and_companion_files() {
     );
     let annotation = dsl.path.with_file_name("markup.ann");
     let companions: Vec<PathBuf> = details.companions.into_iter().map(|c| c.path).collect();
-    assert_eq!(companions, [dsl.path.with_file_name("markup_abrv.dsl"), annotation.clone()]);
+    assert_eq!(
+        companions,
+        [
+            dsl.path.with_file_name("markup_abrv.dsl"),
+            annotation.clone(),
+            dsl.path.with_file_name("markup-icon.png")
+        ]
+    );
 
     // No reindex: the details read the changed file.
     fs::write(&annotation, "Changed.").unwrap();
@@ -2164,6 +2171,57 @@ fn dsl_pictures_and_sounds_come_from_the_resource_archive_or_folder() {
         let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
         assert_eq!(companions, [dsl.path.with_file_name(companion)], "{rel}");
     }
+}
+
+#[test]
+fn dictionaries_show_the_icon_shipped_with_them() {
+    let (_dir, mut library) = new_library();
+    for (rel, icon, content_type) in [
+        ("icon/icon.mdx", "icon/icon.bmp", "image/bmp"),
+        ("dsl/markup.dsl", "dsl/markup-icon.png", "image/png"),
+        ("dsl/headwords.dsl", "dsl/headwords.png", "image/png"),
+    ] {
+        let dict = add(&mut library, rel);
+        assert!(dict.has_icon, "{rel}");
+        let served = library.icon(dict.id).unwrap().unwrap_or_else(|| panic!("{rel}: no icon"));
+        assert_eq!(served.bytes, fs::read(fixture(icon)).unwrap(), "{rel}");
+        assert_eq!(served.content_type, content_type, "{rel}");
+    }
+    let markup = library.dictionaries().unwrap().into_iter().find(|d| d.title == "Markup DSL Test").unwrap();
+    let companions: Vec<PathBuf> = library.details(markup.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+    assert!(companions.contains(&markup.path.with_file_name("markup-icon.png")), "{companions:?}");
+
+    for rel in ["basic/basic.mdx", "dsl/basic.dsl"] {
+        let dict = add(&mut library, rel);
+        assert!(!dict.has_icon, "{rel}");
+        assert!(library.icon(dict.id).unwrap().is_none(), "{rel}");
+    }
+}
+
+#[test]
+fn a_dsl_icon_file_outside_the_dictionarys_folder_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    fs::copy(fixture("dsl/headwords.png"), dir.path().join("outside.png")).unwrap();
+    fs::write(dicts.join("x.dsl"), dsl_file("#ICON_FILE\t\"../outside.png\"\n\nword\n\tслово\n")).unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dict = add_path(&mut library, &dicts.join("x.dsl"));
+    assert!(!dict.has_icon);
+}
+
+#[test]
+fn a_newly_added_icon_appears_after_reindexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dict = add_copy(&mut library, dir.path(), "dicts", "untitled/untitled.mdx");
+    assert!(!dict.has_icon);
+    fs::copy(fixture("icon/icon.bmp"), dict.path.with_file_name("untitled.bmp")).unwrap();
+    assert!(!current(&library, dict.id).has_icon, "not until it is reindexed");
+    library.reindex(dict.id).unwrap();
+    index_all(&library);
+    assert!(current(&library, dict.id).has_icon);
+    assert_eq!(library.icon(dict.id).unwrap().unwrap().content_type, "image/bmp");
 }
 
 #[test]

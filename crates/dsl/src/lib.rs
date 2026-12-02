@@ -54,6 +54,8 @@ pub struct Header {
     pub index_language: Option<String>,
     /// `#CONTENTS_LANGUAGE`, the language of the articles.
     pub contents_language: Option<String>,
+    /// `#ICON_FILE`, the dictionary's icon, relative to its folder.
+    pub icon_file: Option<String>,
 }
 
 /// A headword and the card (or subentry) it belongs to.
@@ -137,6 +139,7 @@ impl Dictionary {
                 "NAME" => header.name = Some(value),
                 "INDEX_LANGUAGE" => header.index_language = Some(value),
                 "CONTENTS_LANGUAGE" => header.contents_language = Some(value),
+                "ICON_FILE" => header.icon_file = Some(value),
                 _ => {}
             }
         }

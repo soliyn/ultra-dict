@@ -94,6 +94,7 @@ fn main() -> ExitCode {
     verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_icons(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -119,6 +120,7 @@ fn build_dictionaries() -> Files {
     build_multivolume(&mut files);
     build_loose_css(&mut files);
     build_untitled(&mut files);
+    build_icon(&mut files);
     build_encrypted(&mut files);
     build_damaged(&mut files);
     build_scripts(&mut files);
@@ -403,6 +405,30 @@ fn build_untitled(files: &mut Files) {
     mdx.add_entry("nameless", "<div><b>nameless</b> having no name.</div>")
         .unwrap();
     files.insert("untitled/untitled.mdx", finish_mdx(mdx));
+}
+
+/// `icon/`: a dictionary whose icon is the same-named picture beside it.
+fn build_icon(files: &mut Files) {
+    let mut mdx = MdxBuilder::new();
+    mdx.add_entry("icon", "<div><b>icon</b> a small picture.</div>").unwrap();
+    files.insert("icon/icon.mdx", finish_mdx(mdx));
+    files.insert("icon/icon.bmp", bmp_pixel([0x20, 0x80, 0xc0]));
+}
+
+/// A 1×1 24-bit BMP of `color` (RGB).
+fn bmp_pixel([r, g, b]: [u8; 3]) -> Vec<u8> {
+    let mut bmp = b"BM".to_vec();
+    bmp.extend(58u32.to_le_bytes()); // file size
+    bmp.extend([0; 4]);
+    bmp.extend(54u32.to_le_bytes()); // pixel data offset
+    bmp.extend(40u32.to_le_bytes()); // BITMAPINFOHEADER
+    bmp.extend(1i32.to_le_bytes()); // width
+    bmp.extend(1i32.to_le_bytes()); // height
+    bmp.extend(1u16.to_le_bytes()); // planes
+    bmp.extend(24u16.to_le_bytes()); // bits per pixel
+    bmp.extend([0; 24]); // no compression, default sizes and palette
+    bmp.extend([b, g, r, 0]); // one pixel, padded to 4 bytes
+    bmp
 }
 
 /// `encrypted/`: substitute for a registration-key (`Encrypted="1"`) file.
@@ -1035,9 +1061,11 @@ fn verify_dsl_dictzip(dir: &Path) {
     assert_eq!(12 + word(10) + compressed + 8, file.len(), "the chunk sizes cover the deflate stream");
 }
 
-/// `dsl/headwords.dsl`: every way a DSL card declares its headwords.
+/// `dsl/headwords.dsl`: every way a DSL card declares its headwords. Its
+/// icon is the same-named picture beside it.
 fn build_dsl_headwords(files: &mut Files) {
     files.insert("dsl/headwords.dsl", utf16le_with_bom(DSL_HEADWORDS));
+    files.insert("dsl/headwords.png", png_checker(4, [0x30, 0x30, 0xd0]));
 }
 
 /// Optional and unsorted parts, a card with two headword lines and an `@`
@@ -1079,13 +1107,15 @@ fn verify_dsl_headwords(dir: &Path) {
 }
 
 /// `dsl/markup.dsl`: a card using every kind of markup, misnested the way
-/// Lingvo dictionaries often are.
+/// Lingvo dictionaries often are, and the icon its `#ICON_FILE` names.
 fn build_dsl_markup(files: &mut Files) {
     files.insert("dsl/markup.dsl", utf16le_with_bom(DSL_MARKUP));
+    files.insert("dsl/markup-icon.png", png_checker(4, [0xd0, 0x30, 0x30]));
 }
 
 const DSL_MARKUP: &str = concat!(
     "#NAME\t\"Markup DSL Test\"\n",
+    "#ICON_FILE\t\"markup-icon.png\"\n",
     "#INDEX_LANGUAGE\t\"English\"\n",
     "#CONTENTS_LANGUAGE\t\"Russian\"\n",
     "\n",
@@ -1199,4 +1229,16 @@ fn verify_dsl_annotation(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/markup.ann")).expect("read markup.ann");
     let text = String::from_utf8(bytes).expect("UTF-8");
     assert!(text.starts_with("#NAME") && text.contains("<b>not bold</b>"));
+}
+
+/// Checks the icon fixtures: `icon/`, and the DSL icons beside `dsl/`.
+fn verify_icons(dir: &Path) {
+    let mdx = MdxFile::open(dir.join("icon/icon.mdx")).expect("open icon.mdx");
+    let keys: Vec<String> = mdx.entries().map(|e| e.unwrap().key().to_owned()).collect();
+    assert_eq!(keys, ["icon"]);
+    let bmp = fs::read(dir.join("icon/icon.bmp")).expect("read icon.bmp");
+    assert!(bmp.starts_with(b"BM") && bmp.len() == 58);
+    for png in ["dsl/markup-icon.png", "dsl/headwords.png"] {
+        assert!(fs::read(dir.join(png)).expect("read DSL icon").starts_with(b"\x89PNG"), "{png}");
+    }
 }

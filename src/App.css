@@ -931,6 +931,18 @@ body,
   cursor: grabbing;
 }
 
+/* The dictionary's icon, or the book glyph standing in for it. */
+.dictionary-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+svg.dictionary-icon {
+  opacity: 0.55;
+}
+
 .dictionary-item-name {
   flex: 1;
   min-width: 0;

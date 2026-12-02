@@ -139,6 +139,7 @@ fn add_file_returns_the_dictionary_and_indexes_it_in_the_background() {
     assert_eq!(info["error"], Value::Null);
     assert_eq!(info["allowScripts"], false);
     assert_eq!(info["headwordCount"], 19);
+    assert_eq!(info["hasIcon"], false);
 }
 
 #[test]

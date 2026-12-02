@@ -78,6 +78,10 @@ impl Dictionary for MdictDictionary {
         &self.metadata
     }
 
+    fn icon_file(&self) -> Option<PathBuf> {
+        super::icon_beside(&self.path)
+    }
+
     fn companion_files(&self) -> Vec<PathBuf> {
         mdd_volume_paths(&self.path)
     }

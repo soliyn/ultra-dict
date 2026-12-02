@@ -1,14 +1,15 @@
 // The Dictionaries dialog's Dictionaries page: the dictionaries in library
-// order on the left (a filter box above; drag the grip to reorder, the
-// checkbox to turn one on or off; the divider beside it sets its width), and
-// the selected dictionary on the right: its status, "Allow scripts", Rename,
-// Remove, and its information.
+// order on the left, each with its icon (a filter box above; drag the grip
+// to reorder, the checkbox to turn one on or off; the divider beside it sets
+// its width), and the selected dictionary on the right: its status, "Allow
+// scripts", Rename, Remove, and its information.
 
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { DictionaryHtmlFrame } from "./ArticleView";
 import { Dialog } from "./Dialog";
 import { Library, NoticeBox } from "./LibraryPages";
+import { iconUrl } from "./resources";
 import { strings } from "./strings";
 
 // The list's width as the user left it, for the rest of the session (px).
@@ -362,6 +363,7 @@ function DictionaryList({ library, dictionaries: list, filtered, selected, onSel
               aria-label={strings.enabledLabel(d.title)}
               tabIndex={-1}
             />
+            <DictionaryIcon dictionary={d} />
             <span className="dictionary-item-name">{d.title}</span>
             {mark !== null && (
               <span className={"dictionary-item-mark" + (mark.warning ? " warning" : "")} title={mark.title}>
@@ -376,6 +378,36 @@ function DictionaryList({ library, dictionaries: list, filtered, selected, onSel
 }
 
 /** The small status mark beside a name in the list, if any. */
+/** A dictionary's icon at 16 px, or a neutral book when it has none (or it
+ * won't load), so that the names stay aligned. */
+function DictionaryIcon({ dictionary: d }: { dictionary: api.DictionaryInfo }) {
+  const [failed, setFailed] = useState(false);
+  if (d.hasIcon && !failed) {
+    return (
+      <img
+        className="dictionary-icon"
+        src={iconUrl(d.id)}
+        alt=""
+        width={16}
+        height={16}
+        draggable={false}
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <svg className="dictionary-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+      <path
+        d="M3 2.5h7.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12z M3 12a1.5 1.5 0 0 1 1.5-1.5H12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function statusMark(d: api.DictionaryInfo, progress: api.IndexingEvent | undefined) {
   const title = statusText(d, progress);
   switch (d.status) {

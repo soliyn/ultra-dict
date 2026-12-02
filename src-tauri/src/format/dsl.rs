@@ -7,7 +7,8 @@
 //! it: `x_abrv.dsl` explains its labels, `x.ann` describes it, and
 //! `x.dsl.files.zip` or an `x.dsl.files` folder holds its pictures and
 //! sounds. They are read when first needed, and read again whenever they
-//! change, so editing one needs no reindex.
+//! change, so editing one needs no reindex. A picture is its icon, which the
+//! library looks for only when indexing.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -121,11 +122,23 @@ impl Dictionary for DslDictionary {
         (!text.is_empty()).then(|| lines.join("<br>"))
     }
 
+    /// The file `#ICON_FILE` names, else the picture of the same name.
+    fn icon_file(&self) -> Option<PathBuf> {
+        let named = self.dsl.header().icon_file.as_deref();
+        named.and_then(|name| super::icon_named(&self.path, name)).or_else(|| super::icon_beside(&self.path))
+    }
+
     fn companion_files(&self) -> Vec<PathBuf> {
-        [self.abbreviations_file(), self.annotation_file(), self.resource_archive(), self.resource_folder()]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            self.abbreviations_file(),
+            self.annotation_file(),
+            self.icon_file(),
+            self.resource_archive(),
+            self.resource_folder(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     fn headword_count(&self) -> u64 {

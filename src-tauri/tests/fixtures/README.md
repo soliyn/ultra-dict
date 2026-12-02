@@ -49,6 +49,10 @@ One headword, `loose`, which links `loose.css`. That file is a plain file next t
 
 One headword, `nameless`, and no `Title` header, so the display name falls back to the file name.
 
+### `icon/` — `icon.mdx` + `icon.bmp`
+
+One headword, `icon`. Beside it is `icon.bmp` (a 1×1 24-bit BMP), the picture of the same name that serves as the dictionary's icon.
+
 ### `encrypted/` — `encrypted.mdx` (substitute)
 
 This stands in for a registration-key dictionary (`Encrypted="1"`). `MdxBuilder` refuses to write encryption, and a real registration-key file can't be committed under a free licence. So the generator builds a plain dictionary (one headword, `secret`) and adds `Encrypted="1"` to its header XML, recomputing the header length and Adler-32 checksum.
@@ -81,7 +85,7 @@ A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF lin
 
 ### `dsl/headwords.dsl`
 
-Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make-fixtures` checks its headword lines and the subentry block.
+Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make-fixtures` checks its headword lines and the subentry block. Its icon is `headwords.png`, the picture of the same name beside it.
 
 | Headword line(s) | What it covers |
 |---|---|
@@ -93,7 +97,7 @@ Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make
 
 ### `dsl/markup.dsl`
 
-Three cards in UTF-16LE. `cat` uses every kind of markup in one card: `[b]`, `[p]`, `[t]` around escaped brackets, `[s]` for a sound (`cat.wav`) and a picture (`cat.png`), `[trn]`, `[c red]`, `[i]`, `[ex]`, `[lang id=1033]`, `[com]`, `[ref]`, `<<…>>` and `[url]`. Its translation line is misnested the way Lingvo dictionaries often are: `[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]`. `dog` and `hot dog` are the targets of its references. `make-fixtures` checks the headword lines and the misnested line.
+Three cards in UTF-16LE. Its header names its icon, `#ICON_FILE "markup-icon.png"` (a 4×4 PNG beside it). `cat` uses every kind of markup in one card: `[b]`, `[p]`, `[t]` around escaped brackets, `[s]` for a sound (`cat.wav`) and a picture (`cat.png`), `[trn]`, `[c red]`, `[i]`, `[ex]`, `[lang id=1033]`, `[com]`, `[ref]`, `<<…>>` and `[url]`. Its translation line is misnested the way Lingvo dictionaries often are: `[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]`. `dog` and `hot dog` are the targets of its references. `make-fixtures` checks the headword lines and the misnested line.
 
 `dsl/markup_abrv.dsl` is its abbreviations file: `n` means `noun` (the tooltip of `cat`'s `[p]n[/p]`), and `сущ.` means `[i]имя[/i] существительное`. A folder scan must not add it as a dictionary.
 

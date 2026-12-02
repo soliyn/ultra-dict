@@ -53,6 +53,12 @@ pub trait Dictionary: Send + Sync {
         self.metadata().description.clone()
     }
 
+    /// The picture file the dictionary shows as its icon, if it has one
+    /// (see [`icon_beside`]).
+    fn icon_file(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The files besides the main one that this dictionary reads, in the
     /// order it reads them (MDict `.mdd` volumes; a DSL dictionary's
     /// abbreviations, annotation and resources). Formats without any keep
@@ -123,6 +129,36 @@ pub fn without_uncompressed_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
         .into_iter()
         .filter(|path| !all.contains(&format!("{}.dz", key(path))))
         .collect()
+}
+
+/// Picture extensions an icon file may have.
+const ICON_EXTENSIONS: &[&str] = &["bmp", "ico", "png", "jpg"];
+
+/// The icon beside the dictionary file at `path`: a picture of the same
+/// name, `x.mdx`, `x.dsl` or `x.dsl.dz` having `x.bmp`, `x.ico`, `x.png` or
+/// `x.jpg`, the first that exists.
+pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let lower = name.to_ascii_lowercase();
+    let stem = [".dsl.dz", ".dsl", ".mdx"]
+        .into_iter()
+        .find(|suffix| lower.ends_with(suffix))
+        .map_or(name, |suffix| &name[..name.len() - suffix.len()]);
+    ICON_EXTENSIONS
+        .iter()
+        .map(|ext| path.with_file_name(format!("{stem}.{ext}")))
+        .find(|candidate| candidate.is_file())
+}
+
+/// The picture file `relative` (as a dictionary names it) in the folder of
+/// the dictionary at `path`, if it exists, is a picture and lies inside that
+/// folder.
+pub(crate) fn icon_named(path: &Path, relative: &str) -> Option<PathBuf> {
+    let folder = dunce::canonicalize(path.parent()?).ok()?;
+    let file = dunce::canonicalize(folder.join(relative)).ok()?;
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    let picture = ICON_EXTENSIONS.contains(&extension.as_str()) || extension == "jpeg" || extension == "gif";
+    (picture && file.starts_with(&folder) && file.is_file()).then_some(file)
 }
 
 fn format_for(path: &Path) -> Option<&'static dyn Format> {
