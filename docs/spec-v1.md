@@ -1,10 +1,10 @@
 # ultra-dict v1 spec
 
-A desktop dictionary app: the user adds dictionary files of various formats and looks words up across all of them at once. v1 supports MDict (`.mdx` + `.mdd`); the architecture must let further formats (StarDict, DSL, Lingvo `.lsa` sound archives, …) be added without touching search or UI.
+A desktop dictionary app: the user adds dictionary files of various formats and looks words up across all of them at once. v1 supports MDict (`.mdx` + `.mdd`) and DSL (`.dsl`, `.dsl.dz`); the architecture must let further formats (StarDict, Lingvo `.lsa` sound archives, …) be added without touching search or UI.
 
 ## Scope
 
-**In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict format, everything below.
+**In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict and DSL formats, everything below.
 
 **Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
 
@@ -29,10 +29,33 @@ License: AGPL-3.0-only (`LICENSE`). Chosen so the app can ship `mdictlib`, which
 - Dictionaries requiring a registration key (`Encrypted="1"`) are rejected with a clear "unsupported: needs registration key" error.
 - Companion resources: `name.mdd`, `name.1.mdd`, `name.2.mdd`, … next to the `.mdx` are discovered automatically, searched in volume order.
 
+### DSL
+
+ABBYY Lingvo's text format, as GoldenDict reads it (#42). Our own reader, `crates/dsl`, holds everything DSL-specific and knows nothing of Tauri or the library; `src-tauri/src/format/dsl.rs` is the only code that uses it.
+
+- **Files:** `x.dsl`, or `x.dsl.dz` compressed with dictzip. A `.dz` with a dictzip `RA` chunk table is read by decompressing only the chunks a card covers (the last one is cached); plain gzip without the table is read by streaming. A folder scan that finds both `x.dsl` and `x.dsl.dz` adds only the `.dz`, and never adds abbreviation files (`*_abrv.dsl`, `*_abrv.dsl.dz`).
+- **Encoding:** the byte-order mark (UTF-16LE, UTF-16BE, UTF-8); else a `#SOURCE_CODE…` or `#CODEPAGE` header (Lingvo's names such as `Latin` and `Cyrillic`, a codepage number, or a standard label); else UTF-16 if zero bytes show it, then UTF-8 if the text decodes cleanly, then Windows-1251. The details report the encoding found.
+- **Locator:** the byte offset, in the uncompressed text, of the card's first headword line (or of a subentry's `@` line). A card runs until the next unindented line after its body.
+- **Headwords:** every headword line of a card finds the card. `(…)` optional parts expand into every combination, at most 16 per line; `{…}` unsorted parts are removed from the indexed form; `{{…}}` comments are dropped; `\` escapes the next character. The indexed form is what search lists. The article heading shows the full form: unsorted parts kept, optional parts in their parentheses. Each `@` subentry is indexed on its own and opens only its block, which its card leaves out.
+- **Rendering**, in Rust, when an entry is fetched, so the frontend gains no DSL code. Each card starts with a `dsl-headword` heading, then one block per body line (`dsl-m0`…`dsl-m9` for `[m]`…`[m9]`), under one built-in stylesheet with light and dark variants and no per-dictionary CSS:
+  - `[trn]`, `[ex]`, `[com]`, `[p]`, `[t]`, `[*]`, `[']` and `[url]` get `dsl-*` classes; `[b]`, `[i]`, `[u]`, `[sup]` and `[sub]` become their HTML elements. `[c colour]` sets the colour, and a bare `[c]` is Lingvo's dark green. `[lang id=N]` (a Windows language id) and `[lang name="…"]` become a `lang` attribute.
+  - `[*]` text is always shown, `[!trs]` is plain text, and `[url]` is plain, selectable text, never a link.
+  - `[ref]` and `<<…>>` become `entry://` links. `[s]` becomes a `sound://` link for audio, a relative `<img>` for pictures, and plain text otherwise.
+  - `[p]` labels carry their meaning from the abbreviations file as a tooltip.
+  - Tolerant: a close tag that doesn't match the innermost open one closes back to its match and reopens the tags in between; a close tag with no match is dropped; an unknown tag is dropped and its text kept. Text is always escaped: DSL never passes HTML through.
+- **Companion files**, beside the dictionary, read when first needed and again whenever they change (so they need no reindex): `x_abrv.dsl(.dz)` (abbreviations), `x.ann` (the description, in its detected encoding, `#` lines dropped), and the resources `x.dsl.files.zip` or `x.dsl.dz.files.zip`, then an `x.dsl.files` folder. After those, the library's loose-file lookup applies as for MDict. Lingvo `.lsa` sound archives are not supported yet; their sounds get the usual missing-sound handling.
+- **Details:** the title is `#NAME`; the format is "DSL" or "DSL (dictzip)"; `#INDEX_LANGUAGE` and `#CONTENTS_LANGUAGE` are listed; the companion files in use are listed.
+
+### Icons
+
+- Every dictionary may have an icon, shown at 16 px in the Dictionaries dialog's list (a neutral book glyph when it has none).
+- A DSL dictionary's is the file its `#ICON_FILE` names, if that is a picture inside its folder. Otherwise, for both formats, it is `x.bmp`, `x.ico`, `x.png` or `x.jpg` beside the `.mdx`, `.dsl` or `.dsl.dz`.
+- The icon is found when indexing and its path stored on the dictionary's row, so drawing the list never opens a reader; a new icon appears after a reindex. The `dict` scheme serves it at `<base>icon/<dict-id>`.
+
 ## Library
 
-- **Adding:** "Add file" (one `.mdx`) and "Add folder" (scanned on add; rescan on demand). Files are referenced in place, never copied. Adding an already-present path is a no-op.
-- **Display name:** MDX `Title` with HTML stripped, falling back to the filename. The user can rename; the rename survives reindexing.
+- **Adding:** "Add file" (one `.mdx`, `.dsl` or `.dsl.dz`) and "Add folder" (scanned on add; rescan on demand). Files are referenced in place, never copied. Adding an already-present path is a no-op.
+- **Display name:** MDX `Title` (or DSL `#NAME`) with HTML stripped, falling back to the filename. The user can rename; the rename survives reindexing.
 - **Organisation:** a flat list; each dictionary can be enabled/disabled and reordered. The order drives article order in lookups.
 - **Status per dictionary:** `indexing (progress)`, `ready`, `needs reindex`, `missing`, `error (message)`.
 - **Startup check:** compare each file's size and mtime with the indexed values. Changed → reindex in the background. Gone → `missing`, with a "re-locate" action. No filesystem watching.
@@ -80,7 +103,7 @@ Indexing:
 - **Resources:** a custom URI scheme `dict` serves CSS, JS, images, fonts and audio at `<base><dict-id>/<path>`.
   - The base is `dict://localhost/`, or `http://dict.localhost/` on Windows, where WebView2 fixes the host. So the id is a path segment, and article HTML is rewritten to absolute resource URLs (root-relative `/img/a.png` included).
   - Known limitation: inside a served stylesheet, a root-relative `url(/…)` or a `../` climbing above the dictionary root loses the id and is not found. The reference set has this only in leftover web paths.
-  - Resolution order: the dictionary's `.mdd` volumes, then loose files in the dictionary's folder. Many dictionaries ship CSS/JS beside the `.mdx`, and some have no `.mdd` at all.
+  - Resolution order: the dictionary's own resources (MDict `.mdd` volumes; DSL `.files.zip`, then `.files` folder), then loose files in the dictionary's folder. Many dictionaries ship CSS/JS beside the `.mdx`, and some have no `.mdd` at all.
   - Paths escaping the folder (`..`) are refused.
 - **Stylesheets:** articles get whatever stylesheet they link to (no picker in v1, even where a dictionary ships alternative stylesheets).
 - **Links:** `entry://word` (and equivalent in-dictionary links) become in-app lookups and push history.
@@ -107,6 +130,7 @@ Plain React with hooks and plain CSS; no router or state library until a concret
   - one with no `.mdd` and loose CSS
   - a large community dictionary
   - a ~500 MB `.mdx` with a multi-GB `.mdd` and alternative stylesheets (the indexing benchmark)
+  - a large DSL dictionary: about 90k cards, UTF-16LE in dictzip, with an annotation, abbreviations and an icon (the DSL indexing benchmark, and the manual check of DSL rendering)
 - No frontend tests in v1; add Vitest once TypeScript-side logic warrants it.
 
 ## Build order

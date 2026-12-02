@@ -2,9 +2,9 @@
 
 A desktop dictionary app. Add your dictionary files, a single file or a whole folder, and look a word up in all of them at once. Each dictionary's article is rendered with its own styles, images and sounds.
 
-v1 reads MDict dictionaries (`.mdx`, with their `.mdd` resource files). It's built for Windows first, and it also builds on macOS and Linux.
+v1 reads MDict dictionaries (`.mdx`, with their `.mdd` resource files) and ABBYY Lingvo DSL dictionaries (`.dsl` or compressed `.dsl.dz`, with their abbreviations, annotation and `.files.zip` resources). It's built for Windows first, and it also builds on macOS and Linux.
 
-- **Library:** dictionaries are used where they are, never copied. Each one is indexed once, in the background, when it's added or its file changes. You can enable, disable, reorder, rename and re-locate them.
+- **Library:** dictionaries are used where they are, never copied. Each one is indexed once, in the background, when it's added or its file changes. You can enable, disable, reorder, rename and re-locate them, and each shows its icon.
 - **Search:** results appear as you type and ignore case and accents. A typo gets "did you mean" suggestions.
 - **Articles:** one section per dictionary, in your order. Redirects are followed, links open the linked word, and "see also" links lead to other spellings. Sounds play, Speex (`.spx`) included. Back/forward history, a recent-lookups list, and pop-out windows.
 - **Safety:** dictionary scripts are off by default. A dictionary allowed to run scripts still can't reach the rest of the app.
