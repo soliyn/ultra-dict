@@ -16,7 +16,7 @@ export const strings = {
   emptyLibrary: "No dictionaries yet",
   noDictionariesYet: "No dictionaries yet. Add them under Sources → Files.",
   noFolders: "No folders added.",
-  emptyLibraryHint: "Add MDict dictionaries (.mdx files) to start looking up words.",
+  emptyLibraryHint: "Add dictionaries (MDict .mdx or DSL .dsl files) to start looking up words.",
   addDictionaries: "Add dictionaries…",
   searchFailed: (message: string) => `Search failed: ${message}`,
   matchCount: (count: number) =>
@@ -34,7 +34,7 @@ export const strings = {
   scanAdded: (added: number) =>
     added === 1 ? "Added 1 dictionary." : `Added ${added.toLocaleString("en")} dictionaries.`,
   scanFoundNothing: (path: string) => `No new dictionaries in ${path}.`,
-  dictionaryFilter: "MDict dictionaries",
+  dictionaryFilter: "Dictionaries",
   addFailed: (message: string) => `Couldn't add the dictionary: ${message}`,
   dismiss: "Dismiss",
   noArticle: "No dictionary has this word.",
@@ -79,7 +79,7 @@ export const strings = {
   sourcesNode: "Sources",
   filesNode: "Files",
   dictionariesNode: "Dictionaries",
-  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx"],
+  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx", "dsl"],
   dictionariesKeywords: [
     "enable",
     "disable",
@@ -100,7 +100,7 @@ export const strings = {
   close: "Close",
   appName: "Ultra Dict",
   appVersion: (version: string) => `Version ${version}`,
-  appDescription: "A desktop dictionary for MDict dictionaries.",
+  appDescription: "A desktop dictionary for MDict and DSL dictionaries.",
   aboutCopyright: "Copyright © 2026 Sergiy Oliynyk",
   aboutLicence:
     "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3.",

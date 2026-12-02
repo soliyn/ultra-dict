@@ -40,6 +40,7 @@ jobs:
           workspaces: |
             src-tauri
             crates/speex
+            crates/dsl
 
       - run: bun install --frozen-lockfile
       # Type-checks the frontend, and writes the dist/ the Rust build embeds.
@@ -57,6 +58,13 @@ jobs:
         run: cargo clippy --all-targets --features encode -- -D warnings
       - name: Test (speex)
         working-directory: crates/speex
+        run: cargo test
+
+      - name: Clippy (dsl)
+        working-directory: crates/dsl
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (dsl)
+        working-directory: crates/dsl
         run: cargo test
 
   # Generated files that must match their sources.

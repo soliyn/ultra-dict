@@ -7,6 +7,7 @@
 //!
 //! Adding a format means writing its module and listing it in [`FORMATS`].
 
+mod dsl;
 mod mdict;
 
 use std::fmt;
@@ -78,7 +79,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {

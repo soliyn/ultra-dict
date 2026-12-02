@@ -1,10 +1,10 @@
-# MDict test fixtures
+# Test dictionaries
 
-Tiny MDict dictionaries for the automated Rust tests (see `docs/spec-v1.md`, "Testing"). Each dictionary has its own folder, because companion `.mdd` volumes and loose resource files are found by looking next to the `.mdx`.
+Tiny MDict and DSL dictionaries for the automated Rust tests (see `docs/spec-v1.md`, "Testing"). Each dictionary has its own folder, because companion `.mdd` volumes and loose resource files are found by looking next to the `.mdx`.
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, and the `speex` crate's encoder for Speex sounds). It also writes the Speex streams in `crates/speex/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -12,7 +12,7 @@ cargo run              # rewrite every fixture in this folder
 cargo run -- --check   # exit non-zero if a committed fixture differs from a fresh build
 ```
 
-Output is byte-for-byte deterministic. Both modes then reopen every fixture with `mdictlib` and check the contents listed below. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
+Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL one by decoding its text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
 
 `.gitattributes` marks this folder `-text`, so git never rewrites line endings here (that would break `--check`).
 
@@ -66,6 +66,18 @@ One headword, `probe`, for the "Allow scripts" isolation check (`tools/isolation
 ### `speex/` — `speex.mdx` + `speex.mdd` + `loose.spx`
 
 One headword, `hello`, whose sound links point at Speex files, for serving Speex as WAV. `speex.mdd` holds `\hello.spx` (Ogg Speex, narrowband, 8 kHz), `\broken.spx` (the text `not a Speex stream`) and `\tone.ogg` (an Ogg stream that isn't Speex). `loose.spx` (Ogg Speex, wideband, 16 kHz) is a plain file beside the `.mdx`. The Speex files are 0.3 s triangle waves encoded with the vendored libspeex. That encoder computes in floating point, so they are byte-for-byte reproducible on one platform but may differ on another compiler.
+
+### `dsl/` — `basic.dsl`
+
+A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF line endings and tab-indented card bodies, as Lingvo writes them. Its header declares `#NAME "Basic DSL Test"` and the index and contents languages. `make-fixtures` checks its byte-order mark, `#NAME` and headword lines; the format and library tests read the cards.
+
+| Headword(s) | What it covers |
+|---|---|
+| `apple` | `[m1]`, `[m2]`, `[b]`, `[i]` and escaped brackets (`\[escaped\]`) |
+| `bank` ×2 | two cards for one headword, in file order (`берег реки`, then `банк`) |
+| `résumé` | a body holding `Ċ` (U+010A) and `ਕ` (U+0A15), whose UTF-16LE bytes include 0x0A without being a line feed |
+| `fish \(n.\)` | escaped parentheses in a headword, looked up as `fish (n.)` |
+| `crlf` | a card whose lines end in CRLF |
 
 ### Not covered
 

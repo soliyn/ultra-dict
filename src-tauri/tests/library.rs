@@ -1976,6 +1976,93 @@ fn history_keeps_only_the_newest_lookups() {
 }
 
 #[test]
+fn a_dsl_dictionary_is_indexed_searched_and_read() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl/basic.dsl");
+    assert_eq!(dsl.status, Status::Ready);
+    assert_eq!(dsl.title, "Basic DSL Test");
+    assert_eq!(dsl.headword_count, 6);
+
+    assert_eq!(search_all(&library, "b"), ["bank"]);
+    assert_eq!(search_all(&library, "resume"), ["résumé"]);
+    assert_eq!(search_all(&library, "fish"), ["fish (n.)"]);
+
+    let article = library.article("apple").unwrap();
+    assert_eq!(article.sections[0].dictionary_title, "Basic DSL Test");
+    let apple = &entries(&library, "apple")[0];
+    assert!(
+        apple.contains(r#"<div class="dsl-headword">apple</div><div class="dsl-m1">1) <b>яблоко</b></div>"#),
+        "{apple}"
+    );
+    let banks = entries(&library, "bank");
+    assert_eq!(banks.len(), 2);
+    assert!(banks[0].contains("берег реки") && banks[1].contains("банк"), "{banks:?}");
+}
+
+#[test]
+fn a_folder_scan_finds_dsl_dictionaries_beside_mdict_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    fs::copy(fixture("dsl/basic.dsl"), dicts.join("en-ru.dsl")).unwrap();
+    fs::copy(fixture("untitled/untitled.mdx"), dicts.join("untitled.mdx")).unwrap();
+    fs::write(dicts.join("en-ru.dsl.bak"), "not a dictionary").unwrap();
+
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let scan = add_folder(&mut library, &dicts);
+    let titles: Vec<&str> = scan.added.iter().map(|d| d.title.as_str()).collect();
+    assert_eq!(titles, ["Basic DSL Test", "untitled"]);
+    assert!(scan.added.iter().all(|d| d.status == Status::Ready), "{:?}", scan.added);
+}
+
+/// `text` as a UTF-16LE DSL file with its byte-order mark.
+fn dsl_file(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[test]
+fn the_startup_check_reindexes_a_changed_dsl_file_and_marks_a_deleted_one_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/basic.dsl");
+    fs::write(&dsl.path, dsl_file("#NAME\t\"Changed\"\n\npear\n\t[m1]груша[/m]\n")).unwrap();
+
+    let changed = library.check_files().unwrap();
+    assert_eq!(changed.iter().map(|d| (d.id, &d.status)).collect::<Vec<_>>(), [(dsl.id, &Status::Indexing)]);
+    index_all(&library);
+    assert_eq!(search_all(&library, "pear"), ["pear"]);
+    assert_eq!(search_all(&library, "apple"), [] as [&str; 0]);
+    assert!(entries(&library, "pear")[0].contains("груша"));
+
+    fs::remove_file(&dsl.path).unwrap();
+    library.check_files().unwrap();
+    assert_eq!(current(&library, dsl.id).status, Status::Missing);
+    assert_eq!(search_all(&library, "pear"), [] as [&str; 0]);
+}
+
+#[test]
+fn a_missing_dsl_dictionary_can_be_relocated() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/basic.dsl");
+    library.rename(dsl.id, "Mine").unwrap();
+    let dsl = current(&library, dsl.id);
+    let moved = dir.path().join("moved.dsl");
+    fs::rename(&dsl.path, &moved).unwrap();
+    library.check_files().unwrap();
+    assert_eq!(current(&library, dsl.id).status, Status::Missing);
+
+    library.relocate(dsl.id, &moved).unwrap();
+    index_all(&library);
+    let relocated = current(&library, dsl.id);
+    assert_eq!(relocated.status, Status::Ready);
+    assert_eq!(settings(&relocated), settings(&dsl));
+    assert!(entries(&library, "apple")[0].contains("яблоко"));
+}
+
+#[test]
 fn history_survives_reopening_and_can_be_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("library.sqlite3");

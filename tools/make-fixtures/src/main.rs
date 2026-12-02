@@ -86,7 +86,8 @@ fn main() -> ExitCode {
 
     verify(&out_dir.join(DICTIONARY_FIXTURES));
     verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
-    println!("verified with mdictlib");
+    verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
+    println!("verified the contents");
     ExitCode::SUCCESS
 }
 
@@ -115,6 +116,7 @@ fn build_dictionaries() -> Files {
     build_damaged(&mut files);
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
+    build_dsl_basic(&mut files);
     files
 }
 
@@ -787,4 +789,61 @@ fn verify_speex_dictionary(dir: &Path) {
     assert_eq!(mdd_bytes(&mdd, "\\broken.spx"), b"not a Speex stream");
     assert!(mdd_bytes(&mdd, "\\tone.ogg").starts_with(b"OggS"));
     assert!(fs::read(dir.join("speex/loose.spx")).unwrap().starts_with(b"OggS"));
+}
+
+// ---------------------------------------------------------------------------
+// DSL
+// ---------------------------------------------------------------------------
+
+/// `dsl/basic.dsl`: a plain DSL dictionary in UTF-16LE with a byte-order
+/// mark, as ABBYY Lingvo writes them.
+fn build_dsl_basic(files: &mut Files) {
+    files.insert("dsl/basic.dsl", utf16le_with_bom(DSL_BASIC));
+}
+
+/// Header, then cards: unindented headword lines, each followed by its
+/// tab-indented body. Lines end in LF, except the `crlf` card's. `Ċ`
+/// (U+010A) and `ਕ` (U+0A15) each hold a 0x0A byte that isn't a line feed.
+const DSL_BASIC: &str = concat!(
+    "#NAME\t\"Basic DSL Test\"\n",
+    "#INDEX_LANGUAGE\t\"English\"\n",
+    "#CONTENTS_LANGUAGE\t\"Russian\"\n",
+    "\n",
+    "apple\n",
+    "\t[m1]1) [b]яблоко[/b][/m]\n",
+    "\t[m2][i]an \\[escaped\\] example[/i][/m]\n",
+    "\n",
+    "bank\n",
+    "\t[m1]берег реки[/m]\n",
+    "\n",
+    "bank\n",
+    "\t[m1]банк[/m]\n",
+    "résumé\n",
+    "\t[m1]резюме (Ċ, ਕ: a 0x0A byte inside a character)[/m]\n",
+    "fish \\(n.\\)\n",
+    "\t[m1]рыба[/m]\n",
+    "crlf\r\n",
+    "\t[m1]строка[/m]\r\n",
+);
+
+/// Decodes `dsl/basic.dsl` independently of the app's reader and checks
+/// its header and headword lines.
+fn verify_dsl_basic(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/basic.dsl")).expect("read basic.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    assert!(text.starts_with("#NAME\t\"Basic DSL Test\"\n"));
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["apple", "bank", "bank", "résumé", "fish \\(n.\\)", "crlf"]);
+}
+
+fn utf16le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
 }
