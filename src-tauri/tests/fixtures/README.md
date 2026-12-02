@@ -97,6 +97,8 @@ Three cards in UTF-16LE. `cat` uses every kind of markup in one card: `[b]`, `[p
 
 `dsl/markup_abrv.dsl` is its abbreviations file: `n` means `noun` (the tooltip of `cat`'s `[p]n[/p]`), and `сущ.` means `[i]имя[/i] существительное`. A folder scan must not add it as a dictionary.
 
+`dsl/markup.ann` is its annotation, in UTF-8 without a byte-order mark: a `#NAME` directive the description leaves out, then two lines of text, one with `&` and `<b>` that must come out escaped.
+
 ### `dsl-resources/` — pictures and sounds shipped with DSL dictionaries
 
 Two one-card dictionaries whose `cat` card shows `cat.png`, and plays `sounds/cat.wav` and `missing.wav` (which neither has):

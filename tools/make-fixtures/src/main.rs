@@ -93,6 +93,7 @@ fn main() -> ExitCode {
     verify_dsl_markup(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -129,6 +130,7 @@ fn build_dictionaries() -> Files {
     build_dsl_markup(&mut files);
     build_dsl_abbreviations(&mut files);
     build_dsl_resources(&mut files);
+    build_dsl_annotation(&mut files);
     files
 }
 
@@ -1182,4 +1184,19 @@ fn verify_dsl_resources(dir: &Path) {
     assert!(png.starts_with(b"\x89PNG"));
     assert!(zip.by_name("sounds/cat.wav").is_ok());
     assert!(fs::read(dir.join("foldered.dsl.dz.files/sounds/cat.wav")).unwrap().starts_with(b"RIFF"));
+}
+
+/// `dsl/markup.ann`: the annotation of `markup.dsl`, in UTF-8 without a
+/// byte-order mark, with a `#` directive to be left out and text that must
+/// not become markup.
+fn build_dsl_annotation(files: &mut Files) {
+    files.insert("dsl/markup.ann", DSL_ANNOTATION.as_bytes().to_vec());
+}
+
+const DSL_ANNOTATION: &str = "#NAME\t\"Markup DSL Test\"\nCats & dogs, <b>not bold</b>.\nВторая строка.\n";
+
+fn verify_dsl_annotation(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup.ann")).expect("read markup.ann");
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert!(text.starts_with("#NAME") && text.contains("<b>not bold</b>"));
 }

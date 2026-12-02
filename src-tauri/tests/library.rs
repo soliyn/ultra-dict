@@ -2084,7 +2084,7 @@ fn dsl_labels_are_explained_by_the_abbreviations_file_as_it_is_now() {
     let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/markup.dsl");
     let abbreviations = dsl.path.with_file_name("markup_abrv.dsl");
     let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
-    assert_eq!(companions, std::slice::from_ref(&abbreviations));
+    assert_eq!(companions[0], abbreviations);
     assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun">n</span>"#));
 
     // No reindex: the next article reads the changed file.
@@ -2092,7 +2092,40 @@ fn dsl_labels_are_explained_by_the_abbreviations_file_as_it_is_now() {
     assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun (changed)">n</span>"#));
     fs::remove_file(&abbreviations).unwrap();
     assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p">n</span>"#));
-    assert!(library.details(dsl.id).unwrap().companions.is_empty());
+    let companions = library.details(dsl.id).unwrap().companions;
+    assert!(companions.iter().all(|c| c.path != abbreviations), "{companions:?}");
+}
+
+#[test]
+fn dsl_details_show_the_annotation_languages_and_companion_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/markup.dsl");
+    let details = library.details(dsl.id).unwrap();
+    assert_eq!(
+        details.description.as_deref(),
+        Some("Cats &amp; dogs, &lt;b&gt;not bold&lt;/b&gt;.<br>Вторая строка."),
+        "the directive left out, the text escaped"
+    );
+    let declared = details.declared.unwrap();
+    assert_eq!(declared.format, "DSL");
+    assert_eq!(declared.encoding.as_deref(), Some("UTF-16LE"));
+    assert_eq!(
+        declared.other,
+        [
+            ("Index language".to_owned(), "English".to_owned()),
+            ("Contents language".to_owned(), "Russian".to_owned())
+        ]
+    );
+    let annotation = dsl.path.with_file_name("markup.ann");
+    let companions: Vec<PathBuf> = details.companions.into_iter().map(|c| c.path).collect();
+    assert_eq!(companions, [dsl.path.with_file_name("markup_abrv.dsl"), annotation.clone()]);
+
+    // No reindex: the details read the changed file.
+    fs::write(&annotation, "Changed.").unwrap();
+    assert_eq!(library.details(dsl.id).unwrap().description.as_deref(), Some("Changed."));
+    fs::remove_file(&annotation).unwrap();
+    assert_eq!(library.details(dsl.id).unwrap().description, None);
 }
 
 #[test]

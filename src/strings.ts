@@ -151,7 +151,7 @@ export const strings = {
   infoModified: "Modified",
   infoHeadwords: "Headwords",
   infoFileTitle: "Title in the file",
-  infoResourceFiles: "Resource files",
+  infoResourceFiles: "Other files",
   infoFormat: "Format",
   infoRequiredVersion: "Needs reader version",
   infoCreated: "Created",

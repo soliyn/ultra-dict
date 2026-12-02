@@ -4,10 +4,10 @@
 //! here.
 //!
 //! A DSL dictionary `x.dsl` (or `x.dsl.dz`) may have companion files beside
-//! it: `x_abrv.dsl` explains its labels, and `x.dsl.files.zip` or an
-//! `x.dsl.files` folder holds its pictures and sounds. They are read when
-//! first needed, and read again whenever they change, so editing one needs
-//! no reindex.
+//! it: `x_abrv.dsl` explains its labels, `x.ann` describes it, and
+//! `x.dsl.files.zip` or an `x.dsl.files` folder holds its pictures and
+//! sounds. They are read when first needed, and read again whenever they
+//! change, so editing one needs no reindex.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -35,12 +35,19 @@ impl Format for Dsl {
 
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let dsl = dsl::Dictionary::open(path).map_err(convert_error)?;
+        let header = dsl.header();
+        let languages = [("Index language", &header.index_language), ("Contents language", &header.contents_language)];
         let metadata = Metadata {
-            title: display_title(dsl.header().name.as_deref(), path),
+            title: display_title(header.name.as_deref(), path),
+            // Read from the annotation each time: see `description`.
             description: None,
             details: FileDetails {
                 format: if dsl.is_compressed() { "DSL (dictzip)" } else { "DSL" }.to_owned(),
                 encoding: Some(dsl.encoding().to_owned()),
+                other: languages
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name.to_owned(), value.clone()?)))
+                    .collect(),
                 ..FileDetails::default()
             },
         };
@@ -89,6 +96,10 @@ impl DslDictionary {
         self.companion(&["_abrv.dsl.dz", "_abrv.dsl"], false)
     }
 
+    fn annotation_file(&self) -> Option<PathBuf> {
+        self.companion(&[".ann"], false)
+    }
+
     fn resource_archive(&self) -> Option<PathBuf> {
         self.companion(&[".dsl.files.zip", ".dsl.dz.files.zip"], false)
     }
@@ -103,8 +114,15 @@ impl Dictionary for DslDictionary {
         &self.metadata
     }
 
+    /// The annotation file's text, escaped, its lines kept apart.
+    fn description(&self) -> Option<String> {
+        let text = dsl::read_annotation(&self.annotation_file()?).ok()?;
+        let lines: Vec<String> = text.lines().map(escape_html).collect();
+        (!text.is_empty()).then(|| lines.join("<br>"))
+    }
+
     fn companion_files(&self) -> Vec<PathBuf> {
-        [self.abbreviations_file(), self.resource_archive(), self.resource_folder()]
+        [self.abbreviations_file(), self.annotation_file(), self.resource_archive(), self.resource_folder()]
             .into_iter()
             .flatten()
             .collect()
@@ -230,6 +248,21 @@ impl<T> Fresh<T> {
         *cached = Some(Cached { path, stamp, value: value.clone() });
         value
     }
+}
+
+fn escape_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\'' => html.push_str("&#39;"),
+            _ => html.push(ch),
+        }
+    }
+    html
 }
 
 fn convert_error(error: dsl::Error) -> FormatError {

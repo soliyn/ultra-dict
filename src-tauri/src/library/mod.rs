@@ -716,11 +716,11 @@ impl Library {
                     .companion_files()
                     .into_iter()
                     .map(|path| CompanionFile {
-                        size: fs::metadata(&path).ok().map(|m| m.len()),
+                        size: fs::metadata(&path).ok().filter(fs::Metadata::is_file).map(|m| m.len()),
                         path,
                     })
                     .collect();
-                (metadata.description.clone(), Some(metadata.details.clone()), companions, None)
+                (dict.description(), Some(metadata.details.clone()), companions, None)
             }
             Err(why) => (None, None, Vec::new(), Some(why)),
         };
@@ -1255,7 +1255,7 @@ pub struct DictionaryDetails {
     pub description: Option<String>,
     /// What the file declares about itself (`None` if it couldn't be opened).
     pub declared: Option<FileDetails>,
-    /// The other files the dictionary reads (MDict `.mdd` volumes), in the
+    /// The other files the dictionary reads (MDict `.mdd` volumes, DSL companion files), in the
     /// order it reads them.
     pub companions: Vec<CompanionFile>,
     /// Why the file couldn't be opened, if it couldn't.
@@ -1266,7 +1266,7 @@ pub struct DictionaryDetails {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompanionFile {
     pub path: PathBuf,
-    /// Its size now (`None` if it can't be read).
+    /// Its size now (`None` if it can't be read, or is a folder).
     pub size: Option<u64>,
 }
 

@@ -29,6 +29,22 @@ pub use markup::{body_to_html, body_to_html_with};
 /// [`body_to_html`] write, with light and dark variants.
 pub const STYLESHEET: &str = include_str!("dsl.css");
 
+/// The most of an annotation file [`read_annotation`] reads.
+const MAX_ANNOTATION: u64 = 1024 * 1024;
+
+/// The text of a dictionary's annotation file (`<name>.ann`), in whichever
+/// encoding it is (detected as for a dictionary), without its `#` directive
+/// lines and outer blank lines. Plain text, not markup.
+pub fn read_annotation(path: &Path) -> Result<String, Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(MAX_ANNOTATION).read_to_end(&mut bytes)?;
+    let (encoding, bom) = encoding::detect(&bytes);
+    let text = encoding.decode(&bytes[bom as usize..]);
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end()).filter(|line| !line.starts_with('#')).collect();
+    Ok(lines.join("\n").trim_matches('\n').to_owned())
+}
+
 /// What the `#` header lines declare. `None` for what's absent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {

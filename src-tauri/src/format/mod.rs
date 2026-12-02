@@ -46,8 +46,16 @@ pub trait Dictionary: Send + Sync {
     /// Title, description, and what else the file declares about itself.
     fn metadata(&self) -> &Metadata;
 
+    /// The dictionary's description as it is now (may contain HTML). Formats
+    /// that keep it in a separate file (DSL `.ann`) read it here, each time,
+    /// rather than when opening; the default is the metadata's.
+    fn description(&self) -> Option<String> {
+        self.metadata().description.clone()
+    }
+
     /// The files besides the main one that this dictionary reads, in the
-    /// order it reads them (MDict `.mdd` volumes). Formats without any keep
+    /// order it reads them (MDict `.mdd` volumes; a DSL dictionary's
+    /// abbreviations, annotation and resources). Formats without any keep
     /// the default.
     fn companion_files(&self) -> Vec<PathBuf> {
         Vec::new()
