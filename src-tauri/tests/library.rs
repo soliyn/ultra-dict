@@ -2113,8 +2113,8 @@ fn dsl_details_show_the_annotation_languages_and_companion_files() {
     assert_eq!(
         declared.other,
         [
-            ("Index language".to_owned(), "English".to_owned()),
-            ("Contents language".to_owned(), "Russian".to_owned())
+            ("INDEX_LANGUAGE".to_owned(), "English".to_owned()),
+            ("CONTENTS_LANGUAGE".to_owned(), "Russian".to_owned())
         ]
     );
     let annotation = dsl.path.with_file_name("markup.ann");

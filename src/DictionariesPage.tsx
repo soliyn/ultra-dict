@@ -377,7 +377,6 @@ function DictionaryList({ library, dictionaries: list, filtered, selected, onSel
   );
 }
 
-/** The small status mark beside a name in the list, if any. */
 /** A dictionary's icon at 16 px, or a neutral book when it has none (or it
  * won't load), so that the names stay aligned. */
 function DictionaryIcon({ dictionary: d }: { dictionary: api.DictionaryInfo }) {
@@ -408,6 +407,7 @@ function DictionaryIcon({ dictionary: d }: { dictionary: api.DictionaryInfo }) {
   );
 }
 
+/** The small status mark beside a name in the list, if any. */
 function statusMark(d: api.DictionaryInfo, progress: api.IndexingEvent | undefined) {
   const title = statusText(d, progress);
   switch (d.status) {

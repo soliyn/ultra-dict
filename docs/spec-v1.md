@@ -43,8 +43,8 @@ ABBYY Lingvo's text format, as GoldenDict reads it (#42). Our own reader, `crate
   - `[ref]` and `<<…>>` become `entry://` links. `[s]` becomes a `sound://` link for audio, a relative `<img>` for pictures, and plain text otherwise.
   - `[p]` labels carry their meaning from the abbreviations file as a tooltip.
   - Tolerant: a close tag that doesn't match the innermost open one closes back to its match and reopens the tags in between; a close tag with no match is dropped; an unknown tag is dropped and its text kept. Text is always escaped: DSL never passes HTML through.
-- **Companion files**, beside the dictionary, read when first needed and again whenever they change (so they need no reindex): `x_abrv.dsl(.dz)` (abbreviations), `x.ann` (the description, in its detected encoding, `#` lines dropped), and the resources `x.dsl.files.zip` or `x.dsl.dz.files.zip`, then an `x.dsl.files` folder. After those, the library's loose-file lookup applies as for MDict. Lingvo `.lsa` sound archives are not supported yet; their sounds get the usual missing-sound handling.
-- **Details:** the title is `#NAME`; the format is "DSL" or "DSL (dictzip)"; `#INDEX_LANGUAGE` and `#CONTENTS_LANGUAGE` are listed; the companion files in use are listed.
+- **Companion files**, beside the dictionary, read when first needed and again whenever they change (so they need no reindex): `x_abrv.dsl(.dz)` (abbreviations), `x.ann` (the description, in its detected encoding, `#` lines dropped), and the resources `x.dsl.files.zip` or `x.dsl.dz.files.zip`, then an `x.dsl.files` or `x.dsl.dz.files` folder. After those, the library's loose-file lookup applies as for MDict. Lingvo `.lsa` sound archives are not supported yet; their sounds get the usual missing-sound handling.
+- **Details:** the title is `#NAME`; the format is "DSL" or "DSL (dictzip)"; `#INDEX_LANGUAGE` and `#CONTENTS_LANGUAGE` are listed; the companion files in use are listed. Index and contents languages appear under their header names, as MDict's other header properties do.
 
 ### Icons
 

@@ -138,12 +138,7 @@ const ICON_EXTENSIONS: &[&str] = &["bmp", "ico", "png", "jpg"];
 /// name, `x.mdx`, `x.dsl` or `x.dsl.dz` having `x.bmp`, `x.ico`, `x.png` or
 /// `x.jpg`, the first that exists.
 pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
-    let name = path.file_name()?.to_str()?;
-    let lower = name.to_ascii_lowercase();
-    let stem = [".dsl.dz", ".dsl", ".mdx"]
-        .into_iter()
-        .find(|suffix| lower.ends_with(suffix))
-        .map_or(name, |suffix| &name[..name.len() - suffix.len()]);
+    let stem = stem(path.file_name()?.to_str()?)?;
     ICON_EXTENSIONS
         .iter()
         .map(|ext| path.with_file_name(format!("{stem}.{ext}")))
@@ -151,14 +146,26 @@ pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
 }
 
 /// The picture file `relative` (as a dictionary names it) in the folder of
-/// the dictionary at `path`, if it exists, is a picture and lies inside that
-/// folder.
+/// the dictionary at `path`, if it exists, has an icon extension and lies
+/// inside that folder.
 pub(crate) fn icon_named(path: &Path, relative: &str) -> Option<PathBuf> {
     let folder = dunce::canonicalize(path.parent()?).ok()?;
     let file = dunce::canonicalize(folder.join(relative)).ok()?;
     let extension = file.extension()?.to_str()?.to_ascii_lowercase();
-    let picture = ICON_EXTENSIONS.contains(&extension.as_str()) || extension == "jpeg" || extension == "gif";
-    (picture && file.starts_with(&folder) && file.is_file()).then_some(file)
+    (ICON_EXTENSIONS.contains(&extension.as_str()) && file.starts_with(&folder) && file.is_file()).then_some(file)
+}
+
+/// A dictionary file name without the format suffix it matches (`x` for
+/// `x.mdx` or `x.dsl.dz`, in any letter case), or `None` if it matches none.
+pub(crate) fn stem(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    FORMATS
+        .iter()
+        .flat_map(|format| format.suffixes())
+        .filter(|suffix| has_suffix(&lower, suffix))
+        .map(|suffix| suffix.len())
+        .max()
+        .map(|len| &name[..name.len() - len - 1])
 }
 
 fn format_for(path: &Path) -> Option<&'static dyn Format> {

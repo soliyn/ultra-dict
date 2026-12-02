@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+use super::{stem, Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
 
 pub(super) struct Dsl;
 
@@ -37,7 +37,8 @@ impl Format for Dsl {
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let dsl = dsl::Dictionary::open(path).map_err(convert_error)?;
         let header = dsl.header();
-        let languages = [("Index language", &header.index_language), ("Contents language", &header.contents_language)];
+        // By their header names, as MDict's other properties are.
+        let languages = [("INDEX_LANGUAGE", &header.index_language), ("CONTENTS_LANGUAGE", &header.contents_language)];
         let metadata = Metadata {
             title: display_title(header.name.as_deref(), path),
             // Read from the annotation each time: see `description`.
@@ -60,16 +61,6 @@ impl Format for Dsl {
             archive: Fresh::default(),
         }))
     }
-}
-
-/// A DSL file name without its `.dsl` or `.dsl.dz` suffix (in any letter
-/// case), or `None` if it has neither.
-fn stem(name: &str) -> Option<&str> {
-    let lower = name.to_ascii_lowercase();
-    [".dsl.dz", ".dsl"]
-        .into_iter()
-        .find(|suffix| lower.ends_with(suffix))
-        .map(|suffix| &name[..name.len() - suffix.len()])
 }
 
 struct DslDictionary {
@@ -106,7 +97,7 @@ impl DslDictionary {
     }
 
     fn resource_folder(&self) -> Option<PathBuf> {
-        self.companion(&[".dsl.files", ".dsl.dz.files", ".files"], true)
+        self.companion(&[".dsl.files", ".dsl.dz.files"], true)
     }
 }
 
