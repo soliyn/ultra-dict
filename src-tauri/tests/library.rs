@@ -2056,6 +2056,28 @@ fn every_spelling_a_dsl_card_declares_is_found() {
 }
 
 #[test]
+fn a_dsl_card_renders_its_markup_even_when_misnested() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "dsl/markup.dsl");
+    let cat = &entries(&library, "cat")[0];
+    for expected in [
+        r#"<div class="dsl-m1"><b>1.</b> <span class="dsl-p">n</span> <span class="dsl-t">[kæt]</span> "#,
+        r#"<a class="dsl-sound" href="sound://cat.wav" title="cat.wav">"#,
+        // [/c] closes the [i] opened inside it, and reopens it after.
+        concat!(
+            r#"<div class="dsl-m2"><span class="dsl-trn"><span style="color:red">кот, <i>кошка</i></span>"#,
+            r#"<i> (domestic)</i></span></div>"#,
+        ),
+        r#"<span class="dsl-ex"><span lang="en">The cat sat.</span></span>"#,
+        r#"<a class="dsl-ref" href="entry://dog">dog</a>, <a class="dsl-ref" href="entry://hot%20dog">hot dog</a>"#,
+        r#"<img class="dsl-picture" src="cat.png" alt=""> <span class="dsl-url">https://example.com/cat</span>"#,
+    ] {
+        assert!(cat.contains(expected), "{expected}\nnot in\n{cat}");
+    }
+    assert!(cat.contains(".dsl-ex") && cat.contains("prefers-color-scheme: dark"), "the stylesheet: {cat}");
+}
+
+#[test]
 fn a_compressed_dsl_dictionary_is_indexed_searched_and_read() {
     let (_dir, mut library) = new_library();
     let dsl = add(&mut library, "dsl-dz/basic.dsl.dz");

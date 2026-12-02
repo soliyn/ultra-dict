@@ -1,5 +1,5 @@
-/* DSL cards, as rendered by the dsl crate. Light by default, dark when the
-   system asks for it. */
+/* DSL cards, as rendered by the dsl crate, in GoldenDict-like style. Light
+   by default, dark when the system asks for it. */
 .dsl-headword {
   font-weight: bold;
   font-size: 1.2em;
@@ -18,6 +18,57 @@
 .dsl-m8 { margin-left: 8em; }
 .dsl-m9 { margin-left: 9em; }
 
+/* [c] without a colour: Lingvo's dark green. */
+.dsl-c { color: darkgreen; }
+/* Examples: grey italics. */
+.dsl-ex {
+  color: #6b6b6b;
+  font-style: italic;
+}
+/* Comments: muted. */
+.dsl-com { color: #5f5f5f; }
+/* Labels (parts of speech, usage): green italics, with a tooltip if the
+   abbreviations file explains them. */
+.dsl-p {
+  color: #2e7d32;
+  font-style: italic;
+}
+.dsl-p[title] {
+  cursor: help;
+  border-bottom: 1px dotted currentColor;
+}
+/* Transcriptions, in a font that covers IPA. */
+.dsl-t {
+  font-family: "Lucida Sans Unicode", "Segoe UI", "Doulos SIL", "Charis SIL", "DejaVu Sans", "Noto Sans", sans-serif;
+  color: #7a3e00;
+}
+.dsl-stress {
+  text-decoration: underline;
+}
+.dsl-url {
+  user-select: text;
+  word-break: break-all;
+  color: #1a4f8b;
+}
+.dsl-ref {
+  color: #1a4f8b;
+}
+.dsl-sound {
+  text-decoration: none;
+}
+.dsl-picture {
+  max-width: 100%;
+  vertical-align: middle;
+}
+.dsl-media { font-style: italic; }
+
 @media (prefers-color-scheme: dark) {
-  .dsl-headword { color: #8ab4f8; }
+  .dsl-headword,
+  .dsl-url,
+  .dsl-ref { color: #8ab4f8; }
+  .dsl-ex { color: #a8a8a8; }
+  .dsl-com { color: #b0b0b0; }
+  .dsl-p { color: #81c784; }
+  .dsl-c { color: #66bb6a; }
+  .dsl-t { color: #f0b37e; }
 }

@@ -90,6 +90,7 @@ fn main() -> ExitCode {
     verify_dsl_encodings(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_dictzip(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_headwords(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_markup(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -123,6 +124,7 @@ fn build_dictionaries() -> Files {
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);
     build_dsl_headwords(&mut files);
+    build_dsl_markup(&mut files);
     files
 }
 
@@ -1068,4 +1070,41 @@ fn verify_dsl_headwords(dir: &Path) {
         .collect();
     assert_eq!(headwords, ["colo(u)r", "{to }abjure", "car", "automobile", "{{editor's note}}tea", "a(b)(c)(d)(e)(f)"]);
     assert!(text.contains("\t@ car park\n\t[m1]автостоянка[/m]\n\t@\n"));
+}
+
+/// `dsl/markup.dsl`: a card using every kind of markup, misnested the way
+/// Lingvo dictionaries often are.
+fn build_dsl_markup(files: &mut Files) {
+    files.insert("dsl/markup.dsl", utf16le_with_bom(DSL_MARKUP));
+}
+
+const DSL_MARKUP: &str = concat!(
+    "#NAME\t\"Markup DSL Test\"\n",
+    "#INDEX_LANGUAGE\t\"English\"\n",
+    "#CONTENTS_LANGUAGE\t\"Russian\"\n",
+    "\n",
+    "cat\n",
+    "\t[m1][b]1.[/b] [p]n[/p] [t]\\[kæt\\][/t] [s]cat.wav[/s]\n",
+    "\t[m2][trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]\n",
+    "\t[m2][ex][lang id=1033]The cat sat.[/lang][/ex]\n",
+    "\t[m2][com]see also[/com] [ref]dog[/ref], <<hot dog>>\n",
+    "\t[m2][s]cat.png[/s] [url]https://example.com/cat[/url]\n",
+    "dog\n",
+    "\t[m1][trn]собака[/trn]\n",
+    "hot dog\n",
+    "\t[m1][trn]хот-дог[/trn]\n",
+);
+
+fn verify_dsl_markup(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup.dsl")).expect("read markup.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["cat", "dog", "hot dog"]);
+    assert!(text.contains("[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]"));
 }
