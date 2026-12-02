@@ -118,7 +118,7 @@ export function useLibrary(libraryVersion: number, onChanged: () => void) {
     open({
       multiple: false,
       directory: false,
-      filters: [{ name: strings.dictionaryFilter, extensions: ["mdx", "dsl"] }],
+      filters: [{ name: strings.dictionaryFilter, extensions: ["mdx", "dsl", "dz"] }],
     });
 
   return {

@@ -94,6 +94,18 @@ pub fn is_dictionary_file(path: &Path) -> bool {
     format_for(path).is_some()
 }
 
+/// `files` (dictionary files found together, e.g. by a folder scan) less
+/// those that are an uncompressed copy of another: `x.dsl` is left out when
+/// `x.dsl.dz` is there too. Order is kept.
+pub fn without_uncompressed_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let key = |path: &Path| path.to_string_lossy().to_lowercase();
+    let all: std::collections::HashSet<String> = files.iter().map(|path| key(path)).collect();
+    files
+        .into_iter()
+        .filter(|path| !all.contains(&format!("{}.dz", key(path))))
+        .collect()
+}
+
 fn format_for(path: &Path) -> Option<&'static dyn Format> {
     format_among(FORMATS, path)
 }

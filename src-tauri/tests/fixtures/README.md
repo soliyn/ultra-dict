@@ -93,6 +93,13 @@ All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the c
 | `cp1251.dsl` | Windows-1251 | the last resort |
 | `latin.dsl` | Windows-1252 | its `#CODEPAGE "Latin"` header; one card, `café`, which the Windows-1251 fallback would read as `cafй` |
 
+### `dsl-dz/` — `dsl/basic.dsl` compressed
+
+- `basic.dsl.dz`: a dictzip file whose `RA` extra field lists chunks of only 64 uncompressed bytes, so most cards cross a chunk boundary and multi-chunk reads are tested.
+- `no-index.dsl.dz`: plain gzip with no `RA` field, which a reader can only decompress from the start.
+
+`make-fixtures` writes both from the `basic.dsl` text. It checks that each decompresses to `basic.dsl`, and that the chunk sizes in `basic.dsl.dz`'s table add up to its deflate stream.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.

@@ -2015,6 +2015,36 @@ fn a_folder_scan_finds_dsl_dictionaries_beside_mdict_ones() {
     assert!(scan.added.iter().all(|d| d.status == Status::Ready), "{:?}", scan.added);
 }
 
+#[test]
+fn a_compressed_dsl_dictionary_is_indexed_searched_and_read() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-dz/basic.dsl.dz");
+    assert_eq!(dsl.status, Status::Ready);
+    assert_eq!(dsl.title, "Basic DSL Test");
+    assert_eq!(dsl.headword_count, 6);
+    assert_eq!(search_all(&library, "fish"), ["fish (n.)"]);
+    assert!(entries(&library, "résumé")[0].contains("резюме"));
+    let banks = entries(&library, "bank");
+    assert!(banks[0].contains("берег реки") && banks[1].contains("банк"), "{banks:?}");
+    let details = library.details(dsl.id).unwrap();
+    assert_eq!(details.declared.unwrap().format, "DSL (dictzip)");
+}
+
+#[test]
+fn a_folder_scan_takes_the_compressed_copy_of_a_dsl_dictionary_found_both_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    fs::copy(fixture("dsl/basic.dsl"), dicts.join("en-ru.dsl")).unwrap();
+    fs::copy(fixture("dsl-dz/basic.dsl.dz"), dicts.join("en-ru.dsl.dz")).unwrap();
+    fs::copy(fixture("dsl/basic.dsl"), dicts.join("only-plain.dsl")).unwrap();
+
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let scan = add_folder(&mut library, &dicts);
+    let files: Vec<_> = scan.added.iter().map(|d| d.path.file_name().unwrap().to_owned()).collect();
+    assert_eq!(files, ["en-ru.dsl.dz", "only-plain.dsl"]);
+}
+
 /// `text` as a UTF-16LE DSL file with its byte-order mark.
 fn dsl_file(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0xFE];

@@ -88,6 +88,7 @@ fn main() -> ExitCode {
     verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_encodings(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_dictzip(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -119,6 +120,7 @@ fn build_dictionaries() -> Files {
     build_speex_dictionary(&mut files);
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
+    build_dsl_dictzip(&mut files);
     files
 }
 
@@ -926,4 +928,99 @@ fn single_byte(encoding: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> 
     let (bytes, _, unmappable) = encoding.encode(text);
     assert!(!unmappable, "{text:?} fits {}", encoding.name());
     bytes.into_owned()
+}
+
+/// `dsl-dz/`: `basic.dsl` compressed two ways. `basic.dsl.dz` is a dictzip
+/// file with chunks of only `DICTZIP_CHUNK` bytes, so cards cross chunk
+/// boundaries; `no-index.dsl.dz` is plain gzip, without the chunk table.
+fn build_dsl_dictzip(files: &mut Files) {
+    let text = utf16le_with_bom(DSL_BASIC);
+    files.insert("dsl-dz/basic.dsl.dz", dictzip(&text, DICTZIP_CHUNK));
+    files.insert("dsl-dz/no-index.dsl.dz", gzip(&text, &[]));
+}
+
+/// Uncompressed bytes per dictzip chunk in `dsl-dz/basic.dsl.dz`.
+const DICTZIP_CHUNK: usize = 64;
+
+/// `data` as a dictzip file: gzip whose deflate stream is fully flushed every
+/// `chunk` input bytes, with the compressed size of each chunk listed in an
+/// `RA` extra field.
+fn dictzip(data: &[u8], chunk: usize) -> Vec<u8> {
+    let (deflated, sizes) = deflate(data, chunk);
+    let mut ra = Vec::new();
+    for value in [1, chunk, sizes.len()].into_iter().chain(sizes) {
+        ra.extend(u16::try_from(value).expect("fits the RA field").to_le_bytes());
+    }
+    let mut extra = b"RA".to_vec();
+    extra.extend(u16::try_from(ra.len()).unwrap().to_le_bytes());
+    extra.extend(ra);
+    gzip_around(data, &extra, &deflated)
+}
+
+/// `data` as a plain gzip file with the extra field `extra` (none if empty).
+fn gzip(data: &[u8], extra: &[u8]) -> Vec<u8> {
+    let (deflated, _) = deflate(data, data.len().max(1));
+    gzip_around(data, extra, &deflated)
+}
+
+fn gzip_around(data: &[u8], extra: &[u8], deflated: &[u8]) -> Vec<u8> {
+    // No modification time, and the FEXTRA flag if there is an extra field.
+    let mut out = vec![0x1F, 0x8B, 8, if extra.is_empty() { 0 } else { 4 }, 0, 0, 0, 0, 0, 0xFF];
+    if !extra.is_empty() {
+        out.extend(u16::try_from(extra.len()).unwrap().to_le_bytes());
+        out.extend(extra);
+    }
+    out.extend(deflated);
+    out.extend(crc32(data).to_le_bytes());
+    out.extend(u32::try_from(data.len()).unwrap().to_le_bytes());
+    out
+}
+
+/// Raw deflate of `data`, fully flushed after every `chunk` bytes, and the
+/// compressed size of each chunk.
+fn deflate(data: &[u8], chunk: usize) -> (Vec<u8>, Vec<usize>) {
+    use flate2::{Compress, Compression, FlushCompress, Status};
+    let mut compress = Compress::new(Compression::best(), false);
+    let mut out = Vec::new();
+    let mut sizes = Vec::new();
+    let pieces: Vec<&[u8]> = data.chunks(chunk).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        let last = i + 1 == pieces.len();
+        let flush = if last { FlushCompress::Finish } else { FlushCompress::Full };
+        let start = out.len();
+        let consumed = compress.total_in();
+        loop {
+            out.reserve(1024);
+            let fed = (compress.total_in() - consumed) as usize;
+            let status = compress.compress_vec(&piece[fed..], &mut out, flush).expect("deflate");
+            let done = compress.total_in() - consumed == piece.len() as u64 && out.len() < out.capacity();
+            if status == Status::StreamEnd || (!last && done) {
+                break;
+            }
+        }
+        sizes.push(out.len() - start);
+    }
+    (out, sizes)
+}
+
+/// Checks the `dsl-dz/` files against `dsl/basic.dsl`: each decompresses to
+/// it, and the dictzip chunk table adds up.
+fn verify_dsl_dictzip(dir: &Path) {
+    use std::io::Read;
+    let plain = fs::read(dir.join("dsl/basic.dsl")).expect("read basic.dsl");
+    for name in ["basic.dsl.dz", "no-index.dsl.dz"] {
+        let file = fs::read(dir.join("dsl-dz").join(name)).expect("read dictzip fixture");
+        let mut text = Vec::new();
+        flate2::read::GzDecoder::new(&file[..]).read_to_end(&mut text).expect("valid gzip");
+        assert_eq!(text, plain, "{name} holds basic.dsl");
+    }
+    let file = fs::read(dir.join("dsl-dz/basic.dsl.dz")).unwrap();
+    assert_eq!(file[3], 4, "FEXTRA");
+    let word = |at: usize| usize::from(u16::from_le_bytes([file[at], file[at + 1]]));
+    assert_eq!(&file[12..14], b"RA");
+    let (chunk, count) = (word(18), word(20));
+    assert_eq!(chunk, DICTZIP_CHUNK);
+    assert_eq!(count, plain.len().div_ceil(chunk));
+    let compressed: usize = (0..count).map(|i| word(22 + 2 * i)).sum();
+    assert_eq!(12 + word(10) + compressed + 8, file.len(), "the chunk sizes cover the deflate stream");
 }

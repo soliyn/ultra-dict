@@ -15,7 +15,7 @@ impl Format for Dsl {
     }
 
     fn suffixes(&self) -> &'static [&'static str] {
-        &["dsl"]
+        &["dsl", "dsl.dz"]
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -24,7 +24,7 @@ impl Format for Dsl {
             title: display_title(dsl.header().name.as_deref(), path),
             description: None,
             details: FileDetails {
-                format: "DSL".to_owned(),
+                format: if dsl.is_compressed() { "DSL (dictzip)" } else { "DSL" }.to_owned(),
                 encoding: Some(dsl.encoding().to_owned()),
                 ..FileDetails::default()
             },

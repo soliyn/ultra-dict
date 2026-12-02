@@ -5,6 +5,7 @@
 //! a tab or spaces. Cards are found by the byte offset of their first
 //! headword line, so one can be read without reading the rest of the file.
 
+mod dictzip;
 mod encoding;
 mod lines;
 mod markup;
@@ -133,10 +134,15 @@ impl Dictionary {
         self.encoding.name()
     }
 
+    /// Whether the file is gzip-compressed (`.dsl.dz`), dictzip or not.
+    pub fn is_compressed(&self) -> bool {
+        self.source.is_compressed()
+    }
+
     /// About how many cards the file holds, from its size, for progress
     /// reporting. Never zero for a file with any cards.
     pub fn estimated_card_count(&self) -> u64 {
-        (self.len - self.cards_start).div_ceil(AVERAGE_CARD_BYTES)
+        self.len.saturating_sub(self.cards_start).div_ceil(AVERAGE_CARD_BYTES)
     }
 
     /// Every headword in file order, read in one pass over the file.
@@ -169,7 +175,6 @@ impl Dictionary {
         // A card starts a line: the first after the header, or one after a
         // line feed.
         if offset < self.cards_start
-            || offset >= self.len
             || !offset.is_multiple_of(self.encoding.unit() as u64)
             || offset != self.cards_start && !self.line_ended(offset)?
         {
