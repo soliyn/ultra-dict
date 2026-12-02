@@ -16,7 +16,7 @@ export const strings = {
   emptyLibrary: "No dictionaries yet",
   noDictionariesYet: "No dictionaries yet. Add them under Sources → Files.",
   noFolders: "No folders added.",
-  emptyLibraryHint: "Add dictionaries (MDict .mdx or DSL .dsl files) to start looking up words.",
+  emptyLibraryHint: "Add dictionaries (MDict .mdx, or DSL .dsl and .dsl.dz files) to start looking up words.",
   addDictionaries: "Add dictionaries…",
   searchFailed: (message: string) => `Search failed: ${message}`,
   matchCount: (count: number) =>
@@ -79,7 +79,7 @@ export const strings = {
   sourcesNode: "Sources",
   filesNode: "Files",
   dictionariesNode: "Dictionaries",
-  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx", "dsl"],
+  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx", "dsl", "dz"],
   dictionariesKeywords: [
     "enable",
     "disable",
@@ -151,7 +151,7 @@ export const strings = {
   infoModified: "Modified",
   infoHeadwords: "Headwords",
   infoFileTitle: "Title in the file",
-  infoResourceFiles: "Resource files",
+  infoResourceFiles: "Other files",
   infoFormat: "Format",
   infoRequiredVersion: "Needs reader version",
   infoCreated: "Created",

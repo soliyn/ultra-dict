@@ -833,7 +833,7 @@ fn an_old_library_is_upgraded_in_place() {
 
     let mut library = Library::open(&db).unwrap();
     let old = library.dictionaries().unwrap().remove(0);
-    assert_eq!((old.title.as_str(), old.allow_scripts), ("Old", false));
+    assert_eq!((old.title.as_str(), old.allow_scripts, old.has_icon), ("Old", false, false));
     assert_eq!(library.search("g", 0, 10).unwrap().items, ["go"]);
     assert_eq!(old.file_title, "Old");
     assert!(library.set_allow_scripts(old.id, true).unwrap().allow_scripts);
@@ -2013,6 +2013,245 @@ fn a_folder_scan_finds_dsl_dictionaries_beside_mdict_ones() {
     let titles: Vec<&str> = scan.added.iter().map(|d| d.title.as_str()).collect();
     assert_eq!(titles, ["Basic DSL Test", "untitled"]);
     assert!(scan.added.iter().all(|d| d.status == Status::Ready), "{:?}", scan.added);
+}
+
+/// The heading of the first section of `word`'s article.
+fn heading(library: &Library, word: &str) -> String {
+    let entry = &entries(library, word)[0];
+    let start = entry.find(r#"<div class="dsl-headword">"#).expect("a DSL heading") + 26;
+    entry[start..start + entry[start..].find("</div>").unwrap()].to_owned()
+}
+
+#[test]
+fn every_spelling_a_dsl_card_declares_is_found() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl/headwords.dsl");
+    // colour, color; abjure; car, automobile; car park; tea; 16 of the 32
+    // spellings of a(b)(c)(d)(e)(f).
+    assert_eq!(dsl.headword_count, 2 + 1 + 2 + 1 + 1 + 16);
+
+    assert_eq!(search_all(&library, "colo"), ["color", "colour"]);
+    assert_eq!(heading(&library, "color"), "colo(u)r");
+    assert_eq!(entries(&library, "colour"), entries(&library, "color"));
+
+    assert_eq!(search_all(&library, "abjure"), ["abjure"]);
+    assert_eq!(search_all(&library, "to"), [] as [&str; 0], "the unsorted part isn't looked up");
+    assert_eq!(heading(&library, "abjure"), "to abjure");
+
+    assert_eq!(entries(&library, "automobile"), entries(&library, "car"));
+    let car = &entries(&library, "car")[0];
+    assert!(car.contains("автомобиль") && car.contains("see also: garage"), "{car}");
+    assert!(!car.contains("автостоянка"), "the subentry is not part of its card: {car}");
+
+    assert_eq!(search_all(&library, "car "), ["car park"]);
+    let park = &entries(&library, "car park")[0];
+    assert_eq!(heading(&library, "car park"), "car park");
+    assert!(park.contains("автостоянка"), "{park}");
+    assert!(!park.contains("автомобиль") && !park.contains("garage"), "only the subentry's block: {park}");
+
+    assert_eq!(search_all(&library, "tea"), ["tea"]);
+    let tea = &entries(&library, "tea")[0];
+    assert!(tea.contains("чай") && tea.contains("напиток"), "{tea}");
+    assert!(!tea.contains("check this") && !tea.contains("comment") && !tea.contains("editor"), "{tea}");
+}
+
+#[test]
+fn a_dsl_card_renders_its_markup_even_when_misnested() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "dsl/markup.dsl");
+    let cat = &entries(&library, "cat")[0];
+    for expected in [
+        r#"<div class="dsl-m1"><b>1.</b> <span class="dsl-p" title="noun">n</span> <span class="dsl-t">[kæt]</span> "#,
+        r#"<a class="dsl-sound" href="sound://cat.wav" title="cat.wav">"#,
+        // [/c] closes the [i] opened inside it, and reopens it after.
+        concat!(
+            r#"<div class="dsl-m2"><span class="dsl-trn"><span style="color:red">кот, <i>кошка</i></span>"#,
+            r#"<i> (domestic)</i></span></div>"#,
+        ),
+        r#"<span class="dsl-ex"><span lang="en">The cat sat.</span></span>"#,
+        r#"<a class="dsl-ref" href="entry://dog">dog</a>, <a class="dsl-ref" href="entry://hot%20dog">hot dog</a>"#,
+        r#"<img class="dsl-picture" src="cat.png" alt=""> <span class="dsl-url">https://example.com/cat</span>"#,
+    ] {
+        assert!(cat.contains(expected), "{expected}\nnot in\n{cat}");
+    }
+    assert!(cat.contains(".dsl-ex") && cat.contains("prefers-color-scheme: dark"), "the stylesheet: {cat}");
+}
+
+#[test]
+fn dsl_labels_are_explained_by_the_abbreviations_file_as_it_is_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/markup.dsl");
+    let abbreviations = dsl.path.with_file_name("markup_abrv.dsl");
+    let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+    assert_eq!(companions[0], abbreviations);
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun">n</span>"#));
+
+    // No reindex: the next article reads the changed file.
+    fs::write(&abbreviations, dsl_file("n\n\tnoun (changed)\n")).unwrap();
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p" title="noun (changed)">n</span>"#));
+    fs::remove_file(&abbreviations).unwrap();
+    assert!(entries(&library, "cat")[0].contains(r#"<span class="dsl-p">n</span>"#));
+    let companions = library.details(dsl.id).unwrap().companions;
+    assert!(companions.iter().all(|c| c.path != abbreviations), "{companions:?}");
+}
+
+#[test]
+fn dsl_details_show_the_annotation_languages_and_companion_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add_copy(&mut library, dir.path(), "dicts", "dsl/markup.dsl");
+    let details = library.details(dsl.id).unwrap();
+    assert_eq!(
+        details.description.as_deref(),
+        Some("Cats &amp; dogs, &lt;b&gt;not bold&lt;/b&gt;.<br>Вторая строка."),
+        "the directive left out, the text escaped"
+    );
+    let declared = details.declared.unwrap();
+    assert_eq!(declared.format, "DSL");
+    assert_eq!(declared.encoding.as_deref(), Some("UTF-16LE"));
+    assert_eq!(
+        declared.other,
+        [
+            ("INDEX_LANGUAGE".to_owned(), "English".to_owned()),
+            ("CONTENTS_LANGUAGE".to_owned(), "Russian".to_owned())
+        ]
+    );
+    let annotation = dsl.path.with_file_name("markup.ann");
+    let companions: Vec<PathBuf> = details.companions.into_iter().map(|c| c.path).collect();
+    assert_eq!(
+        companions,
+        [
+            dsl.path.with_file_name("markup_abrv.dsl"),
+            annotation.clone(),
+            dsl.path.with_file_name("markup-icon.png")
+        ]
+    );
+
+    // No reindex: the details read the changed file.
+    fs::write(&annotation, "Changed.").unwrap();
+    assert_eq!(library.details(dsl.id).unwrap().description.as_deref(), Some("Changed."));
+    fs::remove_file(&annotation).unwrap();
+    assert_eq!(library.details(dsl.id).unwrap().description, None);
+}
+
+#[test]
+fn a_folder_scan_skips_dsl_abbreviation_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    for name in ["markup.dsl", "markup_abrv.dsl"] {
+        fs::copy(fixture(&format!("dsl/{name}")), dicts.join(name)).unwrap();
+    }
+    fs::copy(fixture("dsl/markup_abrv.dsl"), dicts.join("other_ABRV.dsl.dz")).unwrap();
+
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let scan = add_folder(&mut library, &dicts);
+    let files: Vec<_> = scan.added.iter().map(|d| d.path.file_name().unwrap().to_owned()).collect();
+    assert_eq!(files, ["markup.dsl"]);
+}
+
+#[test]
+fn dsl_pictures_and_sounds_come_from_the_resource_archive_or_folder() {
+    let (_dir, mut library) = new_library();
+    for (rel, companion) in [
+        ("dsl-resources/zipped.dsl", "zipped.dsl.files.zip"),
+        ("dsl-resources/foldered.dsl.dz", "foldered.dsl.dz.files"),
+    ] {
+        let dsl = add(&mut library, rel);
+        let png = library.resource(dsl.id, "cat.png").unwrap().unwrap_or_else(|| panic!("{rel}: cat.png"));
+        assert!(png.bytes.starts_with(b"\x89PNG"), "{rel}");
+        assert_eq!(png.content_type, "image/png");
+        let wav = library.resource(dsl.id, "sounds/cat.wav").unwrap().unwrap_or_else(|| panic!("{rel}: cat.wav"));
+        assert!(wav.bytes.starts_with(b"RIFF"), "{rel}");
+        assert_eq!(wav.content_type, "audio/wav");
+        assert_eq!(library.resource(dsl.id, "/cat.png").unwrap().map(|r| r.bytes), Some(png.bytes), "{rel}");
+        assert!(library.resource(dsl.id, "missing.wav").unwrap().is_none(), "{rel}");
+        assert!(library.resource(dsl.id, "../dsl/basic.dsl").unwrap().is_none(), "{rel}");
+        let companions: Vec<PathBuf> = library.details(dsl.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+        assert_eq!(companions, [dsl.path.with_file_name(companion)], "{rel}");
+    }
+}
+
+#[test]
+fn dictionaries_show_the_icon_shipped_with_them() {
+    let (_dir, mut library) = new_library();
+    for (rel, icon, content_type) in [
+        ("icon/icon.mdx", "icon/icon.bmp", "image/bmp"),
+        ("dsl/markup.dsl", "dsl/markup-icon.png", "image/png"),
+        ("dsl/headwords.dsl", "dsl/headwords.png", "image/png"),
+    ] {
+        let dict = add(&mut library, rel);
+        assert!(dict.has_icon, "{rel}");
+        let served = library.icon(dict.id).unwrap().unwrap_or_else(|| panic!("{rel}: no icon"));
+        assert_eq!(served.bytes, fs::read(fixture(icon)).unwrap(), "{rel}");
+        assert_eq!(served.content_type, content_type, "{rel}");
+    }
+    let markup = library.dictionaries().unwrap().into_iter().find(|d| d.title == "Markup DSL Test").unwrap();
+    let companions: Vec<PathBuf> = library.details(markup.id).unwrap().companions.into_iter().map(|c| c.path).collect();
+    assert!(companions.contains(&markup.path.with_file_name("markup-icon.png")), "{companions:?}");
+
+    for rel in ["basic/basic.mdx", "dsl/basic.dsl"] {
+        let dict = add(&mut library, rel);
+        assert!(!dict.has_icon, "{rel}");
+        assert!(library.icon(dict.id).unwrap().is_none(), "{rel}");
+    }
+}
+
+#[test]
+fn a_dsl_icon_file_outside_the_dictionarys_folder_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    fs::copy(fixture("dsl/headwords.png"), dir.path().join("outside.png")).unwrap();
+    fs::write(dicts.join("x.dsl"), dsl_file("#ICON_FILE\t\"../outside.png\"\n\nword\n\tслово\n")).unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dict = add_path(&mut library, &dicts.join("x.dsl"));
+    assert!(!dict.has_icon);
+}
+
+#[test]
+fn a_newly_added_icon_appears_after_reindexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dict = add_copy(&mut library, dir.path(), "dicts", "untitled/untitled.mdx");
+    assert!(!dict.has_icon);
+    fs::copy(fixture("icon/icon.bmp"), dict.path.with_file_name("untitled.bmp")).unwrap();
+    assert!(!current(&library, dict.id).has_icon, "not until it is reindexed");
+    library.reindex(dict.id).unwrap();
+    index_all(&library);
+    assert!(current(&library, dict.id).has_icon);
+    assert_eq!(library.icon(dict.id).unwrap().unwrap().content_type, "image/bmp");
+}
+
+#[test]
+fn a_compressed_dsl_dictionary_is_indexed_searched_and_read() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-dz/basic.dsl.dz");
+    assert_eq!(dsl.status, Status::Ready);
+    assert_eq!(dsl.title, "Basic DSL Test");
+    assert_eq!(dsl.headword_count, 6);
+    assert_eq!(search_all(&library, "fish"), ["fish (n.)"]);
+    assert!(entries(&library, "résumé")[0].contains("резюме"));
+    let banks = entries(&library, "bank");
+    assert!(banks[0].contains("берег реки") && banks[1].contains("банк"), "{banks:?}");
+    let details = library.details(dsl.id).unwrap();
+    assert_eq!(details.declared.unwrap().format, "DSL (dictzip)");
+}
+
+#[test]
+fn a_folder_scan_takes_the_compressed_copy_of_a_dsl_dictionary_found_both_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let dicts = dir.path().join("dicts");
+    fs::create_dir_all(&dicts).unwrap();
+    fs::copy(fixture("dsl/basic.dsl"), dicts.join("en-ru.dsl")).unwrap();
+    fs::copy(fixture("dsl-dz/basic.dsl.dz"), dicts.join("en-ru.dsl.dz")).unwrap();
+    fs::copy(fixture("dsl/basic.dsl"), dicts.join("only-plain.dsl")).unwrap();
+
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let scan = add_folder(&mut library, &dicts);
+    let files: Vec<_> = scan.added.iter().map(|d| d.path.file_name().unwrap().to_owned()).collect();
+    assert_eq!(files, ["en-ru.dsl.dz", "only-plain.dsl"]);
 }
 
 /// `text` as a UTF-16LE DSL file with its byte-order mark.

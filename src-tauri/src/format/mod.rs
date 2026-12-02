@@ -25,6 +25,15 @@ pub trait Format: Sync {
     /// and on a tie the one listed first in [`FORMATS`].
     fn suffixes(&self) -> &'static [&'static str];
 
+    /// Whether a file with this (lowercase) name, though it has one of the
+    /// format's suffixes, is part of another dictionary rather than one of
+    /// its own (DSL abbreviation files, `x_abrv.dsl`). Formats without such
+    /// files keep the default.
+    fn is_companion(&self, name: &str) -> bool {
+        let _ = name;
+        false
+    }
+
     /// Opens the dictionary at `path` and reads its metadata.
     ///
     /// Opening must be cheap compared to enumerating headwords: it is also
@@ -37,8 +46,22 @@ pub trait Dictionary: Send + Sync {
     /// Title, description, and what else the file declares about itself.
     fn metadata(&self) -> &Metadata;
 
+    /// The dictionary's description as it is now (may contain HTML). Formats
+    /// that keep it in a separate file (DSL `.ann`) read it here, each time,
+    /// rather than when opening; the default is the metadata's.
+    fn description(&self) -> Option<String> {
+        self.metadata().description.clone()
+    }
+
+    /// The picture file the dictionary shows as its icon, if it has one
+    /// (see [`icon_beside`]).
+    fn icon_file(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The files besides the main one that this dictionary reads, in the
-    /// order it reads them (MDict `.mdd` volumes). Formats without any keep
+    /// order it reads them (MDict `.mdd` volumes; a DSL dictionary's
+    /// abbreviations, annotation and resources). Formats without any keep
     /// the default.
     fn companion_files(&self) -> Vec<PathBuf> {
         Vec::new()
@@ -89,9 +112,60 @@ pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
 }
 
 /// Whether some compiled-in format opens files like `path` (by file-name
-/// suffix). The one check for what counts as a dictionary file.
+/// suffix), as a dictionary of its own rather than part of another. The one
+/// check for what counts as a dictionary file.
 pub fn is_dictionary_file(path: &Path) -> bool {
-    format_for(path).is_some()
+    let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    format_for(path).is_some_and(|format| !format.is_companion(&name))
+}
+
+/// `files` (dictionary files found together, e.g. by a folder scan) less
+/// those that are an uncompressed copy of another: `x.dsl` is left out when
+/// `x.dsl.dz` is there too. Order is kept.
+pub fn without_uncompressed_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let key = |path: &Path| path.to_string_lossy().to_lowercase();
+    let all: std::collections::HashSet<String> = files.iter().map(|path| key(path)).collect();
+    files
+        .into_iter()
+        .filter(|path| !all.contains(&format!("{}.dz", key(path))))
+        .collect()
+}
+
+/// Picture extensions an icon file may have.
+const ICON_EXTENSIONS: &[&str] = &["bmp", "ico", "png", "jpg"];
+
+/// The icon beside the dictionary file at `path`: a picture of the same
+/// name, `x.mdx`, `x.dsl` or `x.dsl.dz` having `x.bmp`, `x.ico`, `x.png` or
+/// `x.jpg`, the first that exists.
+pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
+    let stem = stem(path.file_name()?.to_str()?)?;
+    ICON_EXTENSIONS
+        .iter()
+        .map(|ext| path.with_file_name(format!("{stem}.{ext}")))
+        .find(|candidate| candidate.is_file())
+}
+
+/// The picture file `relative` (as a dictionary names it) in the folder of
+/// the dictionary at `path`, if it exists, has an icon extension and lies
+/// inside that folder.
+pub(crate) fn icon_named(path: &Path, relative: &str) -> Option<PathBuf> {
+    let folder = dunce::canonicalize(path.parent()?).ok()?;
+    let file = dunce::canonicalize(folder.join(relative)).ok()?;
+    let extension = file.extension()?.to_str()?.to_ascii_lowercase();
+    (ICON_EXTENSIONS.contains(&extension.as_str()) && file.starts_with(&folder) && file.is_file()).then_some(file)
+}
+
+/// A dictionary file name without the format suffix it matches (`x` for
+/// `x.mdx` or `x.dsl.dz`, in any letter case), or `None` if it matches none.
+pub(crate) fn stem(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    FORMATS
+        .iter()
+        .flat_map(|format| format.suffixes())
+        .filter(|suffix| has_suffix(&lower, suffix))
+        .map(|suffix| suffix.len())
+        .max()
+        .map(|len| &name[..name.len() - len - 1])
 }
 
 fn format_for(path: &Path) -> Option<&'static dyn Format> {

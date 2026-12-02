@@ -29,7 +29,7 @@ pub use indexer::{IndexEvent, Indexer, IndexerHandle, Progress};
 pub use crate::format::{Encryption, FileDetails};
 
 /// Schema version written to `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// `MIGRATIONS[n]` upgrades a schema-version `n + 1` database to `n + 2`.
 /// A new database gets `schema.sql`, which is already the latest version.
@@ -42,6 +42,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);",
     // 4 → 5: background indexing tells its runs apart.
     "ALTER TABLE dictionaries ADD COLUMN index_run INTEGER NOT NULL DEFAULT 0;",
+    // 5 → 6: dictionary icons, found when indexing.
+    "ALTER TABLE dictionaries ADD COLUMN icon_path TEXT;",
 ];
 const _: () = assert!(MIGRATIONS.len() as i64 == SCHEMA_VERSION - 1);
 
@@ -716,11 +718,11 @@ impl Library {
                     .companion_files()
                     .into_iter()
                     .map(|path| CompanionFile {
-                        size: fs::metadata(&path).ok().map(|m| m.len()),
+                        size: fs::metadata(&path).ok().filter(fs::Metadata::is_file).map(|m| m.len()),
                         path,
                     })
                     .collect();
-                (metadata.description.clone(), Some(metadata.details.clone()), companions, None)
+                (dict.description(), Some(metadata.details.clone()), companions, None)
             }
             Err(why) => (None, None, Vec::new(), Some(why)),
         };
@@ -894,6 +896,23 @@ impl Library {
         Ok(bytes.map(|bytes| resource::playable(&relative, bytes)))
     }
 
+    /// The icon of dictionary `id`: the picture file found beside it when it
+    /// was last indexed, read now. `None` if it has none (or the file is gone
+    /// or unreadable since), or `id` is unknown. `Err` means the database
+    /// failed.
+    pub fn icon(&self, id: DictionaryId) -> Result<Option<Resource>, LibraryError> {
+        let path: Option<String> = self
+            .db
+            .prepare_cached("SELECT icon_path FROM dictionaries WHERE id = ?1")?
+            .query_row([id.0], |row| row.get(0))
+            .optional()?
+            .flatten();
+        Ok(path.and_then(|path| {
+            let bytes = fs::read(&path).ok()?;
+            Some(Resource { bytes, content_type: resource::content_type(&path) })
+        }))
+    }
+
     /// The open reader for dictionary `id`, opening `path` if needed.
     fn reader(&self, id: DictionaryId, path: &Path) -> Result<Arc<dyn Dictionary>, FormatError> {
         if let Some(dict) = self.lock_readers().get(&id) {
@@ -966,10 +985,11 @@ fn folder_error(path: &Path, error: io::Error) -> LibraryError {
 
 /// Every dictionary file under `folder`, recursively, sorted by path.
 ///
-/// A dictionary file is whatever [`format::is_dictionary_file`] accepts;
-/// companion files such as `.mdd` volumes are found from them. Linked
-/// subfolders are not followed, so a link loop can't trap the scan. Subfolders that can't be read are
-/// skipped; `folder` itself must be readable.
+/// A dictionary file is whatever [`format::is_dictionary_file`] accepts, less
+/// [`format::without_uncompressed_copies`]; companion files such as `.mdd`
+/// volumes are found from them. Linked subfolders are not followed, so a
+/// link loop can't trap the scan. Subfolders that can't be read are skipped;
+/// `folder` itself must be readable.
 fn find_dictionary_files(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
     let mut found = Vec::new();
     let mut pending = vec![folder.to_owned()];
@@ -990,7 +1010,7 @@ fn find_dictionary_files(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
         }
     }
     found.sort();
-    Ok(found)
+    Ok(format::without_uncompressed_copies(found))
 }
 
 /// Every dictionary id, in library order.
@@ -1118,7 +1138,8 @@ const SELECT_INFO: &str = "
            d.file_size, d.file_mtime_ns, d.status, d.error, d.allow_scripts,
            CASE WHEN d.status = 'ready'
                 THEN (SELECT COUNT(*) FROM headwords h WHERE h.dictionary_id = d.id)
-                ELSE 0 END
+                ELSE 0 END,
+           d.icon_path IS NOT NULL
     FROM dictionaries d";
 
 /// Identifies a dictionary within one library.
@@ -1211,6 +1232,9 @@ pub struct DictionaryInfo {
     pub allow_scripts: bool,
     /// Number of indexed headwords (0 unless [`Status::Ready`]).
     pub headword_count: u64,
+    /// Whether an icon was found for it when it was last indexed (see
+    /// [`Library::icon`]).
+    pub has_icon: bool,
 }
 
 impl DictionaryInfo {
@@ -1239,6 +1263,7 @@ impl DictionaryInfo {
             },
             allow_scripts: row.get(10)?,
             headword_count: row.get::<_, i64>(11)? as u64,
+            has_icon: row.get(12)?,
         })
     }
 }
@@ -1254,7 +1279,7 @@ pub struct DictionaryDetails {
     pub description: Option<String>,
     /// What the file declares about itself (`None` if it couldn't be opened).
     pub declared: Option<FileDetails>,
-    /// The other files the dictionary reads (MDict `.mdd` volumes), in the
+    /// The other files the dictionary reads (MDict `.mdd` volumes, DSL companion files), in the
     /// order it reads them.
     pub companions: Vec<CompanionFile>,
     /// Why the file couldn't be opened, if it couldn't.
@@ -1265,7 +1290,7 @@ pub struct DictionaryDetails {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompanionFile {
     pub path: PathBuf,
-    /// Its size now (`None` if it can't be read).
+    /// Its size now (`None` if it can't be read, or is a folder).
     pub size: Option<u64>,
 }
 

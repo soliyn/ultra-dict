@@ -20,6 +20,11 @@ export function resourceUrl(dictId: number, path: string): string {
   return `${BASE}${dictId}/${segments.join("/")}${suffix}`;
 }
 
+/** The URL serving dictionary `dictId`'s icon (when it has one). */
+export function iconUrl(dictId: number): string {
+  return `${BASE}icon/${dictId}`;
+}
+
 function decodeSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);

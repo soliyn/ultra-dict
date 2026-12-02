@@ -1,4 +1,4 @@
--- Library database, schema version 5 (PRAGMA user_version).
+-- Library database, schema version 6 (PRAGMA user_version).
 --
 -- This file creates the latest schema on a new database. Upgrades of
 -- existing ones are the MIGRATIONS in mod.rs: change both together.
@@ -35,7 +35,10 @@ CREATE TABLE dictionaries (
     allow_scripts INTEGER NOT NULL DEFAULT 0,
     -- Bumped each time indexing is started or stopped, so an indexing run
     -- notices it has been cancelled or superseded.
-    index_run     INTEGER NOT NULL DEFAULT 0
+    index_run     INTEGER NOT NULL DEFAULT 0,
+    -- The picture shown as the dictionary's icon, found when it was last
+    -- indexed (NULL if none).
+    icon_path     TEXT
 );
 
 -- Folders the user added, remembered so they can be rescanned. Dictionaries

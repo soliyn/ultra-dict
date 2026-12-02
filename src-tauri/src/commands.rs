@@ -358,6 +358,8 @@ pub struct DictionaryInfo {
     pub error: Option<String>,
     pub allow_scripts: bool,
     pub headword_count: u64,
+    /// Whether the `dict` scheme serves an icon for it (`icon/<id>`).
+    pub has_icon: bool,
 }
 
 impl From<library::DictionaryInfo> for DictionaryInfo {
@@ -380,6 +382,7 @@ impl From<library::DictionaryInfo> for DictionaryInfo {
             error,
             allow_scripts: info.allow_scripts,
             headword_count: info.headword_count,
+            has_icon: info.has_icon,
         }
     }
 }

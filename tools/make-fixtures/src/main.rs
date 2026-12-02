@@ -87,6 +87,14 @@ fn main() -> ExitCode {
     verify(&out_dir.join(DICTIONARY_FIXTURES));
     verify_speex_dictionary(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_basic(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_encodings(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_dictzip(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_headwords(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_markup(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_icons(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -112,11 +120,19 @@ fn build_dictionaries() -> Files {
     build_multivolume(&mut files);
     build_loose_css(&mut files);
     build_untitled(&mut files);
+    build_icon(&mut files);
     build_encrypted(&mut files);
     build_damaged(&mut files);
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
     build_dsl_basic(&mut files);
+    build_dsl_encodings(&mut files);
+    build_dsl_dictzip(&mut files);
+    build_dsl_headwords(&mut files);
+    build_dsl_markup(&mut files);
+    build_dsl_abbreviations(&mut files);
+    build_dsl_resources(&mut files);
+    build_dsl_annotation(&mut files);
     files
 }
 
@@ -389,6 +405,30 @@ fn build_untitled(files: &mut Files) {
     mdx.add_entry("nameless", "<div><b>nameless</b> having no name.</div>")
         .unwrap();
     files.insert("untitled/untitled.mdx", finish_mdx(mdx));
+}
+
+/// `icon/`: a dictionary whose icon is the same-named picture beside it.
+fn build_icon(files: &mut Files) {
+    let mut mdx = MdxBuilder::new();
+    mdx.add_entry("icon", "<div><b>icon</b> a small picture.</div>").unwrap();
+    files.insert("icon/icon.mdx", finish_mdx(mdx));
+    files.insert("icon/icon.bmp", bmp_pixel([0x20, 0x80, 0xc0]));
+}
+
+/// A 1×1 24-bit BMP of `color` (RGB).
+fn bmp_pixel([r, g, b]: [u8; 3]) -> Vec<u8> {
+    let mut bmp = b"BM".to_vec();
+    bmp.extend(58u32.to_le_bytes()); // file size
+    bmp.extend([0; 4]);
+    bmp.extend(54u32.to_le_bytes()); // pixel data offset
+    bmp.extend(40u32.to_le_bytes()); // BITMAPINFOHEADER
+    bmp.extend(1i32.to_le_bytes()); // width
+    bmp.extend(1i32.to_le_bytes()); // height
+    bmp.extend(1u16.to_le_bytes()); // planes
+    bmp.extend(24u16.to_le_bytes()); // bits per pixel
+    bmp.extend([0; 24]); // no compression, default sizes and palette
+    bmp.extend([b, g, r, 0]); // one pixel, padded to 4 bytes
+    bmp
 }
 
 /// `encrypted/`: substitute for a registration-key (`Encrypted="1"`) file.
@@ -842,8 +882,363 @@ fn verify_dsl_basic(dir: &Path) {
     assert_eq!(headwords, ["apple", "bank", "bank", "résumé", "fish \\(n.\\)", "crlf"]);
 }
 
+/// `dsl-encodings/`: one small dictionary written in each encoding a DSL
+/// file comes in. All but `latin.dsl` hold the same text, so they must read
+/// the same as `utf16le.dsl`.
+fn build_dsl_encodings(files: &mut Files) {
+    let mut utf16le_no_bom = utf16le_with_bom(DSL_ENCODINGS);
+    utf16le_no_bom.drain(..2);
+    let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+    utf8.extend(DSL_ENCODINGS.as_bytes());
+    files.insert("dsl-encodings/utf16le.dsl", utf16le_with_bom(DSL_ENCODINGS));
+    files.insert("dsl-encodings/utf16le-no-bom.dsl", utf16le_no_bom);
+    files.insert("dsl-encodings/utf16be.dsl", utf16be_with_bom(DSL_ENCODINGS));
+    files.insert("dsl-encodings/utf8.dsl", utf8);
+    files.insert("dsl-encodings/utf8-no-bom.dsl", DSL_ENCODINGS.as_bytes().to_vec());
+    files.insert("dsl-encodings/cp1251.dsl", single_byte(encoding_rs::WINDOWS_1251, DSL_ENCODINGS));
+    files.insert("dsl-encodings/latin.dsl", single_byte(encoding_rs::WINDOWS_1252, DSL_LATIN));
+}
+
+/// Russian headwords, so that a wrong guess of the encoding shows.
+const DSL_ENCODINGS: &str = concat!(
+    "#NAME\t\"Encodings DSL Test\"\n",
+    "#INDEX_LANGUAGE\t\"Russian\"\n",
+    "#CONTENTS_LANGUAGE\t\"English\"\n",
+    "\n",
+    "кошка\n",
+    "\t[m1][b]cat[/b][/m]\n",
+    "\n",
+    "собака\n",
+    "\t[m1]dog \\[n\\][/m]\n",
+);
+
+/// Windows-1252 without a byte-order mark, declared by `#CODEPAGE`: read as
+/// the Windows-1251 fallback, `café` would come out as `cafй`.
+const DSL_LATIN: &str = concat!(
+    "#NAME\t\"Latin DSL Test\"\n",
+    "#CODEPAGE\t\"Latin\"\n",
+    "\n",
+    "café\n",
+    "\t[m1]coffee shop[/m]\n",
+);
+
+/// Decodes the `dsl-encodings/` files independently of the app's reader and
+/// checks that each holds its text.
+fn verify_dsl_encodings(dir: &Path) {
+    let read = |name: &str| fs::read(dir.join("dsl-encodings").join(name)).expect("read encodings fixture");
+    let utf16 = |bytes: &[u8], from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|p| from([p[0], p[1]])).collect();
+        String::from_utf16(&units).expect("valid UTF-16")
+    };
+    let le = read("utf16le.dsl");
+    assert_eq!(le[..2], [0xFF, 0xFE]);
+    assert_eq!(utf16(&le[2..], u16::from_le_bytes), DSL_ENCODINGS);
+    assert_eq!(utf16(&read("utf16le-no-bom.dsl"), u16::from_le_bytes), DSL_ENCODINGS);
+    let be = read("utf16be.dsl");
+    assert_eq!(be[..2], [0xFE, 0xFF]);
+    assert_eq!(utf16(&be[2..], u16::from_be_bytes), DSL_ENCODINGS);
+    assert_eq!(read("utf8.dsl")[3..], *DSL_ENCODINGS.as_bytes());
+    assert_eq!(read("utf8-no-bom.dsl"), DSL_ENCODINGS.as_bytes());
+    let cp1251 = read("cp1251.dsl");
+    let (cp1251, _, bad) = encoding_rs::WINDOWS_1251.decode(&cp1251);
+    assert!(!bad && cp1251 == DSL_ENCODINGS);
+    let latin = read("latin.dsl");
+    let (latin, _, bad) = encoding_rs::WINDOWS_1252.decode(&latin);
+    assert!(!bad && latin == DSL_LATIN);
+}
+
 fn utf16le_with_bom(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     bytes
+}
+
+fn utf16be_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFE, 0xFF];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+    bytes
+}
+
+/// `text` in a single-byte encoding that has every character of it.
+fn single_byte(encoding: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
+    let (bytes, _, unmappable) = encoding.encode(text);
+    assert!(!unmappable, "{text:?} fits {}", encoding.name());
+    bytes.into_owned()
+}
+
+/// `dsl-dz/`: `basic.dsl` compressed two ways. `basic.dsl.dz` is a dictzip
+/// file with chunks of only `DICTZIP_CHUNK` bytes, so cards cross chunk
+/// boundaries; `no-index.dsl.dz` is plain gzip, without the chunk table.
+fn build_dsl_dictzip(files: &mut Files) {
+    let text = utf16le_with_bom(DSL_BASIC);
+    files.insert("dsl-dz/basic.dsl.dz", dictzip(&text, DICTZIP_CHUNK));
+    files.insert("dsl-dz/no-index.dsl.dz", gzip(&text, &[]));
+}
+
+/// Uncompressed bytes per dictzip chunk in `dsl-dz/basic.dsl.dz`.
+const DICTZIP_CHUNK: usize = 64;
+
+/// `data` as a dictzip file: gzip whose deflate stream is fully flushed every
+/// `chunk` input bytes, with the compressed size of each chunk listed in an
+/// `RA` extra field.
+fn dictzip(data: &[u8], chunk: usize) -> Vec<u8> {
+    let (deflated, sizes) = deflate(data, chunk);
+    let mut ra = Vec::new();
+    for value in [1, chunk, sizes.len()].into_iter().chain(sizes) {
+        ra.extend(u16::try_from(value).expect("fits the RA field").to_le_bytes());
+    }
+    let mut extra = b"RA".to_vec();
+    extra.extend(u16::try_from(ra.len()).unwrap().to_le_bytes());
+    extra.extend(ra);
+    gzip_around(data, &extra, &deflated)
+}
+
+/// `data` as a plain gzip file with the extra field `extra` (none if empty).
+fn gzip(data: &[u8], extra: &[u8]) -> Vec<u8> {
+    let (deflated, _) = deflate(data, data.len().max(1));
+    gzip_around(data, extra, &deflated)
+}
+
+fn gzip_around(data: &[u8], extra: &[u8], deflated: &[u8]) -> Vec<u8> {
+    // No modification time, and the FEXTRA flag if there is an extra field.
+    let mut out = vec![0x1F, 0x8B, 8, if extra.is_empty() { 0 } else { 4 }, 0, 0, 0, 0, 0, 0xFF];
+    if !extra.is_empty() {
+        out.extend(u16::try_from(extra.len()).unwrap().to_le_bytes());
+        out.extend(extra);
+    }
+    out.extend(deflated);
+    out.extend(crc32(data).to_le_bytes());
+    out.extend(u32::try_from(data.len()).unwrap().to_le_bytes());
+    out
+}
+
+/// Raw deflate of `data`, fully flushed after every `chunk` bytes, and the
+/// compressed size of each chunk.
+fn deflate(data: &[u8], chunk: usize) -> (Vec<u8>, Vec<usize>) {
+    use flate2::{Compress, Compression, FlushCompress, Status};
+    let mut compress = Compress::new(Compression::best(), false);
+    let mut out = Vec::new();
+    let mut sizes = Vec::new();
+    let pieces: Vec<&[u8]> = data.chunks(chunk).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        let last = i + 1 == pieces.len();
+        let flush = if last { FlushCompress::Finish } else { FlushCompress::Full };
+        let start = out.len();
+        let consumed = compress.total_in();
+        loop {
+            out.reserve(1024);
+            let fed = (compress.total_in() - consumed) as usize;
+            let status = compress.compress_vec(&piece[fed..], &mut out, flush).expect("deflate");
+            let done = compress.total_in() - consumed == piece.len() as u64 && out.len() < out.capacity();
+            if status == Status::StreamEnd || (!last && done) {
+                break;
+            }
+        }
+        sizes.push(out.len() - start);
+    }
+    (out, sizes)
+}
+
+/// Checks the `dsl-dz/` files against `dsl/basic.dsl`: each decompresses to
+/// it, and the dictzip chunk table adds up.
+fn verify_dsl_dictzip(dir: &Path) {
+    use std::io::Read;
+    let plain = fs::read(dir.join("dsl/basic.dsl")).expect("read basic.dsl");
+    for name in ["basic.dsl.dz", "no-index.dsl.dz"] {
+        let file = fs::read(dir.join("dsl-dz").join(name)).expect("read dictzip fixture");
+        let mut text = Vec::new();
+        flate2::read::GzDecoder::new(&file[..]).read_to_end(&mut text).expect("valid gzip");
+        assert_eq!(text, plain, "{name} holds basic.dsl");
+    }
+    let file = fs::read(dir.join("dsl-dz/basic.dsl.dz")).unwrap();
+    assert_eq!(file[3], 4, "FEXTRA");
+    let word = |at: usize| usize::from(u16::from_le_bytes([file[at], file[at + 1]]));
+    assert_eq!(&file[12..14], b"RA");
+    let (chunk, count) = (word(18), word(20));
+    assert_eq!(chunk, DICTZIP_CHUNK);
+    assert_eq!(count, plain.len().div_ceil(chunk));
+    let compressed: usize = (0..count).map(|i| word(22 + 2 * i)).sum();
+    assert_eq!(12 + word(10) + compressed + 8, file.len(), "the chunk sizes cover the deflate stream");
+}
+
+/// `dsl/headwords.dsl`: every way a DSL card declares its headwords. Its
+/// icon is the same-named picture beside it.
+fn build_dsl_headwords(files: &mut Files) {
+    files.insert("dsl/headwords.dsl", utf16le_with_bom(DSL_HEADWORDS));
+    files.insert("dsl/headwords.png", png_checker(4, [0x30, 0x30, 0xd0]));
+}
+
+/// Optional and unsorted parts, a card with two headword lines and an `@`
+/// subentry, comments, and a line with more optional parts than the cap.
+const DSL_HEADWORDS: &str = concat!(
+    "#NAME\t\"Headwords DSL Test\"\n",
+    "\n",
+    "colo(u)r\n",
+    "\t[m1]цвет[/m]\n",
+    "{to }abjure\n",
+    "\t[m1]отрекаться[/m]\n",
+    "car\n",
+    "automobile\n",
+    "\t[m1]автомобиль[/m]\n",
+    "\t@ car park\n",
+    "\t[m1]автостоянка[/m]\n",
+    "\t@\n",
+    "\t[m1]see also: garage[/m]\n",
+    "{{editor's note}}tea\n",
+    "\t[m1]чай {{check this}}[/m]\n",
+    "\t{{a comment\n",
+    "\tover two lines}}[m1]напиток[/m]\n",
+    "a(b)(c)(d)(e)(f)\n",
+    "\t[m1]many optional parts[/m]\n",
+);
+
+fn verify_dsl_headwords(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/headwords.dsl")).expect("read headwords.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["colo(u)r", "{to }abjure", "car", "automobile", "{{editor's note}}tea", "a(b)(c)(d)(e)(f)"]);
+    assert!(text.contains("\t@ car park\n\t[m1]автостоянка[/m]\n\t@\n"));
+}
+
+/// `dsl/markup.dsl`: a card using every kind of markup, misnested the way
+/// Lingvo dictionaries often are, and the icon its `#ICON_FILE` names.
+fn build_dsl_markup(files: &mut Files) {
+    files.insert("dsl/markup.dsl", utf16le_with_bom(DSL_MARKUP));
+    files.insert("dsl/markup-icon.png", png_checker(4, [0xd0, 0x30, 0x30]));
+}
+
+const DSL_MARKUP: &str = concat!(
+    "#NAME\t\"Markup DSL Test\"\n",
+    "#ICON_FILE\t\"markup-icon.png\"\n",
+    "#INDEX_LANGUAGE\t\"English\"\n",
+    "#CONTENTS_LANGUAGE\t\"Russian\"\n",
+    "\n",
+    "cat\n",
+    "\t[m1][b]1.[/b] [p]n[/p] [t]\\[kæt\\][/t] [s]cat.wav[/s]\n",
+    "\t[m2][trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]\n",
+    "\t[m2][ex][lang id=1033]The cat sat.[/lang][/ex]\n",
+    "\t[m2][com]see also[/com] [ref]dog[/ref], <<hot dog>>\n",
+    "\t[m2][s]cat.png[/s] [url]https://example.com/cat[/url]\n",
+    "dog\n",
+    "\t[m1][trn]собака[/trn]\n",
+    "hot dog\n",
+    "\t[m1][trn]хот-дог[/trn]\n",
+);
+
+fn verify_dsl_markup(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup.dsl")).expect("read markup.dsl");
+    let (bom, rest) = bytes.split_at(2);
+    assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
+    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    let headwords: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '\t']))
+        .collect();
+    assert_eq!(headwords, ["cat", "dog", "hot dog"]);
+    assert!(text.contains("[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]"));
+}
+
+/// `dsl/markup_abrv.dsl`: the abbreviations file of `markup.dsl`, which
+/// explains its `[p]n[/p]` label.
+fn build_dsl_abbreviations(files: &mut Files) {
+    files.insert("dsl/markup_abrv.dsl", utf16le_with_bom(DSL_ABBREVIATIONS));
+}
+
+const DSL_ABBREVIATIONS: &str = concat!(
+    "#NAME\t\"Markup DSL Test abbreviations\"\n",
+    "\n",
+    "n\n",
+    "\tnoun\n",
+    "сущ.\n",
+    "\t[i]имя[/i] существительное\n",
+);
+
+fn verify_dsl_abbreviations(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup_abrv.dsl")).expect("read markup_abrv.dsl");
+    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nn\n\tnoun\n"));
+}
+
+/// `dsl-resources/`: pictures and sounds shipped with a DSL dictionary, in
+/// a resource archive (`zipped.dsl.files.zip`) and in a resource folder
+/// (`foldered.dsl.dz.files/`).
+fn build_dsl_resources(files: &mut Files) {
+    let card = |name: &str| {
+        format!("#NAME\t\"{name}\"\n\ncat\n\t[m1][s]cat.png[/s] [s]sounds/cat.wav[/s] [s]missing.wav[/s]\n")
+    };
+    let picture = png_checker(4, [0x30, 0x90, 0x30]);
+    let sound = wav_square();
+    files.insert("dsl-resources/zipped.dsl", utf16le_with_bom(&card("Zipped Resources")));
+    files.insert(
+        "dsl-resources/zipped.dsl.files.zip",
+        stored_zip(&[("cat.png", &picture), ("sounds/cat.wav", &sound)]),
+    );
+    let text = utf16le_with_bom(&card("Foldered Resources"));
+    files.insert("dsl-resources/foldered.dsl.dz", dictzip(&text, DICTZIP_CHUNK));
+    files.insert("dsl-resources/foldered.dsl.dz.files/cat.png", picture);
+    files.insert("dsl-resources/foldered.dsl.dz.files/sounds/cat.wav", sound);
+}
+
+/// A zip archive of `entries`, uncompressed and dated 1980-01-01, so that
+/// it is byte-for-byte reproducible.
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .last_modified_time(zip::DateTime::default())
+        .unix_permissions(0o644);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        zip.start_file(*name, options).expect("start zip entry");
+        zip.write_all(bytes).expect("write zip entry");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+fn verify_dsl_resources(dir: &Path) {
+    let dir = dir.join("dsl-resources");
+    let file = fs::File::open(dir.join("zipped.dsl.files.zip")).expect("open zipped.dsl.files.zip");
+    let mut zip = zip::ZipArchive::new(file).expect("valid zip");
+    assert_eq!(zip.len(), 2);
+    let mut png = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_name("cat.png").expect("cat.png in the zip"), &mut png).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert!(zip.by_name("sounds/cat.wav").is_ok());
+    assert!(fs::read(dir.join("foldered.dsl.dz.files/sounds/cat.wav")).unwrap().starts_with(b"RIFF"));
+}
+
+/// `dsl/markup.ann`: the annotation of `markup.dsl`, in UTF-8 without a
+/// byte-order mark, with a `#` directive to be left out and text that must
+/// not become markup.
+fn build_dsl_annotation(files: &mut Files) {
+    files.insert("dsl/markup.ann", DSL_ANNOTATION.as_bytes().to_vec());
+}
+
+const DSL_ANNOTATION: &str = "#NAME\t\"Markup DSL Test\"\nCats & dogs, <b>not bold</b>.\nВторая строка.\n";
+
+fn verify_dsl_annotation(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl/markup.ann")).expect("read markup.ann");
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert!(text.starts_with("#NAME") && text.contains("<b>not bold</b>"));
+}
+
+/// Checks the icon fixtures: `icon/`, and the DSL icons beside `dsl/`.
+fn verify_icons(dir: &Path) {
+    let mdx = MdxFile::open(dir.join("icon/icon.mdx")).expect("open icon.mdx");
+    let keys: Vec<String> = mdx.entries().map(|e| e.unwrap().key().to_owned()).collect();
+    assert_eq!(keys, ["icon"]);
+    let bmp = fs::read(dir.join("icon/icon.bmp")).expect("read icon.bmp");
+    assert!(bmp.starts_with(b"BM") && bmp.len() == 58);
+    for png in ["dsl/markup-icon.png", "dsl/headwords.png"] {
+        assert!(fs::read(dir.join(png)).expect("read DSL icon").starts_with(b"\x89PNG"), "{png}");
+    }
 }

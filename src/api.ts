@@ -25,6 +25,8 @@ export interface DictionaryInfo {
   /** Whether the dictionary's own JavaScript may run in its articles. */
   allowScripts: boolean;
   headwordCount: number;
+  /** Whether it has an icon, served at `iconUrl(id)` (src/resources.ts). */
+  hasIcon: boolean;
 }
 
 /**
@@ -162,7 +164,7 @@ export interface DictionaryDetails {
   description: string | null;
   /** What the file declares (null if it couldn't be opened). */
   declared: DeclaredDetails | null;
-  /** The other files the dictionary reads (MDict `.mdd` volumes), in order. */
+  /** The other files the dictionary reads (MDict `.mdd` volumes, DSL companion files), in order. */
   companions: { path: string; size: number | null }[];
   /** Why the file couldn't be opened, if it couldn't. */
   unreadable: string | null;

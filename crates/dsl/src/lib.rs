@@ -5,21 +5,45 @@
 //! a tab or spaces. Cards are found by the byte offset of their first
 //! headword line, so one can be read without reading the rest of the file.
 
+mod abbreviations;
+mod dictzip;
+mod encoding;
+mod headword;
 mod lines;
 mod markup;
+mod source;
 
 use std::fmt;
-use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
+use encoding::TextEncoding;
 use lines::{Line, Lines};
+use source::Source;
 
-pub use markup::body_to_html;
+pub use abbreviations::Abbreviations;
+pub use headword::{MAX_FORMS, headword_display, headword_forms};
+pub use markup::{body_to_html, body_to_html_with};
 
 /// The stylesheet for the HTML that [`Dictionary::card_html`] and
 /// [`body_to_html`] write, with light and dark variants.
 pub const STYLESHEET: &str = include_str!("dsl.css");
+
+/// The most of an annotation file [`read_annotation`] reads.
+const MAX_ANNOTATION: u64 = 1024 * 1024;
+
+/// The text of a dictionary's annotation file (`<name>.ann`), in whichever
+/// encoding it is (detected as for a dictionary), without its `#` directive
+/// lines and outer blank lines. Plain text, not markup.
+pub fn read_annotation(path: &Path) -> Result<String, Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(MAX_ANNOTATION).read_to_end(&mut bytes)?;
+    let (encoding, bom) = encoding::detect(&bytes);
+    let text = encoding.decode(&bytes[bom as usize..]);
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end()).filter(|line| !line.starts_with('#')).collect();
+    Ok(lines.join("\n").trim_matches('\n').to_owned())
+}
 
 /// What the `#` header lines declare. `None` for what's absent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,17 +54,18 @@ pub struct Header {
     pub index_language: Option<String>,
     /// `#CONTENTS_LANGUAGE`, the language of the articles.
     pub contents_language: Option<String>,
+    /// `#ICON_FILE`, the dictionary's icon, relative to its folder.
+    pub icon_file: Option<String>,
 }
 
-/// A headword and the card it belongs to.
+/// A headword and the card (or subentry) it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headword {
-    /// The headword as it is looked up: escapes resolved, outer spaces
-    /// trimmed.
+    /// One form the headword is looked up by ([`headword_forms`]).
     pub text: String,
-    /// Byte offset of the card's first headword line, for
-    /// [`Dictionary::card_html`].
-    pub card_offset: u64,
+    /// Byte offset of the card's first headword line, or of a subentry's
+    /// `@` line, for [`Dictionary::card_html`].
+    pub offset: u64,
 }
 
 /// Why a DSL file could not be read.
@@ -78,8 +103,8 @@ impl From<io::Error> for Error {
     }
 }
 
-/// Byte-order mark of UTF-16LE, the encoding ABBYY Lingvo writes.
-const UTF16LE_BOM: [u8; 2] = [0xFF, 0xFE];
+/// How much of the start of a file encoding detection looks at.
+const ENCODING_SAMPLE: usize = 64 * 1024;
 
 /// Rough size of one card in bytes, for [`Dictionary::estimated_card_count`].
 const AVERAGE_CARD_BYTES: u64 = 700;
@@ -87,7 +112,8 @@ const AVERAGE_CARD_BYTES: u64 = 700;
 /// An opened DSL file. Opening reads only the header.
 #[derive(Debug)]
 pub struct Dictionary {
-    path: PathBuf,
+    source: Source,
+    encoding: TextEncoding,
     header: Header,
     /// Offset of the first line after the header.
     cards_start: u64,
@@ -96,14 +122,11 @@ pub struct Dictionary {
 
 impl Dictionary {
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
-        let mut bom = [0u8; 2];
-        if file.read(&mut bom)? < 2 || bom != UTF16LE_BOM {
-            return Err(Error::Unsupported("only UTF-16LE DSL files are supported".to_owned()));
-        }
+        let source = Source::open(path)?;
+        let len = source.len();
+        let (encoding, bom) = encoding::detect(&source.read_at(0, ENCODING_SAMPLE)?);
         let mut header = Header::default();
-        let mut lines = Lines::new(BufReader::new(file), 2);
+        let mut lines = Lines::new(source.reader_at(bom)?, encoding, bom);
         let mut cards_start = len;
         while let Some(Line { offset, text }) = lines.next_line()? {
             let Some(directive) = text.strip_prefix('#') else {
@@ -116,102 +139,134 @@ impl Dictionary {
                 "NAME" => header.name = Some(value),
                 "INDEX_LANGUAGE" => header.index_language = Some(value),
                 "CONTENTS_LANGUAGE" => header.contents_language = Some(value),
+                "ICON_FILE" => header.icon_file = Some(value),
                 _ => {}
             }
         }
-        Ok(Self { path: path.to_owned(), header, cards_start, len })
+        drop(lines);
+        Ok(Self { source, encoding, header, cards_start, len })
     }
 
     pub fn header(&self) -> &Header {
         &self.header
     }
 
-    /// The text encoding of the file.
+    /// The text encoding of the file, e.g. `"UTF-16LE"` or `"windows-1251"`.
     pub fn encoding(&self) -> &'static str {
-        "UTF-16LE"
+        self.encoding.name()
+    }
+
+    /// Whether the file is gzip-compressed (`.dsl.dz`), dictzip or not.
+    pub fn is_compressed(&self) -> bool {
+        self.source.is_compressed()
     }
 
     /// About how many cards the file holds, from its size, for progress
     /// reporting. Never zero for a file with any cards.
     pub fn estimated_card_count(&self) -> u64 {
-        (self.len - self.cards_start).div_ceil(AVERAGE_CARD_BYTES)
+        self.len.saturating_sub(self.cards_start).div_ceil(AVERAGE_CARD_BYTES)
     }
 
-    /// Every headword in file order, read in one pass over the file.
+    /// Every headword in file order, read in one pass over the file: each
+    /// form ([`headword_forms`]) of each headword line, with its card's
+    /// offset, and of each `@` subentry, with the subentry's own offset.
     pub fn headwords(&self) -> Result<impl Iterator<Item = Result<Headword, Error>> + '_, Error> {
         let mut lines = self.lines_from(self.cards_start)?;
         let mut card = None;
+        let mut pending = std::collections::VecDeque::new();
         Ok(std::iter::from_fn(move || {
             loop {
+                if let Some(headword) = pending.pop_front() {
+                    return Some(Ok(headword));
+                }
                 let line = match lines.next_line() {
                     Ok(Some(line)) => line,
                     Ok(None) => return None,
                     Err(e) => return Some(Err(e.into())),
                 };
-                match kind(&line.text) {
-                    LineKind::Headword => {
-                        let card = *card.get_or_insert(line.offset);
-                        return Some(Ok(Headword { text: headword_text(&line.text), card_offset: card }));
+                let (text, offset) = match kind(&line.text) {
+                    LineKind::Headword => (line.text.as_str(), *card.get_or_insert(line.offset)),
+                    LineKind::Body => {
+                        card = None;
+                        match subentry_headword(&line.text) {
+                            Some(text) => (text, line.offset),
+                            None => continue,
+                        }
                     }
-                    LineKind::Body => card = None,
-                    LineKind::Empty => {}
-                }
+                    LineKind::Empty => continue,
+                };
+                pending.extend(headword_forms(text).into_iter().map(|text| Headword { text, offset }));
             }
         }))
     }
 
-    /// The card at `offset` as HTML: its headword as a heading, then its
-    /// body. The [`STYLESHEET`] styles it.
+    /// The card or subentry at `offset` as HTML: its headword as a heading
+    /// ([`headword_display`]), then its body. A card's body leaves out its
+    /// subentries. The [`STYLESHEET`] styles it.
     pub fn card_html(&self, offset: u64) -> Result<String, Error> {
+        self.card_html_with(offset, &Abbreviations::default())
+    }
+
+    /// [`card_html`](Self::card_html), with `[p]` labels explained by
+    /// `abbreviations` in tooltips.
+    pub fn card_html_with(&self, offset: u64, abbreviations: &Abbreviations) -> Result<String, Error> {
         let not_a_card = || Error::NoSuchCard(offset);
         // A card starts a line: the first after the header, or one after a
         // line feed.
         if offset < self.cards_start
-            || offset >= self.len
-            || offset % 2 == 1
-            || offset != self.cards_start && !line_ended(&self.path, offset)?
+            || !offset.is_multiple_of(self.encoding.unit() as u64)
+            || offset != self.cards_start && !self.line_ended(offset)?
         {
             return Err(not_a_card());
         }
         let mut lines = self.lines_from(offset)?;
         let first = lines.next_line()?.ok_or_else(not_a_card)?;
-        if kind(&first.text) != LineKind::Headword {
-            return Err(not_a_card());
-        }
+        let (heading, subentry) = match kind(&first.text) {
+            LineKind::Headword => (first.text.as_str(), false),
+            LineKind::Body => (subentry_headword(&first.text).ok_or_else(not_a_card)?, true),
+            LineKind::Empty => return Err(not_a_card()),
+        };
         let mut html = String::from(r#"<div class="dsl-headword">"#);
-        markup::push_text(&mut html, &headword_text(&first.text));
+        markup::push_text(&mut html, &headword_display(heading));
         html.push_str("</div>");
         let mut body = String::new();
-        let mut in_body = false;
+        let mut in_body = subentry;
+        let mut in_subentry = false;
         while let Some(line) = lines.next_line()? {
             match kind(&line.text) {
                 LineKind::Headword if in_body => break,
                 LineKind::Headword | LineKind::Empty => {}
                 LineKind::Body => {
                     in_body = true;
-                    body.push_str(&line.text);
-                    body.push('\n');
+                    let is_marker = line.text.trim_start().starts_with('@');
+                    if subentry && is_marker {
+                        break;
+                    }
+                    if is_marker {
+                        in_subentry = subentry_headword(&line.text).is_some();
+                    } else if !in_subentry {
+                        body.push_str(&line.text);
+                        body.push('\n');
+                    }
                 }
             }
         }
-        html.push_str(&body_to_html(&body));
+        html.push_str(&body_to_html_with(&body, &|label| abbreviations.get(label).map(str::to_owned)));
         Ok(html)
     }
 
-    fn lines_from(&self, offset: u64) -> Result<Lines<BufReader<File>>, Error> {
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(offset))?;
-        Ok(Lines::new(BufReader::new(file), offset))
+    fn lines_from(&self, offset: u64) -> Result<Lines<Box<dyn io::BufRead + '_>>, Error> {
+        Ok(Lines::new(self.source.reader_at(offset)?, self.encoding, offset))
     }
-}
 
-/// Whether the two bytes before `offset` are a line feed.
-fn line_ended(path: &Path, offset: u64) -> Result<bool, Error> {
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset - 2))?;
-    let mut unit = [0u8; 2];
-    file.read_exact(&mut unit)?;
-    Ok(unit == [0x0A, 0x00])
+    /// Whether a line feed ends just before `offset`.
+    fn line_ended(&self, offset: u64) -> Result<bool, Error> {
+        let line_feed = self.encoding.line_feed();
+        let Some(start) = offset.checked_sub(line_feed.len() as u64) else {
+            return Ok(false);
+        };
+        Ok(self.source.read_at(start, line_feed.len())? == line_feed)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -230,15 +285,9 @@ fn kind(line: &str) -> LineKind {
     }
 }
 
-/// A headword line as it is looked up: escapes resolved, trimmed.
-fn headword_text(line: &str) -> String {
-    let mut text = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => text.push(chars.next().unwrap_or('\\')),
-            _ => text.push(ch),
-        }
-    }
-    text.trim().to_owned()
+/// The headword of a body line that opens a subentry (`@ headword`), or
+/// `None` for any other line, the lone `@` that closes one included.
+fn subentry_headword(line: &str) -> Option<&str> {
+    let headword = line.trim().strip_prefix('@')?.trim();
+    (!headword.is_empty()).then_some(headword)
 }

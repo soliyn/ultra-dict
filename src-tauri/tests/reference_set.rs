@@ -9,8 +9,8 @@
 //! fetched, and one resource referenced by the first few articles is looked
 //! up. Use it to accept a replacement reader against the manual reference set.
 //!
-//! `indexing_benchmark` times indexing the largest file found through the
-//! library.
+//! `indexing_benchmark` times indexing the largest file of each format
+//! found (MDict, DSL) through the library.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ fn sample_resource(dict: &dyn Dictionary, articles: &[String]) -> Result<String,
                     continue;
                 }
                 let found = dict.resource(target).map_err(|e| format!("resource {target}: {e}"))?;
-                return Ok(format!("{target:?} {}", if found.is_some() { "in mdd" } else { "not in mdd" }));
+                return Ok(format!("{target:?} {}", if found.is_some() { "bundled" } else { "not bundled" }));
             }
         }
     }
@@ -105,8 +105,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The indexing benchmark (`docs/spec-v1.md`): indexes the largest
-/// dictionary file in the reference folder through the library, as the app
-/// does, and reports the time.
+/// dictionary file of each format in the reference folder through the
+/// library, as the app does, and reports the time.
 ///
 /// ```text
 /// ULTRA_DICT_REFERENCE_DIR=/path/to/dictionaries cargo test --release --test reference_set indexing_benchmark -- --ignored --nocapture
@@ -117,15 +117,29 @@ fn indexing_benchmark() {
     let dir = std::env::var_os("ULTRA_DICT_REFERENCE_DIR").expect("set ULTRA_DICT_REFERENCE_DIR");
     let mut files = Vec::new();
     collect(Path::new(&dir), &mut files);
-    let largest = files
-        .into_iter()
-        .max_by_key(|path| std::fs::metadata(path).map_or(0, |m| m.len()))
-        .expect("no dictionary files found");
-    let size_mb = std::fs::metadata(&largest).unwrap().len() as f64 / 1e6;
+    // The largest file of each format, by the format's name ("MDict 2.0" and
+    // "DSL (dictzip)" are "MDict" and "DSL").
+    let mut largest: std::collections::BTreeMap<String, (u64, PathBuf)> = Default::default();
+    for path in files {
+        let Ok(dict) = format::open(&path) else { continue };
+        let kind = dict.metadata().details.format.split_whitespace().next().unwrap_or("").to_owned();
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        if largest.get(&kind).is_none_or(|(biggest, _)| size > *biggest) {
+            largest.insert(kind, (size, path));
+        }
+    }
+    assert!(!largest.is_empty(), "no dictionary files found");
+    for (kind, (_, path)) in largest {
+        benchmark(&kind, &path);
+    }
+}
+
+fn benchmark(kind: &str, largest: &Path) {
+    let size_mb = std::fs::metadata(largest).unwrap().len() as f64 / 1e6;
 
     let db = tempfile::tempdir().unwrap();
     let mut library = Library::open(&db.path().join("library.sqlite3")).unwrap();
-    let id = library.add_file(&largest).unwrap().id;
+    let id = library.add_file(largest).unwrap().id;
     let mut indexer = library.indexer().unwrap();
     let started = Instant::now();
     let mut batches = 0u64;
@@ -148,7 +162,7 @@ fn indexing_benchmark() {
     let searched = Instant::now();
     let page = library.search("a", 0, 100).unwrap();
     println!(
-        "indexed {size_mb:.0} MB .mdx: {} headwords in {elapsed:.1?} ({batches} progress reports), \
+        "{kind}: indexed {size_mb:.0} MB file: {} headwords in {elapsed:.1?} ({batches} progress reports), \
          database {db_mb:.0} MB; search \"a\" -> {} matches in {:.1?}",
         info.headword_count,
         page.total_count,

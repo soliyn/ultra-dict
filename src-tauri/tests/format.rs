@@ -260,17 +260,60 @@ fn dsl_locator_that_is_no_card_is_an_error() {
     }
 }
 
+/// Every headword with its entry, in file order.
+fn cards(dict: &dyn Dictionary) -> Vec<(String, String)> {
+    headwords(dict)
+        .into_iter()
+        .map(|h| {
+            let entry = dict.entry(h.locator).unwrap_or_else(|e| panic!("entry {:?}: {e}", h.text));
+            (h.text, entry)
+        })
+        .collect()
+}
+
 #[test]
-fn dsl_has_no_bundled_resources_yet() {
+fn dsl_files_in_every_encoding_read_the_same() {
+    let reference = open("dsl-encodings/utf16le.dsl");
+    let expected = cards(reference.as_ref());
+    assert_eq!(
+        expected.iter().map(|(word, _)| word.as_str()).collect::<Vec<_>>(),
+        ["кошка", "собака"]
+    );
+    assert!(expected[1].1.ends_with(r#"<div class="dsl-m1">dog [n]</div>"#), "{}", expected[1].1);
+    for (file, encoding) in [
+        ("utf16le.dsl", "UTF-16LE"),
+        ("utf16le-no-bom.dsl", "UTF-16LE"),
+        ("utf16be.dsl", "UTF-16BE"),
+        ("utf8.dsl", "UTF-8"),
+        ("utf8-no-bom.dsl", "UTF-8"),
+        ("cp1251.dsl", "windows-1251"),
+    ] {
+        let dict = open(&format!("dsl-encodings/{file}"));
+        assert_eq!(dict.metadata().title, "Encodings DSL Test", "{file}");
+        assert_eq!(dict.metadata().details.encoding.as_deref(), Some(encoding), "{file}");
+        assert_eq!(cards(dict.as_ref()), expected, "{file}");
+    }
+}
+
+#[test]
+fn a_dsl_files_codepage_header_names_its_encoding() {
+    let dict = open("dsl-encodings/latin.dsl");
+    assert_eq!(dict.metadata().details.encoding.as_deref(), Some("windows-1252"));
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["café"]);
+}
+
+#[test]
+fn a_dsl_dictionary_without_resource_files_has_no_bundled_resources() {
     assert_eq!(open("dsl/basic.dsl").resource("a.png").unwrap(), None);
 }
 
 #[test]
 fn dictionary_files_are_recognised_by_their_file_name_suffix() {
-    for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx", "a.dsl", "A.DSL"] {
+    for name in ["a.mdx", "A.MDX", "My Dict.Mdx", "en-ru.v2.mdx", "a.dsl", "A.DSL", "a.dsl.dz", "A.DSL.DZ"] {
         assert!(format::is_dictionary_file(Path::new(name)), "{name}");
     }
-    for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a."] {
+    for name in ["a.mdd", "a.mdx.bak", "amdx", "mdx", ".mdx", "a", "a.", "a.dz", "a.txt.dz", "en_abrv.dsl", "En_ABRV.dsl.dz"] {
         assert!(!format::is_dictionary_file(Path::new(name)), "{name}");
     }
 }
@@ -279,4 +322,37 @@ fn dictionary_files_are_recognised_by_their_file_name_suffix() {
 fn unknown_suffix_is_unsupported() {
     let err = format::open(&fixture("loose-css/loose.css")).err().unwrap();
     assert!(matches!(err, FormatError::Unsupported(_)), "{err:?}");
+}
+
+#[test]
+fn compressed_dsl_files_read_the_same_as_the_plain_one() {
+    let plain = open("dsl/basic.dsl");
+    let expected = cards(plain.as_ref());
+    for file in ["dsl-dz/basic.dsl.dz", "dsl-dz/no-index.dsl.dz"] {
+        let dict = open(file);
+        assert_eq!(dict.metadata().title, "Basic DSL Test", "{file}");
+        assert_eq!(dict.metadata().details.format, "DSL (dictzip)", "{file}");
+        assert_eq!(dict.metadata().details.encoding.as_deref(), Some("UTF-16LE"), "{file}");
+        assert_eq!(cards(dict.as_ref()), expected, "{file}");
+        // Out of order too, so that no read relies on the one before.
+        for (word, _) in expected.iter().rev() {
+            assert_eq!(entries_for(dict.as_ref(), word), entries_for(plain.as_ref(), word), "{file}: {word}");
+        }
+    }
+}
+
+#[test]
+fn a_damaged_compressed_dsl_file_is_an_error_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = std::fs::read(fixture("dsl-dz/basic.dsl.dz")).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..].iter_mut().for_each(|b| *b = !*b);
+    let path = dir.path().join("damaged.dsl.dz");
+    std::fs::write(&path, bytes).unwrap();
+    let outcome = format::open(&path).and_then(|dict| {
+        dict.headwords()
+            .map(|h| h.and_then(|h| dict.entry(h.locator)))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    assert!(outcome.is_err(), "{outcome:?}");
 }

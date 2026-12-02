@@ -135,13 +135,14 @@ impl Indexer {
             Err(error) => {
                 let (tx, state) = self.begin(id, run)?;
                 if let Run::Continue = state {
-                    finish(&tx, id, None, stamp, Err(&error.to_string()))?;
+                    finish(&tx, id, None, None, stamp, Err(&error.to_string()))?;
                     tx.commit()?;
                 }
                 return Ok(());
             }
         };
         let title = dict.metadata().title.clone();
+        let icon = dict.icon_file().and_then(|path| path.to_str().map(str::to_owned));
         let total = dict.headword_count();
 
         // A run that started over may have left headwords behind.
@@ -196,12 +197,12 @@ impl Indexer {
             if let Some(message) = failure {
                 // Nothing of a failed run is kept.
                 tx.execute("DELETE FROM headwords WHERE dictionary_id = ?1", [id.0])?;
-                finish(&tx, id, Some(&title), stamp, Err(&message))?;
+                finish(&tx, id, Some(&title), None, stamp, Err(&message))?;
                 tx.commit()?;
                 return Ok(());
             }
             if ended {
-                finish(&tx, id, Some(&title), stamp, Ok(()))?;
+                finish(&tx, id, Some(&title), icon.as_deref(), stamp, Ok(()))?;
                 tx.commit()?;
                 drop(headwords);
                 // A reader opened before this run may be of an older file;
@@ -275,11 +276,13 @@ impl Indexer {
     }
 }
 
-/// Ends run of dictionary `id`: `ready` with its file's title, or `error`.
+/// Ends run of dictionary `id`: `ready` with its file's title and icon, or
+/// `error`.
 fn finish(
     tx: &Transaction<'_>,
     id: DictionaryId,
     title: Option<&str>,
+    icon: Option<&str>,
     stamp: Option<FileStamp>,
     outcome: Result<(), &str>,
 ) -> Result<(), LibraryError> {
@@ -289,7 +292,8 @@ fn finish(
     };
     tx.execute(
         "UPDATE dictionaries
-         SET status = ?2, error = ?3, title = COALESCE(?4, title), file_size = ?5, file_mtime_ns = ?6
+         SET status = ?2, error = ?3, title = COALESCE(?4, title), file_size = ?5, file_mtime_ns = ?6,
+             icon_path = ?7
          WHERE id = ?1",
         params![
             id.0,
@@ -298,6 +302,7 @@ fn finish(
             title,
             stamp.map(|s| s.size as i64),
             stamp.map(|s| s.modified_ns()),
+            icon,
         ],
     )?;
     Ok(())

@@ -12,7 +12,7 @@ cargo run              # rewrite every fixture in this folder
 cargo run -- --check   # exit non-zero if a committed fixture differs from a fresh build
 ```
 
-Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL one by decoding its text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
+Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL ones by decoding their text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
 
 `.gitattributes` marks this folder `-text`, so git never rewrites line endings here (that would break `--check`).
 
@@ -49,6 +49,10 @@ One headword, `loose`, which links `loose.css`. That file is a plain file next t
 
 One headword, `nameless`, and no `Title` header, so the display name falls back to the file name.
 
+### `icon/` — `icon.mdx` + `icon.bmp`
+
+One headword, `icon`. Beside it is `icon.bmp` (a 1×1 24-bit BMP), the picture of the same name that serves as the dictionary's icon.
+
 ### `encrypted/` — `encrypted.mdx` (substitute)
 
 This stands in for a registration-key dictionary (`Encrypted="1"`). `MdxBuilder` refuses to write encryption, and a real registration-key file can't be committed under a free licence. So the generator builds a plain dictionary (one headword, `secret`) and adds `Encrypted="1"` to its header XML, recomputing the header length and Adler-32 checksum.
@@ -78,6 +82,56 @@ A plain DSL (ABBYY Lingvo) dictionary in UTF-16LE with a byte-order mark, LF lin
 | `résumé` | a body holding `Ċ` (U+010A) and `ਕ` (U+0A15), whose UTF-16LE bytes include 0x0A without being a line feed |
 | `fish \(n.\)` | escaped parentheses in a headword, looked up as `fish (n.)` |
 | `crlf` | a card whose lines end in CRLF |
+
+### `dsl/headwords.dsl`
+
+Every way a DSL card declares its headwords, in UTF-16LE like `basic.dsl`. `make-fixtures` checks its headword lines and the subentry block. Its icon is `headwords.png`, the picture of the same name beside it.
+
+| Headword line(s) | What it covers |
+|---|---|
+| `colo(u)r` | an optional part: found as `colour` and `color`; the heading shows `colo(u)r` |
+| `{to }abjure` | an unsorted part: found as `abjure` only; the heading shows `to abjure` |
+| `car`, `automobile` | one card with two headword lines, holding the subentry `@ car park` (its own block, closed by a lone `@`) and a line after it that belongs to the card again |
+| `{{editor's note}}tea` | a comment in the headword, and in the body both a one-line comment and one over two lines |
+| `a(b)(c)(d)(e)(f)` | five optional parts, 32 spellings, capped at 16 |
+
+### `dsl/markup.dsl`
+
+Three cards in UTF-16LE. Its header names its icon, `#ICON_FILE "markup-icon.png"` (a 4×4 PNG beside it). `cat` uses every kind of markup in one card: `[b]`, `[p]`, `[t]` around escaped brackets, `[s]` for a sound (`cat.wav`) and a picture (`cat.png`), `[trn]`, `[c red]`, `[i]`, `[ex]`, `[lang id=1033]`, `[com]`, `[ref]`, `<<…>>` and `[url]`. Its translation line is misnested the way Lingvo dictionaries often are: `[trn][c red]кот, [i]кошка[/c] (domestic)[/i][/trn]`. `dog` and `hot dog` are the targets of its references. `make-fixtures` checks the headword lines and the misnested line.
+
+`dsl/markup_abrv.dsl` is its abbreviations file: `n` means `noun` (the tooltip of `cat`'s `[p]n[/p]`), and `сущ.` means `[i]имя[/i] существительное`. A folder scan must not add it as a dictionary.
+
+`dsl/markup.ann` is its annotation, in UTF-8 without a byte-order mark: a `#NAME` directive the description leaves out, then two lines of text, one with `&` and `<b>` that must come out escaped.
+
+### `dsl-resources/` — pictures and sounds shipped with DSL dictionaries
+
+Two one-card dictionaries whose `cat` card shows `cat.png`, and plays `sounds/cat.wav` and `missing.wav` (which neither has):
+
+- `zipped.dsl` keeps its resources in the archive `zipped.dsl.files.zip` (entries stored uncompressed and dated 1980-01-01, so the file is reproducible).
+- `foldered.dsl.dz` (dictzip) keeps them in the folder `foldered.dsl.dz.files/`.
+
+The picture is a 4×4 PNG and the sound the same square wave as `basic/`'s `hello.wav`. `make-fixtures` checks the archive's entries and the folder's sound.
+
+### `dsl-encodings/` — one small DSL dictionary per encoding
+
+All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the cards `кошка` and `собака`), so they must read the same as `utf16le.dsl`. The headwords are Russian, so a wrong guess of the encoding shows. `make-fixtures` decodes each file independently of the app's reader and checks its text.
+
+| File | Encoding | How the reader tells |
+|---|---|---|
+| `utf16le.dsl` | UTF-16LE | byte-order mark |
+| `utf16le-no-bom.dsl` | UTF-16LE | zero bytes in the high halves |
+| `utf16be.dsl` | UTF-16BE | byte-order mark |
+| `utf8.dsl` | UTF-8 | byte-order mark |
+| `utf8-no-bom.dsl` | UTF-8 | decodes cleanly as UTF-8 |
+| `cp1251.dsl` | Windows-1251 | the last resort |
+| `latin.dsl` | Windows-1252 | its `#CODEPAGE "Latin"` header; one card, `café`, which the Windows-1251 fallback would read as `cafй` |
+
+### `dsl-dz/` — `dsl/basic.dsl` compressed
+
+- `basic.dsl.dz`: a dictzip file whose `RA` extra field lists chunks of only 64 uncompressed bytes, so most cards cross a chunk boundary and multi-chunk reads are tested.
+- `no-index.dsl.dz`: plain gzip with no `RA` field, which a reader can only decompress from the start.
+
+`make-fixtures` writes both from the `basic.dsl` text. It checks that each decompresses to `basic.dsl`, and that the chunk sizes in `basic.dsl.dz`'s table add up to its deflate stream.
 
 ### Not covered
 
