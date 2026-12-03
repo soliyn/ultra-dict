@@ -99,6 +99,7 @@ fn main() -> ExitCode {
     verify_dsl_abbreviations(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_dsl_sounds(&out_dir.join(DICTIONARY_FIXTURES));
     verify_icons(&out_dir.join(DICTIONARY_FIXTURES));
     verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa"), "tones.lsa", LSA_SOUNDS);
     verify_lsa(&out_dir.join(LSA_FIXTURES), "tones.lsa", LSA_SOUNDS);
@@ -146,6 +147,7 @@ fn build_dictionaries() -> Files {
     build_dsl_abbreviations(&mut files);
     build_dsl_resources(&mut files);
     build_dsl_annotation(&mut files);
+    build_dsl_sounds(&mut files);
     files
 }
 
@@ -1436,6 +1438,30 @@ fn verify_dsl_annotation(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/markup.ann")).expect("read markup.ann");
     let text = String::from_utf8(bytes).expect("UTF-8");
     assert!(text.starts_with("#NAME") && text.contains("<b>not bold</b>"));
+}
+
+/// `dsl-sounds/`: a DSL dictionary whose sounds are mostly in no file of its
+/// own, for the fallback to sound archives: `High.wav` only `lsa/tones.lsa`
+/// has (as `high.wav`), `low.wav` both it and the loose file beside the
+/// dictionary have, and `missing.wav` nothing has.
+fn build_dsl_sounds(files: &mut Files) {
+    files.insert("dsl-sounds/sounds.dsl", utf16le_with_bom(DSL_SOUNDS));
+    files.insert("dsl-sounds/low.wav", wav_square());
+}
+
+const DSL_SOUNDS: &str = concat!(
+    "#NAME\t\"Sounds DSL Test\"\n",
+    "\n",
+    "high\n",
+    "\t[m1][s]High.wav[/s] [s]low.wav[/s] [s]missing.wav[/s] [s]high.png[/s]\n",
+);
+
+fn verify_dsl_sounds(dir: &Path) {
+    let bytes = fs::read(dir.join("dsl-sounds/sounds.dsl")).expect("read sounds.dsl");
+    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let text = String::from_utf16(&units).expect("valid UTF-16");
+    assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nhigh\n\t[m1][s]High.wav[/s]"));
+    assert!(fs::read(dir.join("dsl-sounds/low.wav")).unwrap().starts_with(b"RIFF"));
 }
 
 /// Checks the icon fixtures: `icon/`, and the DSL icons beside `dsl/`.

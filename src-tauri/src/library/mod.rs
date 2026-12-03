@@ -860,7 +860,9 @@ impl Library {
     ///
     /// The dictionary's own resource files (MDict `.mdd` volumes, in volume
     /// order) are searched first, then loose files in the dictionary's
-    /// folder. `None` means not found. That includes an unknown or unusable
+    /// folder. A sound (a bare file name with an audio extension) found in
+    /// neither then comes from the first enabled, ready sound archive in
+    /// library order that has it. `None` means not found. That includes an unknown or unusable
     /// dictionary, a resource file that can't be read, junk paths, and paths
     /// that would leave the folder (`..`, absolute paths), which are refused.
     /// Dictionaries routinely reference resources the user's copy lacks, so
@@ -893,7 +895,41 @@ impl Library {
             let folder = dict_path.parent()?;
             fs::read(resource::loose_file(folder, &segments)?).ok()
         });
+        let bytes = match bytes {
+            Some(bytes) => Some(bytes),
+            None => self.archived_sound(id, &segments)?,
+        };
         Ok(bytes.map(|bytes| resource::playable(&relative, bytes)))
+    }
+
+    /// The sound `segments` names, from the first enabled, ready sound
+    /// archive (other than dictionary `id`) in library order that has it.
+    /// Only a bare file name with an audio extension is looked for. The
+    /// archives' headwords are their sound names, so the index picks the
+    /// candidates and no archive without the sound is opened.
+    fn archived_sound(&self, id: DictionaryId, segments: &[&str]) -> Result<Option<Vec<u8>>, LibraryError> {
+        let [name] = segments else {
+            return Ok(None);
+        };
+        let stem = format::without_audio_extension(name);
+        if stem.len() == name.len() {
+            return Ok(None);
+        }
+        let candidates: Vec<(i64, String)> = self
+            .db
+            .prepare_cached(
+                "SELECT d.id, d.path FROM dictionaries d
+                 WHERE d.enabled AND d.status = 'ready' AND d.id <> ?2
+                   AND EXISTS (SELECT 1 FROM headwords h WHERE h.folded = ?1 AND h.dictionary_id = d.id)
+                 ORDER BY d.position",
+            )?
+            .query_map(rusqlite::params![fold(stem), id.0], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(candidates
+            .into_iter()
+            .map(|(archive, path)| (DictionaryId(archive), PathBuf::from(path)))
+            .filter(|(_, path)| format::is_sound_archive(path))
+            .find_map(|(archive, path)| self.reader(archive, &path).and_then(|dict| dict.resource(name)).ok().flatten()))
     }
 
     /// The icon of dictionary `id`: the picture file found beside it when it

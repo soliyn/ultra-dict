@@ -112,3 +112,23 @@ fn a_dictionary_icon_is_served_at_its_own_address() {
     assert_eq!(respond(&library, &format!("/{icon}/icon")).status(), StatusCode::NOT_FOUND);
     assert_eq!(respond(&library, &format!("/{plain}/img/dot.png")).status(), StatusCode::OK);
 }
+
+#[test]
+fn a_sound_its_dictionary_lacks_is_served_from_an_archive_as_wav() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = library.add_file(&fixture("dsl-sounds/sounds.dsl")).unwrap().id.to_raw();
+    library.add_file(&fixture("lsa/tones.lsa")).unwrap();
+    let mut indexer = library.indexer().unwrap();
+    while indexer.index_next(|_, _| ControlFlow::Continue(())).unwrap().is_some() {}
+
+    let response = respond(&library, &format!("/{dsl}/High.wav"));
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(header_of(&response, header::CONTENT_TYPE), Some("audio/wav"));
+    assert!(response.body().starts_with(b"RIFF"));
+    assert_eq!(header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN), Some("*"));
+
+    let missing = respond(&library, &format!("/{dsl}/missing.wav"));
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert!(missing.body().is_empty());
+}

@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, without_audio_extension};
 
 /// The entry stylesheet, light by default, dark when the system asks.
 const STYLESHEET: &str = "\
@@ -22,9 +22,6 @@ const STYLESHEET: &str = "\
   .lsa-name { color: #8ab4f8; }
 }
 ";
-
-/// Extensions taken off a sound's name, in any letter case.
-const AUDIO_EXTENSIONS: &[&str] = &["wav", "ogg", "mp3", "spx"];
 
 pub(super) struct Lsa;
 
@@ -37,6 +34,10 @@ impl Format for Lsa {
         &["lsa"]
     }
 
+    fn is_sound_archive(&self) -> bool {
+        true
+    }
+
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let archive = lsa::Archive::open(path).map_err(convert_error)?;
         let mut by_name = HashMap::with_capacity(archive.entries().len());
@@ -44,10 +45,25 @@ impl Format for Lsa {
         for (i, entry) in archive.entries().iter().enumerate() {
             by_name.entry(sound_key(&entry.name)).or_insert(i);
         }
+        // Read from the stream's first header, not its audio.
+        let stream = archive.stream().map_err(convert_error)?;
+        let channels = match stream.channels {
+            1 => "mono".to_owned(),
+            2 => "stereo".to_owned(),
+            n => n.to_string(),
+        };
         let metadata = Metadata {
             title: display_title(None, path),
             description: None,
-            details: FileDetails { format: "Lingvo sound archive".to_owned(), ..FileDetails::default() },
+            details: FileDetails {
+                format: "Lingvo sound archive".to_owned(),
+                other: vec![
+                    ("Sounds".to_owned(), archive.entries().len().to_string()),
+                    ("Sample rate".to_owned(), format!("{} Hz", stream.sample_rate)),
+                    ("Channels".to_owned(), channels),
+                ],
+                ..FileDetails::default()
+            },
         };
         Ok(Box::new(LsaArchive { archive, by_name, metadata, path: path.to_owned() }))
     }
@@ -105,14 +121,6 @@ impl Dictionary for LsaArchive {
         };
         let wav = self.archive.decode(&self.archive.entries()[i]).map_err(convert_error)?;
         Ok(Some(wav.to_bytes()))
-    }
-}
-
-/// `name` without an audio extension, if it has one.
-fn without_audio_extension(name: &str) -> &str {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && AUDIO_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)) => stem,
-        _ => name,
     }
 }
 
