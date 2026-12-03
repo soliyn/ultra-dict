@@ -72,6 +72,10 @@ pub(crate) fn decode(path: &Path, ogg_start: u64, entry: &Entry) -> Result<Wav, 
         if last <= start {
             continue;
         }
+        // Past the end with samples missing: a damaged page was skipped.
+        if first >= end {
+            break;
+        }
         buffer.clear();
         decoded.copy_to_vec_interleaved(&mut buffer);
         let from = start.saturating_sub(first) as usize;

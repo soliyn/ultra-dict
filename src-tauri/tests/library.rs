@@ -2427,6 +2427,47 @@ fn a_missing_sound_archive_can_be_relocated() {
 }
 
 #[test]
+fn a_sound_that_wont_decode_is_missing_and_its_article_unaffected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    // The stream's header pages wiped: the index is intact, no sound decodes.
+    let mut bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
+    let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+    bytes[stream + 4..stream + 200].fill(0);
+    let path = dir.path().join("damaged.lsa");
+    fs::write(&path, bytes).unwrap();
+
+    let lsa = add_path(&mut library, &path);
+    assert_eq!(lsa.status, Status::Ready);
+    let entry = &entries(&library, "Mid")[0];
+    assert!(entry.contains(r#"href="sound://Mid.wav""#), "{entry}");
+    assert_eq!(resource(&library, &lsa, "Mid.wav"), None);
+    assert_eq!(resource(&library, &lsa, "empty.wav"), None);
+}
+
+#[test]
+fn a_damaged_sound_archive_index_ends_in_error_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
+    let mut absurd_count = bytes.clone();
+    absurd_count[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut no_stream = bytes.clone();
+    let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+    no_stream[stream] = b'X';
+    for (name, damaged, reason) in [
+        ("cut.lsa", bytes[..60].to_vec(), "cut short"),
+        ("count.lsa", absurd_count, "more than the file can hold"),
+        ("stream.lsa", no_stream, "no Ogg stream"),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, damaged).unwrap();
+        let info = add_path(&mut library, &path);
+        assert!(matches!(&info.status, Status::Error(why) if why.contains(reason)), "{name}: {:?}", info.status);
+    }
+}
+
+#[test]
 fn a_file_that_isnt_a_sound_archive_ends_in_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();

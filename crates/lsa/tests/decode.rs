@@ -163,3 +163,115 @@ fn the_wav_is_16_bit_pcm_sized_by_samples_and_channels() {
     assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 4000 * 2);
     assert_eq!(bytes.len(), 44 + 4000 * 2);
 }
+
+// Damaged streams -------------------------------------------------------------
+
+/// `tones.lsa` changed by `damage`, written to a temporary file and opened.
+/// The index is untouched, so it opens.
+fn damaged(damage: impl FnOnce(&mut Vec<u8>)) -> (tempfile::TempDir, Archive) {
+    let mut bytes = std::fs::read(fixture()).unwrap();
+    damage(&mut bytes);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.lsa");
+    std::fs::write(&path, bytes).unwrap();
+    let archive = Archive::open(&path).unwrap_or_else(|e| panic!("the index is intact: {e}"));
+    (dir, archive)
+}
+
+/// Where the fixture's Ogg stream starts.
+fn stream_start() -> usize {
+    std::fs::read(fixture()).unwrap().windows(4).position(|w| w == b"OggS").unwrap()
+}
+
+/// Every sound of `archive` decodes to exactly its length or fails with a
+/// format error: never a panic, a wrong length or an I/O error.
+fn each_sound_whole_or_corrupt(archive: &Archive) -> Vec<bool> {
+    archive
+        .entries()
+        .iter()
+        .map(|entry| match archive.decode(entry) {
+            Ok(wav) => {
+                assert_eq!(wav.samples.len(), entry.length as usize, "{}", entry.name);
+                true
+            }
+            Err(lsa::Error::Corrupt(_)) => false,
+            Err(other) => panic!("{}: {other:?}", entry.name),
+        })
+        .collect()
+}
+
+/// Seeking needs the stream's last page, so only the sounds decoded from
+/// the stream's start survive a cut.
+#[test]
+fn a_stream_cut_short_fails_the_sounds_it_must_seek_to() {
+    let len = std::fs::read(fixture()).unwrap().len();
+    let (_dir, archive) = damaged(|bytes| bytes.truncate(len - 1500));
+    let decoded = each_sound_whole_or_corrupt(&archive);
+    assert_eq!(decoded, [true, false, true, false, false]);
+}
+
+#[test]
+fn a_stream_without_its_headers_fails_every_sound() {
+    let start = stream_start();
+    let (_dir, archive) = damaged(|bytes| bytes[start + 4..start + 200].fill(0));
+    let decoded = each_sound_whole_or_corrupt(&archive);
+    assert_eq!(decoded, [false, false, false, false, false]);
+}
+
+/// Corrupting the stream anywhere fails some sounds at worst. Ogg pages are
+/// checksummed, so most damage is caught there; the sweep also covers
+/// cutting the file at every point.
+#[test]
+fn damage_anywhere_in_the_stream_is_a_format_error_never_a_panic() {
+    let start = stream_start();
+    let len = std::fs::read(fixture()).unwrap().len();
+    // Past `OggS`, which the index check reads.
+    for at in (start + 4..len).step_by(23) {
+        let (_dir, archive) = damaged(|bytes| bytes[at] ^= 0x5A);
+        each_sound_whole_or_corrupt(&archive);
+        let (_dir, archive) = damaged(|bytes| bytes.truncate(at.max(start + 4)));
+        each_sound_whole_or_corrupt(&archive);
+    }
+}
+
+// Stereo ----------------------------------------------------------------------
+
+/// `tests/fixtures/stereo.lsa`: one stereo 16 kHz stream of two sounds,
+/// each with a different tone in each channel.
+fn stereo() -> Archive {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stereo.lsa");
+    Archive::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// One channel of interleaved stereo samples.
+fn channel(samples: &[i16], which: usize) -> Vec<i16> {
+    samples.iter().skip(which).step_by(2).copied().collect()
+}
+
+#[test]
+fn a_stereo_sound_decodes_to_its_full_length_in_both_channels() {
+    let archive = stereo();
+    let summary: Vec<(&str, u32, u32)> =
+        archive.entries().iter().map(|e| (e.name.as_str(), e.start, e.length)).collect();
+    assert_eq!(summary, [("first.wav", 0, 4000), ("second.wav", 4000, 3000)]);
+
+    let first = archive.decode(&archive.entries()[0]).unwrap();
+    assert_eq!((first.sample_rate, first.channels), (16000, 2));
+    assert_eq!(first.samples.len(), 4000 * 2, "samples × channels, not half of it");
+    assert_eq!(dominant_frequency(&channel(&first.samples, 0), 16000), 400);
+    assert_eq!(dominant_frequency(&channel(&first.samples, 1), 16000), 1000);
+    // Sound to the very end, not cut short and padded.
+    assert!(loudness(&first.samples[first.samples.len() - 400..]) > 1000.0);
+
+    let second = archive.decode(&archive.entries()[1]).unwrap();
+    assert_eq!(second.samples.len(), 3000 * 2);
+    assert_eq!(dominant_frequency(&channel(&second.samples, 0), 16000), 2000);
+    assert_eq!(dominant_frequency(&channel(&second.samples, 1), 16000), 800);
+    assert!(loudness(&second.samples[second.samples.len() - 400..]) > 1000.0);
+
+    let bytes = second.to_bytes();
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 2, "channels");
+    assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 16000 * 4, "byte rate");
+    assert_eq!(u16::from_le_bytes([bytes[32], bytes[33]]), 4, "block align");
+    assert_eq!(bytes.len(), 44 + 3000 * 4);
+}
