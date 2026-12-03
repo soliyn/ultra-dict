@@ -2477,10 +2477,10 @@ fn a_missing_sound_archive_can_be_relocated() {
 fn a_sound_that_wont_decode_is_missing_and_its_article_unaffected() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
-    // The stream's header pages wiped: the index is intact, no sound decodes.
+    // The stream cut short: the index and the stream's headers are intact,
+    // the first sound decodes, the sounds that need a seek don't.
     let mut bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
-    let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
-    bytes[stream + 4..stream + 200].fill(0);
+    bytes.truncate(bytes.len() - 1500);
     let path = dir.path().join("damaged.lsa");
     fs::write(&path, bytes).unwrap();
 
@@ -2489,7 +2489,8 @@ fn a_sound_that_wont_decode_is_missing_and_its_article_unaffected() {
     let entry = &entries(&library, "Mid")[0];
     assert!(entry.contains(r#"href="sound://Mid.wav""#), "{entry}");
     assert_eq!(resource(&library, &lsa, "Mid.wav"), None);
-    assert_eq!(resource(&library, &lsa, "empty.wav"), None);
+    assert_eq!(resource(&library, &lsa, "last word.wav"), None);
+    assert_eq!(wav_samples(&resource(&library, &lsa, "low.wav").expect("low.wav").bytes), 4000);
 }
 
 #[test]
