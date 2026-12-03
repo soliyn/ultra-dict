@@ -16,7 +16,8 @@ export const strings = {
   emptyLibrary: "No dictionaries yet",
   noDictionariesYet: "No dictionaries yet. Add them under Sources → Files.",
   noFolders: "No folders added.",
-  emptyLibraryHint: "Add dictionaries (MDict .mdx, or DSL .dsl and .dsl.dz files) to start looking up words.",
+  emptyLibraryHint:
+    "Add dictionaries (MDict .mdx, or DSL .dsl and .dsl.dz files) or Lingvo sound archives (.lsa) to start looking up words.",
   addDictionaries: "Add dictionaries…",
   searchFailed: (message: string) => `Search failed: ${message}`,
   matchCount: (count: number) =>
@@ -79,7 +80,7 @@ export const strings = {
   sourcesNode: "Sources",
   filesNode: "Files",
   dictionariesNode: "Dictionaries",
-  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx", "dsl", "dz"],
+  filesKeywords: ["add file", "add folder", "folder", "rescan", "forget", "mdx", "dsl", "dz", "lsa", "sound archive"],
   dictionariesKeywords: [
     "enable",
     "disable",
@@ -100,7 +101,7 @@ export const strings = {
   close: "Close",
   appName: "Ultra Dict",
   appVersion: (version: string) => `Version ${version}`,
-  appDescription: "A desktop dictionary for MDict and DSL dictionaries.",
+  appDescription: "A desktop dictionary for MDict and DSL dictionaries and Lingvo sound archives.",
   aboutCopyright: "Copyright © 2026 Sergiy Oliynyk",
   aboutLicence:
     "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3.",

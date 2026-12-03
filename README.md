@@ -2,7 +2,7 @@
 
 A desktop dictionary app. Add your dictionary files, a single file or a whole folder, and look a word up in all of them at once. Each dictionary's article is rendered with its own styles, images and sounds.
 
-v1 reads MDict dictionaries (`.mdx`, with their `.mdd` resource files) and ABBYY Lingvo DSL dictionaries (`.dsl` or compressed `.dsl.dz`, with their abbreviations, annotation and `.files.zip` resources). It's built for Windows first, and it also builds on macOS and Linux.
+v1 reads MDict dictionaries (`.mdx`, with their `.mdd` resource files) and ABBYY Lingvo DSL dictionaries (`.dsl` or compressed `.dsl.dz`, with their abbreviations, annotation and `.files.zip` resources), and plays the pronunciations in ABBYY Lingvo sound archives (`.lsa`). It's built for Windows first, and it also builds on macOS and Linux.
 
 - **Library:** dictionaries are used where they are, never copied. Each one is indexed once, in the background, when it's added or its file changes. You can enable, disable, reorder, rename and re-locate them, and each shows its icon.
 - **Search:** results appear as you type and ignore case and accents. A typo gets "did you mean" suggestions.
@@ -21,7 +21,7 @@ bun run tauri dev     # run the app
 bun run tauri build   # build an installer
 ```
 
-Tests run with `cargo test` from `src-tauri/` and from `crates/speex/`. [`CLAUDE.md`](CLAUDE.md) lists the other commands and describes the architecture.
+Tests run with `cargo test` from `src-tauri/`, `crates/speex/`, `crates/dsl/` and `crates/lsa/`. [`CLAUDE.md`](CLAUDE.md) lists the other commands and describes the architecture.
 
 ## License
 
