@@ -1,4 +1,4 @@
-// The state the Dictionaries dialog's pages share (`useLibrary`), and its
+// The state the Settings dialog's library pages share (`useLibrary`), and its
 // Files page: add files and folders, and rescan or forget the folders. The
 // Dictionaries page is DictionariesPage.tsx.
 

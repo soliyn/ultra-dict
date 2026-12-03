@@ -2,6 +2,7 @@
 // shortcuts and mouse buttons that do the same anywhere in the window.
 
 import { useEffect, useRef } from "react";
+import { inDialog } from "./Dialog";
 import { strings } from "./strings";
 
 // History shortcuts as each platform has them: Cmd+[ and Cmd+] on macOS
@@ -25,7 +26,8 @@ function historyKey(e: globalThis.KeyboardEvent): "back" | "forward" | null {
 
 /**
  * Calls `goBack`/`goForward` on the history shortcuts and the mouse's
- * back/forward buttons, anywhere in the window. Handled here, the webview's
+ * back/forward buttons, anywhere in the window but a dialog (Settings, say,
+ * where Alt+arrows belong to its controls). Handled here, the webview's
  * own history must not see them. (Article frames forward theirs to the
  * window; see ArticleView.)
  */
@@ -37,7 +39,7 @@ export function useHistoryKeys(goBack: () => void, goForward: () => void) {
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const step = historyKey(e);
-      if (step === null) return;
+      if (step === null || inDialog(e.target)) return;
       e.preventDefault();
       latest.current[step === "back" ? "goBack" : "goForward"]();
     };

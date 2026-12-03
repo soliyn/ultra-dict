@@ -40,6 +40,15 @@ export const strings = {
   dismiss: "Dismiss",
   noArticle: "No dictionary has this word.",
   seeAlso: "See also:",
+  expandAll: "Expand all",
+  collapseAll: "Collapse all",
+  articleDictionaries: "Dictionaries with this word",
+  // The tabs over the middle pane (TabBar.tsx).
+  tabsLabel: "Tabs",
+  untitled: "(untitled)",
+  newTab: "New tab",
+  newTabHint: (shortcut: string) => `New tab (${shortcut})`,
+  closeTab: (label: string) => `Close ${label}`,
   redirect: (from: string, to: string) => `${from} → ${to}`,
   back: "Back",
   backHint: (shortcut: string) => `Back to the previous word (${shortcut})`,
@@ -64,16 +73,18 @@ export const strings = {
   // Menu labels mark their access key with "&" (MenuBar.tsx).
   menuBarLabel: "Menu",
   menuFile: "&File",
-  menuDictionaries: "&Dictionaries…",
   menuSettings: "&Settings…",
   menuExit: "E&xit",
   menuHelp: "&Help",
   menuAbout: "&About Ultra Dict",
   toolbarLabel: "Toolbar",
   settings: "Settings",
-  noSettings: "No settings yet.",
-  dictionariesHint: (shortcut: string) => `Add and manage dictionaries (${shortcut})`,
-  // The Dictionaries dialog's tree and search (DictionariesDialog.tsx). A
+  settingsHint: (shortcut: string) => `Dictionaries and settings (${shortcut})`,
+  openInMainWindow: "Open in main window",
+  openAsDialog: "Open as dialog",
+  maximize: "Maximize",
+  restore: "Restore",
+  // The Settings dialog's tree and search (SettingsDialog.tsx). A
   // page matches a search for its title or any of its keywords.
   searchSettings: "Search settings",
   noMatchingSettings: "No matching settings",

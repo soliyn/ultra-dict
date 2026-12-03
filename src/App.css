@@ -400,6 +400,204 @@ body,
   cursor: pointer;
 }
 
+/* --- tabs over the middle pane (TabBar.tsx) ---------------------------- */
+
+.tabs-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-bar {
+  display: flex;
+  flex: none;
+  background: var(--bg-sidebar);
+  /* The line under the bar, drawn under the tabs, so the active one covers
+     it and joins the pane below. */
+  box-shadow: inset 0 -1px var(--border);
+  user-select: none;
+}
+
+.tab-new {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: none;
+  border: none;
+  border-right: 1px solid var(--border);
+}
+
+.tab-new:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+}
+
+.tab-new:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Tabs shrink to their minimum, then the list scrolls sideways. */
+.tab-list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: flex;
+  flex: 0 1 180px;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  font-size: 0.9rem;
+  color: var(--fg-muted);
+  border-right: 1px solid var(--border);
+  cursor: default;
+}
+
+.tab:hover {
+  color: var(--fg);
+}
+
+/* The active tab joins the pane under it. */
+.tab.active {
+  color: var(--fg);
+  background: var(--bg);
+  box-shadow: inset 0 2px 0 var(--focus);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tab-icon {
+  flex: none;
+}
+
+.tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  flex: none;
+  padding: 0 5px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--fg-muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  visibility: hidden;
+}
+
+.tab.active .tab-close,
+.tab:hover .tab-close {
+  visibility: visible;
+}
+
+.tab-close:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+}
+
+.tabs-notice {
+  margin: 8px 24px 0;
+}
+
+/* Every tab's panel stays laid out (keeping its scroll position and its
+   frames' sizes); only the active one shows. */
+.tab-panels {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.tab-panel {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.tab-panel.active {
+  visibility: visible;
+}
+
+/* --- right sidebar: the open article's dictionaries (ArticleView.tsx) --- */
+
+.article-sidebar {
+  flex: none;
+  width: 220px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.article-dictionaries ul {
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+}
+
+.article-dictionaries-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--fg);
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.article-dictionaries-item:hover {
+  background: var(--row-hover);
+}
+
+.article-dictionaries-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* The section at the top of the article pane. */
+.article-dictionaries-item[aria-current] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--focus);
+}
+
+/* Its section couldn't be read. */
+.article-dictionaries-item.failed {
+  color: var(--fg-muted);
+}
+
+.article-dictionaries-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --- article area ------------------------------------------------------- */
 
 .article-pane {
@@ -438,9 +636,33 @@ body,
 }
 
 .article-headword {
-  margin: 0 0 12px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 1.6rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The headword with Expand all and Collapse all, pinned to the top of the
+   pane while the sections scroll under it. */
+.article-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 4px 0 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.article-top-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
 }
 
 .article-nav-spacer {
@@ -457,10 +679,59 @@ body,
 
 .article-section-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin: 20px 0 6px;
+}
+
+/* The whole title is the section's collapse button. */
+.article-section-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 4px 2px 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.article-section-toggle:hover {
+  color: var(--fg);
+}
+
+.article-section-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+/* Points right when collapsed, down when open. */
+.chevron {
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  margin: 0 0.15em 0.1em 0.1em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+
+.chevron.open {
+  transform: rotate(45deg);
+}
+
+/* Collapsed, the frame keeps its width (and so its measured height), only
+   clipped away. */
+.article-section-body.collapsed {
+  height: 0;
+  overflow: hidden;
 }
 
 .allow-scripts {
@@ -474,6 +745,8 @@ body,
 }
 
 .article-dictionary {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 0.85rem;
   font-weight: 600;
@@ -532,7 +805,7 @@ body,
   list-style: none;
 }
 
-/* --- Dictionaries dialog pages (LibraryPages.tsx) -------------------- */
+/* --- Settings dialog pages (LibraryPages.tsx) ------------------------ */
 
 .library-header {
   display: flex;
@@ -651,20 +924,67 @@ body,
 }
 
 .settings-dialog {
-  width: min(480px, 80vw);
-}
-
-.settings-empty {
-  margin: 0;
-  padding: 8px 20px 24px;
-}
-
-.dictionaries-dialog {
   width: min(900px, 80vw);
   height: min(700px, 80vh);
   /* A size the user dragged to stays inside a window made smaller since. */
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
+}
+
+/* A movable dialog sits where it was put (Dialog.tsx sets its box). */
+.dialog.movable {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+
+/* Moved by its title bar, unless maximized. */
+.dialog.movable > .dialog-body > .dialog-header {
+  touch-action: none;
+  user-select: none;
+}
+
+.dialog.movable:not(.maximized) > .dialog-body > .dialog-header {
+  cursor: move;
+}
+
+.dialog.movable .dialog-close {
+  cursor: default;
+}
+
+/* Title bar buttons before ×: icons the size of its glyph. */
+.dialog-action {
+  display: flex;
+  align-items: center;
+  padding: 4px 6px;
+}
+
+/* Settings docked as a tab: its title and "Open as dialog", then the tree
+   and the page filling the rest. */
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings-tab-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px 20px;
+}
+
+.settings-tab-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
 }
 
 /* The resize grip of a resizable dialog (Dialog.tsx). */
@@ -694,7 +1014,7 @@ body,
   opacity: 1;
 }
 
-/* --- tree and page (DictionariesDialog.tsx, TreeView.tsx) ------------- */
+/* --- tree and page (SettingsDialog.tsx, TreeView.tsx) ---------------- */
 
 .settings-layout {
   flex: 1;

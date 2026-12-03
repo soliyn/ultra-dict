@@ -1,5 +1,5 @@
 // The main window's toolbar, across the top under the menu bar: history
-// steps, the recent lookups, pop out, and the Dictionaries dialog.
+// steps, the recent lookups, pop out, and the Settings dialog.
 
 import { ReactNode } from "react";
 import { BackForward } from "./HistoryNav";
@@ -16,9 +16,9 @@ interface Props {
   /** An article is open to pop out. */
   canPopOut: boolean;
   onPopOut(): void;
-  onDictionaries(): void;
-  /** The Dictionaries shortcut, as shown in hints. */
-  dictionariesShortcut: string;
+  onSettings(): void;
+  /** The Settings shortcut, as shown in hints. */
+  settingsShortcut: string;
 }
 
 export function Toolbar(props: Props) {
@@ -52,14 +52,16 @@ export function Toolbar(props: Props) {
       <span className="toolbar-spacer" />
       <button
         className="button"
-        onClick={props.onDictionaries}
-        title={strings.dictionariesHint(props.dictionariesShortcut)}
+        onClick={props.onSettings}
+        title={strings.settingsHint(props.settingsShortcut)}
       >
         <Icon>
-          <path d="M8 4c-1.5-1-3.5-1.5-5.5-1.5v10c2 0 4 .5 5.5 1.5 1.5-1 3.5-1.5 5.5-1.5v-10C11.5 2.5 9.5 3 8 4Z" />
-          <path d="M8 4v10" />
+          <path d="M2.5 4.5H4M7 4.5h6.5M2.5 8H9M12 8h1.5M2.5 11.5H5M8 11.5h5.5" />
+          <circle cx="5.5" cy="4.5" r="1.5" />
+          <circle cx="10.5" cy="8" r="1.5" />
+          <circle cx="6.5" cy="11.5" r="1.5" />
         </Icon>
-        {strings.dictionaries}
+        {strings.settings}
       </button>
     </div>
   );

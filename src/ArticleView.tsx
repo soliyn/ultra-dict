@@ -1,8 +1,20 @@
 // The article area: every dictionary's entries for one headword, each
 // dictionary in its own sandboxed iframe (docs/spec-v1.md, "Rendering").
+//
+// Each dictionary's section collapses by its header, and "Expand all" and
+// "Collapse all" sit by the headword, which stays at the top of the pane. A
+// collapsed section keeps its frame loaded (and measured), only out of
+// sight. Each word opens with every section expanded.
+//
+// In the main window, the article's dictionaries are also listed in a
+// sidebar the caller provides (`dictionaryList`): choosing one expands its
+// section and scrolls it to the top, and the one at the top is marked as
+// the pane scrolls.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as api from "./api";
+import { DictionaryIcon } from "./DictionaryIcon";
 import { anchorTarget, entryLink } from "./links";
 import { RESOURCE_BASE, resolveResources } from "./resources";
 import { playSound, soundPath } from "./sound";
@@ -14,11 +26,13 @@ interface Props {
   libraryVersion: number;
   /** An entry link (`entry://word`) in the article was followed. */
   onOpenEntry: (word: string) => void;
+  /** Where to list the article's dictionaries, and which have icons. */
+  dictionaryList?: { target: HTMLElement; icons: ReadonlySet<number> };
 }
 
 type Loaded = { headword: string } & ({ article: api.Article } | { error: string });
 
-export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
+export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryList }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [settingError, setSettingError] = useState<string | null>(null);
   // A pronunciation that couldn't play, until dismissed or the next one.
@@ -36,6 +50,20 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
   }, [headword, libraryVersion]);
 
   useEffect(() => setSoundError(null), [headword]);
+
+  // The dictionaries whose sections are collapsed, for the word they were
+  // collapsed on: another word starts with all expanded.
+  const [collapsed, setCollapsed] = useState<{ headword: string; ids: ReadonlySet<number> }>({
+    headword,
+    ids: new Set(),
+  });
+  const collapsedIds = collapsed.headword === headword ? collapsed.ids : NONE;
+  const setCollapsedIds = (ids: ReadonlySet<number>) => setCollapsed({ headword, ids });
+  const toggleSection = (id: number) => {
+    const ids = new Set(collapsedIds);
+    if (!ids.delete(id)) ids.add(id);
+    setCollapsedIds(ids);
+  };
 
   // A sound or entry link clicked in a frame. Anchors within the article
   // (`entry://#name`) never get here: the frames scroll to them.
@@ -82,14 +110,96 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
   const firstRedirect = sections[0]?.redirect ?? null;
   const commonRedirect = sections.every((s) => s.redirect === firstRedirect) ? firstRedirect : null;
   const shownHeadword = loaded?.headword ?? headword;
+  const allCollapsed = sections.every((s) => collapsedIds.has(s.dictionaryId));
+  const allExpanded = sections.every((s) => !collapsedIds.has(s.dictionaryId));
+
+  // --- the dictionary list: jump to a section, and mark the one at the top ---
+  const articleRef = useRef<HTMLElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef(new Map<number, HTMLElement>());
+  const [active, setActive] = useState<number | null>(null);
+  // The section last jumped to, kept marked while the pane can't scroll it
+  // to the top (it is near the end), until the user scrolls away.
+  const jumped = useRef<number | null>(null);
+  const [jumpTo, setJumpTo] = useState<{ id: number } | null>(null);
+  const jump = (id: number) => {
+    if (collapsedIds.has(id)) {
+      const ids = new Set(collapsedIds);
+      ids.delete(id);
+      setCollapsedIds(ids);
+    }
+    // Scrolled once the section has expanded.
+    setJumpTo({ id });
+  };
+  // The pane that scrolls, and where its pinned headword row ends.
+  const scroller = () => articleRef.current?.closest<HTMLElement>(".article-pane") ?? null;
+  const topEdge = (pane: HTMLElement) =>
+    topRef.current?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top;
+  const spy = useCallback(() => {
+    const pane = articleRef.current?.closest<HTMLElement>(".article-pane");
+    if (!pane) return;
+    const edge = (topRef.current?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top) + 1;
+    const atEnd = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+    if (atEnd && jumped.current !== null && sectionRefs.current.has(jumped.current)) {
+      setActive(jumped.current);
+      return;
+    }
+    jumped.current = null;
+    let current: number | null = null;
+    for (const [id, element] of sectionRefs.current) {
+      if (current === null || element.getBoundingClientRect().top <= edge + SECTION_GAP) current = id;
+    }
+    setActive(current);
+  }, []);
+  // Marked afresh whenever the article or its collapsed sections change (a
+  // jump in the same render keeps its mark: it comes after).
+  useLayoutEffect(() => {
+    jumped.current = null;
+    spy();
+  }, [loaded, collapsedIds, spy]);
+  useLayoutEffect(() => {
+    if (jumpTo === null) return;
+    const pane = scroller();
+    const section = sectionRefs.current.get(jumpTo.id);
+    if (!pane || !section) return;
+    jumped.current = jumpTo.id;
+    pane.scrollTop += section.getBoundingClientRect().top - topEdge(pane) - SECTION_GAP;
+    spy();
+    // (Only on a new jump: a fresh object each time.)
+  }, [jumpTo]);
+  // And as the pane scrolls.
+  useEffect(() => {
+    const pane = scroller();
+    if (!pane || dictionaryList === undefined) return;
+    // (Listed afresh: its tab may just have become the active one.)
+    spy();
+    pane.addEventListener("scroll", spy, { passive: true });
+    return () => pane.removeEventListener("scroll", spy);
+  }, [spy, dictionaryList]);
 
   // Until the new article arrives, keep showing the previous one rather than
   // flashing an empty pane.
   return (
-    <article className="article">
-      <h1 className="article-headword">
-        {commonRedirect === null ? shownHeadword : strings.redirect(shownHeadword, commonRedirect)}
-      </h1>
+    <article className="article" ref={articleRef}>
+      <div className="article-top" ref={topRef}>
+        <h1 className="article-headword">
+          {commonRedirect === null ? shownHeadword : strings.redirect(shownHeadword, commonRedirect)}
+        </h1>
+        {sections.length >= 2 && (
+          <div className="article-top-actions">
+            <button className="button" onClick={() => setCollapsedIds(NONE)} disabled={allExpanded}>
+              {strings.expandAll}
+            </button>
+            <button
+              className="button"
+              onClick={() => setCollapsedIds(new Set(sections.map((s) => s.dictionaryId)))}
+              disabled={allCollapsed}
+            >
+              {strings.collapseAll}
+            </button>
+          </div>
+        )}
+      </div>
       {loaded !== null && "article" in loaded && loaded.article.seeAlso.length > 0 && (
         <div className="see-also">
           <span>{strings.seeAlso}</span>
@@ -110,42 +220,71 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
       ) : loaded.article.sections.length === 0 ? (
         <p className="placeholder">{strings.noArticle}</p>
       ) : (
-        loaded.article.sections.map((section) => (
-          <section className="article-section" key={section.dictionaryId}>
-            <header className="article-section-header">
-              <h2 className="article-dictionary">
-                {section.dictionaryTitle}
-                {commonRedirect === null && section.redirect !== null && (
-                  <span className="article-section-redirect">
-                    {strings.redirect(shownHeadword, section.redirect)}
-                  </span>
+        loaded.article.sections.map((section) => {
+          const open = !collapsedIds.has(section.dictionaryId);
+          const bodyId = `article-section-${section.dictionaryId}`;
+          return (
+            <section
+              className="article-section"
+              key={section.dictionaryId}
+              ref={(element) => {
+                const id = section.dictionaryId;
+                if (element) sectionRefs.current.set(id, element);
+                else sectionRefs.current.delete(id);
+              }}
+            >
+              <header className="article-section-header">
+                <h2 className="article-dictionary">
+                  <button
+                    className="article-section-toggle"
+                    aria-expanded={open}
+                    aria-controls={bodyId}
+                    onClick={() => toggleSection(section.dictionaryId)}
+                  >
+                    <span className={"chevron" + (open ? " open" : "")} aria-hidden="true" />
+                    {section.dictionaryTitle}
+                    {commonRedirect === null && section.redirect !== null && (
+                      <span className="article-section-redirect">
+                        {strings.redirect(shownHeadword, section.redirect)}
+                      </span>
+                    )}
+                  </button>
+                </h2>
+                {section.error === null && (
+                  <label className="allow-scripts" title={strings.allowScriptsHint}>
+                    <input
+                      type="checkbox"
+                      checked={section.allowScripts}
+                      onChange={(e) => setAllowScripts(section.dictionaryId, e.target.checked)}
+                    />
+                    {strings.allowScripts}
+                  </label>
                 )}
-              </h2>
-              {section.error === null && (
-                <label className="allow-scripts" title={strings.allowScriptsHint}>
-                  <input
-                    type="checkbox"
-                    checked={section.allowScripts}
-                    onChange={(e) => setAllowScripts(section.dictionaryId, e.target.checked)}
+              </header>
+              {/* Collapsed, the frame stays loaded at its width, so its height
+                stays current; it is only clipped away and out of reach. */}
+              <div id={bodyId} className={"article-section-body" + (open ? "" : " collapsed")} inert={!open}>
+                {section.error !== null ? (
+                  <p className="article-error">{strings.sectionFailed(section.error)}</p>
+                ) : (
+                  <EntryFrame
+                    title={section.dictionaryTitle}
+                    dictionaryId={section.dictionaryId}
+                    entries={section.entries}
+                    allowScripts={section.allowScripts}
+                    onLink={onLink}
                   />
-                  {strings.allowScripts}
-                </label>
-              )}
-            </header>
-            {section.error !== null ? (
-              <p className="article-error">{strings.sectionFailed(section.error)}</p>
-            ) : (
-              <EntryFrame
-                title={section.dictionaryTitle}
-                dictionaryId={section.dictionaryId}
-                entries={section.entries}
-                allowScripts={section.allowScripts}
-                onLink={onLink}
-              />
-            )}
-          </section>
-        ))
+                )}
+              </div>
+            </section>
+          );
+        })
       )}
+      {dictionaryList !== undefined &&
+        createPortal(
+          <DictionaryList sections={sections} icons={dictionaryList.icons} active={active} onChoose={jump} />,
+          dictionaryList.target,
+        )}
       {soundError !== null && (
         <div className="notice sound-notice" role="alert">
           <span>{soundError}</span>
@@ -155,6 +294,44 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
         </div>
       )}
     </article>
+  );
+}
+
+const NONE: ReadonlySet<number> = new Set();
+
+// Space left above a section scrolled to the top (px), within its header's
+// top margin.
+const SECTION_GAP = 8;
+
+interface DictionaryListProps {
+  sections: api.ArticleSection[];
+  icons: ReadonlySet<number>;
+  /** The section at the top of the pane. */
+  active: number | null;
+  onChoose(dictionaryId: number): void;
+}
+
+/** The article's dictionaries, in its order, for the sidebar. */
+function DictionaryList({ sections, icons, active, onChoose }: DictionaryListProps) {
+  if (sections.length === 0) return null;
+  return (
+    <nav className="article-dictionaries" aria-label={strings.articleDictionaries}>
+      <ul>
+        {sections.map((s) => (
+          <li key={s.dictionaryId}>
+            <button
+              className={"article-dictionaries-item" + (s.error === null ? "" : " failed")}
+              aria-current={s.dictionaryId === active ? "location" : undefined}
+              title={s.error === null ? s.dictionaryTitle : strings.sectionFailed(s.error)}
+              onClick={() => onChoose(s.dictionaryId)}
+            >
+              <DictionaryIcon id={s.dictionaryId} hasIcon={icons.has(s.dictionaryId)} />
+              <span className="article-dictionaries-name">{s.dictionaryTitle}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
