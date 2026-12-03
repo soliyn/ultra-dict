@@ -40,6 +40,8 @@ export const strings = {
   dismiss: "Dismiss",
   noArticle: "No dictionary has this word.",
   seeAlso: "See also:",
+  expandAll: "Expand all",
+  collapseAll: "Collapse all",
   redirect: (from: string, to: string) => `${from} → ${to}`,
   back: "Back",
   backHint: (shortcut: string) => `Back to the previous word (${shortcut})`,

@@ -1,5 +1,10 @@
 // The article area: every dictionary's entries for one headword, each
 // dictionary in its own sandboxed iframe (docs/spec-v1.md, "Rendering").
+//
+// Each dictionary's section collapses by its header, and "Expand all" and
+// "Collapse all" sit by the headword, which stays at the top of the pane. A
+// collapsed section keeps its frame loaded (and measured), only out of
+// sight. Each word opens with every section expanded.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
@@ -36,6 +41,20 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
   }, [headword, libraryVersion]);
 
   useEffect(() => setSoundError(null), [headword]);
+
+  // The dictionaries whose sections are collapsed, for the word they were
+  // collapsed on: another word starts with all expanded.
+  const [collapsed, setCollapsed] = useState<{ headword: string; ids: ReadonlySet<number> }>({
+    headword,
+    ids: new Set(),
+  });
+  const collapsedIds = collapsed.headword === headword ? collapsed.ids : NONE;
+  const setCollapsedIds = (ids: ReadonlySet<number>) => setCollapsed({ headword, ids });
+  const toggleSection = (id: number) => {
+    const ids = new Set(collapsedIds);
+    if (!ids.delete(id)) ids.add(id);
+    setCollapsedIds(ids);
+  };
 
   // A sound or entry link clicked in a frame. Anchors within the article
   // (`entry://#name`) never get here: the frames scroll to them.
@@ -82,14 +101,32 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
   const firstRedirect = sections[0]?.redirect ?? null;
   const commonRedirect = sections.every((s) => s.redirect === firstRedirect) ? firstRedirect : null;
   const shownHeadword = loaded?.headword ?? headword;
+  const allCollapsed = sections.every((s) => collapsedIds.has(s.dictionaryId));
+  const allExpanded = sections.every((s) => !collapsedIds.has(s.dictionaryId));
 
   // Until the new article arrives, keep showing the previous one rather than
   // flashing an empty pane.
   return (
     <article className="article">
-      <h1 className="article-headword">
-        {commonRedirect === null ? shownHeadword : strings.redirect(shownHeadword, commonRedirect)}
-      </h1>
+      <div className="article-top">
+        <h1 className="article-headword">
+          {commonRedirect === null ? shownHeadword : strings.redirect(shownHeadword, commonRedirect)}
+        </h1>
+        {sections.length >= 2 && (
+          <div className="article-top-actions">
+            <button className="button" onClick={() => setCollapsedIds(NONE)} disabled={allExpanded}>
+              {strings.expandAll}
+            </button>
+            <button
+              className="button"
+              onClick={() => setCollapsedIds(new Set(sections.map((s) => s.dictionaryId)))}
+              disabled={allCollapsed}
+            >
+              {strings.collapseAll}
+            </button>
+          </div>
+        )}
+      </div>
       {loaded !== null && "article" in loaded && loaded.article.seeAlso.length > 0 && (
         <div className="see-also">
           <span>{strings.seeAlso}</span>
@@ -110,41 +147,57 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
       ) : loaded.article.sections.length === 0 ? (
         <p className="placeholder">{strings.noArticle}</p>
       ) : (
-        loaded.article.sections.map((section) => (
-          <section className="article-section" key={section.dictionaryId}>
-            <header className="article-section-header">
-              <h2 className="article-dictionary">
-                {section.dictionaryTitle}
-                {commonRedirect === null && section.redirect !== null && (
-                  <span className="article-section-redirect">
-                    {strings.redirect(shownHeadword, section.redirect)}
-                  </span>
+        loaded.article.sections.map((section) => {
+          const open = !collapsedIds.has(section.dictionaryId);
+          const bodyId = `article-section-${section.dictionaryId}`;
+          return (
+            <section className="article-section" key={section.dictionaryId}>
+              <header className="article-section-header">
+                <h2 className="article-dictionary">
+                  <button
+                    className="article-section-toggle"
+                    aria-expanded={open}
+                    aria-controls={bodyId}
+                    onClick={() => toggleSection(section.dictionaryId)}
+                  >
+                    <span className={"chevron" + (open ? " open" : "")} aria-hidden="true" />
+                    {section.dictionaryTitle}
+                    {commonRedirect === null && section.redirect !== null && (
+                      <span className="article-section-redirect">
+                        {strings.redirect(shownHeadword, section.redirect)}
+                      </span>
+                    )}
+                  </button>
+                </h2>
+                {section.error === null && (
+                  <label className="allow-scripts" title={strings.allowScriptsHint}>
+                    <input
+                      type="checkbox"
+                      checked={section.allowScripts}
+                      onChange={(e) => setAllowScripts(section.dictionaryId, e.target.checked)}
+                    />
+                    {strings.allowScripts}
+                  </label>
                 )}
-              </h2>
-              {section.error === null && (
-                <label className="allow-scripts" title={strings.allowScriptsHint}>
-                  <input
-                    type="checkbox"
-                    checked={section.allowScripts}
-                    onChange={(e) => setAllowScripts(section.dictionaryId, e.target.checked)}
+              </header>
+              {/* Collapsed, the frame stays loaded at its width, so its height
+                stays current; it is only clipped away and out of reach. */}
+              <div id={bodyId} className={"article-section-body" + (open ? "" : " collapsed")} inert={!open}>
+                {section.error !== null ? (
+                  <p className="article-error">{strings.sectionFailed(section.error)}</p>
+                ) : (
+                  <EntryFrame
+                    title={section.dictionaryTitle}
+                    dictionaryId={section.dictionaryId}
+                    entries={section.entries}
+                    allowScripts={section.allowScripts}
+                    onLink={onLink}
                   />
-                  {strings.allowScripts}
-                </label>
-              )}
-            </header>
-            {section.error !== null ? (
-              <p className="article-error">{strings.sectionFailed(section.error)}</p>
-            ) : (
-              <EntryFrame
-                title={section.dictionaryTitle}
-                dictionaryId={section.dictionaryId}
-                entries={section.entries}
-                allowScripts={section.allowScripts}
-                onLink={onLink}
-              />
-            )}
-          </section>
-        ))
+                )}
+              </div>
+            </section>
+          );
+        })
       )}
       {soundError !== null && (
         <div className="notice sound-notice" role="alert">
@@ -157,6 +210,8 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry }: Props) {
     </article>
   );
 }
+
+const NONE: ReadonlySet<number> = new Set();
 
 // Dictionary CSS assumes a white page; these come first so it can override them.
 const FRAME_STYLE = `<style>

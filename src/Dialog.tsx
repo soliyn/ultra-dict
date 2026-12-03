@@ -192,7 +192,10 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
     if (!resizable) return;
     if (modeless) {
       // Grows from the top-left corner, up to the window's edge.
-      const width = Math.max(resizable.minWidth, Math.min(start.box.width + dx, window.innerWidth - EDGE - start.box.left));
+      const width = Math.max(
+        resizable.minWidth,
+        Math.min(start.box.width + dx, window.innerWidth - EDGE - start.box.left),
+      );
       const height = Math.max(
         resizable.minHeight,
         Math.min(start.box.height + dy, window.innerHeight - EDGE - start.box.top),
@@ -200,7 +203,8 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
       applyBox(dialog, { ...start.box, width: Math.round(width), height: Math.round(height) });
       return;
     }
-    const clamp = (size: number, min: number, room: number) => Math.round(Math.max(min, Math.min(size, room - 2 * EDGE)));
+    const clamp = (size: number, min: number, room: number) =>
+      Math.round(Math.max(min, Math.min(size, room - 2 * EDGE)));
     const width = clamp(start.box.width + 2 * dx, resizable.minWidth, window.innerWidth);
     const height = clamp(start.box.height + 2 * dy, resizable.minHeight, window.innerHeight);
     dialog.style.width = `${width}px`;
