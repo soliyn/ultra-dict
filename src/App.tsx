@@ -1,9 +1,9 @@
 // The single main window: the menu bar and toolbar across the top, then the
-// search box and results on one side and the article area (or the recent
-// lookups) on the other. Settings floats over it as a modeless dialog; About
+// search box and results on the left, the article area (or the recent
+// lookups) in the middle, and the open article's dictionaries on the right. Settings floats over it as a modeless dialog; About
 // opens as a modal one.
 
-import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
@@ -70,6 +70,14 @@ export default function App() {
       current = false;
     };
   }, [libraryVersion]);
+  // The dictionaries with an icon, for the article's dictionary list.
+  const icons = useMemo(() => new Set(dictionaries?.filter((d) => d.hasIcon).map((d) => d.id)), [dictionaries]);
+  // The right sidebar, where the open article lists its dictionaries.
+  const [articleSidebar, setArticleSidebar] = useState<HTMLElement | null>(null);
+  const dictionaryList = useMemo(
+    () => (articleSidebar === null ? undefined : { target: articleSidebar, icons }),
+    [articleSidebar, icons],
+  );
   const results = useSearch(query, libraryVersion);
   const resultKey = `${libraryVersion}:${query}`;
   const searchRef = useRef<HTMLInputElement>(null);
@@ -274,7 +282,14 @@ export default function App() {
   } else if (recentOpen) {
     content = <RecentView version={recentVersion} emptyText={strings.noRecentLookups} onOpen={openEntry} />;
   } else {
-    content = <ArticleView headword={current} libraryVersion={libraryVersion} onOpenEntry={openEntry} />;
+    content = (
+      <ArticleView
+        headword={current}
+        libraryVersion={libraryVersion}
+        onOpenEntry={openEntry}
+        dictionaryList={dictionaryList}
+      />
+    );
   }
 
   return (
@@ -333,6 +348,8 @@ export default function App() {
           )}
           {content}
         </main>
+        {/* Filled by the open article (ArticleView); empty otherwise. */}
+        <aside className="article-sidebar" ref={setArticleSidebar} />
       </div>
       {settingsOpen && (
         <SettingsDialog

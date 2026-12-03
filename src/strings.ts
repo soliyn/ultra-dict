@@ -42,6 +42,7 @@ export const strings = {
   seeAlso: "See also:",
   expandAll: "Expand all",
   collapseAll: "Collapse all",
+  articleDictionaries: "Dictionaries with this word",
   redirect: (from: string, to: string) => `${from} → ${to}`,
   back: "Back",
   backHint: (shortcut: string) => `Back to the previous word (${shortcut})`,

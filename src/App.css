@@ -400,6 +400,65 @@ body,
   cursor: pointer;
 }
 
+/* --- right sidebar: the open article's dictionaries (ArticleView.tsx) --- */
+
+.article-sidebar {
+  flex: none;
+  width: 220px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.article-dictionaries ul {
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+}
+
+.article-dictionaries-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--fg);
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.article-dictionaries-item:hover {
+  background: var(--row-hover);
+}
+
+.article-dictionaries-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* The section at the top of the article pane. */
+.article-dictionaries-item[aria-current] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--focus);
+}
+
+/* Its section couldn't be read. */
+.article-dictionaries-item.failed {
+  color: var(--fg-muted);
+}
+
+.article-dictionaries-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --- article area ------------------------------------------------------- */
 
 .article-pane {
