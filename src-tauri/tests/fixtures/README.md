@@ -133,6 +133,9 @@ All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the c
 
 `make-fixtures` writes both from the `basic.dsl` text. It checks that each decompresses to `basic.dsl`, and that the chunk sizes in `basic.dsl.dz`'s table add up to its deflate stream.
 
+### `dsl-sounds/` — `sounds.dsl` + `low.wav`
+
+A one-card DSL dictionary (`#NAME "Sounds DSL Test"`, UTF-16LE), for sounds falling back to sound archives. Its `high` card plays `High.wav`, which only `lsa/tones.lsa` has (as `high.wav`), `low.wav`, which both that archive and the loose file beside the dictionary have (the same square wave as `basic/`'s `hello.wav`, so the dictionary's own copy must win), and `missing.wav`, which nothing has, and shows `high.png`, which nothing has either. `make-fixtures` checks its byte-order mark and card, and the loose sound.
 ### `lsa/` — `tones.lsa`
 
 A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the `L9SA` index of five sounds, then one mono 16 kHz Ogg Vorbis stream of 18,500 samples, in pages of at least 256 bytes so that it spans several. Each sound is a triangle wave of its own pitch and length, whose period is a whole number of samples:

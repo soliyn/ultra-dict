@@ -35,6 +35,13 @@ pub trait Format: Sync {
         false
     }
 
+    /// Whether this format's dictionaries are sound archives, whose
+    /// resources other dictionaries' missing sounds fall back to (see
+    /// [`is_sound_archive`]). Other formats keep the default.
+    fn is_sound_archive(&self) -> bool {
+        false
+    }
+
     /// Opens the dictionary at `path` and reads its metadata.
     ///
     /// Opening must be cheap compared to enumerating headwords: it is also
@@ -118,6 +125,26 @@ pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
 pub fn is_dictionary_file(path: &Path) -> bool {
     let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
     format_for(path).is_some_and(|format| !format.is_companion(&name))
+}
+
+/// Whether `path` (by file-name suffix) is a sound archive: a dictionary
+/// whose resources are sounds, found by name in any letter case and with
+/// any [audio extension](without_audio_extension), which other
+/// dictionaries' missing sounds fall back to.
+pub fn is_sound_archive(path: &Path) -> bool {
+    format_for(path).is_some_and(|format| format.is_sound_archive())
+}
+
+/// Extensions a sound's name may have, in any letter case.
+const AUDIO_EXTENSIONS: &[&str] = &["wav", "ogg", "mp3", "spx"];
+
+/// `name` without an audio extension (`.wav`, `.ogg`, `.mp3` or `.spx`, in
+/// any letter case), or `name` itself if it has none.
+pub fn without_audio_extension(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && AUDIO_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)) => stem,
+        _ => name,
+    }
 }
 
 /// `files` (dictionary files found together, e.g. by a folder scan) less

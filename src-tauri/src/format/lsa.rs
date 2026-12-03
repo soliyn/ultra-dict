@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, without_audio_extension};
 
 /// The entry stylesheet, light by default, dark when the system asks.
 const STYLESHEET: &str = "\
@@ -23,9 +23,6 @@ const STYLESHEET: &str = "\
 }
 ";
 
-/// Extensions taken off a sound's name, in any letter case.
-const AUDIO_EXTENSIONS: &[&str] = &["wav", "ogg", "mp3", "spx"];
-
 pub(super) struct Lsa;
 
 impl Format for Lsa {
@@ -35,6 +32,10 @@ impl Format for Lsa {
 
     fn suffixes(&self) -> &'static [&'static str] {
         &["lsa"]
+    }
+
+    fn is_sound_archive(&self) -> bool {
+        true
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -105,14 +106,6 @@ impl Dictionary for LsaArchive {
         };
         let wav = self.archive.decode(&self.archive.entries()[i]).map_err(convert_error)?;
         Ok(Some(wav.to_bytes()))
-    }
-}
-
-/// `name` without an audio extension, if it has one.
-fn without_audio_extension(name: &str) -> &str {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && AUDIO_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)) => stem,
-        _ => name,
     }
 }
 

@@ -2375,11 +2375,17 @@ fn a_sound_archive_shows_the_icon_of_the_same_name() {
 /// The fixture archive with its index replaced by one sound, `pear.wav`,
 /// the stream's first 4,000 samples.
 fn one_sound_archive() -> Vec<u8> {
+    one_sound_archive_named("pear.wav")
+}
+
+/// The fixture archive with its index replaced by one sound, `name`, the
+/// stream's first 4,000 samples.
+fn one_sound_archive_named(name: &str) -> Vec<u8> {
     let bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
     let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
     let mut archive = vec![b'L', 0, b'9', 0, b'S', 0, b'A', 0, 0xFF];
     archive.extend(1u32.to_le_bytes());
-    archive.extend("pear.wav\r\n".encode_utf16().flat_map(u16::to_le_bytes));
+    archive.extend(format!("{name}\r\n").encode_utf16().flat_map(u16::to_le_bytes));
     archive.push(0xFF);
     archive.extend(4000u32.to_le_bytes());
     archive.extend(&bytes[stream..]);
@@ -2434,6 +2440,104 @@ fn a_file_that_isnt_a_sound_archive_ends_in_error() {
     fs::write(&path, "not an archive").unwrap();
     let info = add_path(&mut library, &path);
     assert!(matches!(&info.status, Status::Error(why) if why.contains("not a Lingvo sound archive")), "{:?}", info.status);
+}
+
+// --- Sounds falling back to archives -------------------------------------
+
+#[test]
+fn a_sound_its_dictionary_lacks_is_served_from_an_archive() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    let lsa = add(&mut library, "lsa/tones.lsa");
+
+    let sound = resource(&library, &dsl, "High.wav").expect("High.wav from the archive");
+    assert_eq!(sound.content_type, "audio/wav");
+    assert_eq!(sound, resource(&library, &lsa, "high.wav").unwrap());
+    assert_eq!(wav_samples(&sound.bytes), 5000);
+}
+
+#[test]
+fn a_dictionarys_own_sound_wins_over_an_archives() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    add(&mut library, "lsa/tones.lsa");
+    let own = resource(&library, &dsl, "low.wav").expect("low.wav");
+    assert_eq!(own.bytes, fs::read(fixture("dsl-sounds/low.wav")).unwrap(), "the loose file beside it");
+}
+
+#[test]
+fn mdict_sounds_fall_back_to_archives_too() {
+    let (_dir, mut library) = new_library();
+    let basic = add(&mut library, "basic/basic.mdx");
+    add(&mut library, "lsa/tones.lsa");
+    assert_eq!(wav_samples(&resource(&library, &basic, "Mid.wav").expect("Mid.wav").bytes), 6000);
+    let own = resource(&library, &basic, "hello.wav").expect("its own hello.wav");
+    assert_eq!(u16::from_le_bytes([own.bytes[34], own.bytes[35]]), 8, "the 8-bit sound in its .mdd");
+}
+
+#[test]
+fn archive_sounds_are_matched_regardless_of_case_or_audio_extension() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    add(&mut library, "lsa/tones.lsa");
+    let high = resource(&library, &dsl, "High.wav").unwrap();
+    for path in ["high.wav", "HIGH.OGG", "high.mp3", "High.spx", "/high.ogg"] {
+        assert_eq!(resource(&library, &dsl, path).as_ref(), Some(&high), "{path}");
+    }
+}
+
+#[test]
+fn only_bare_audio_file_names_fall_back_to_archives() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    add(&mut library, "lsa/tones.lsa");
+    for path in ["high", "high.png", "high.css", "sounds/high.wav", "x/Mid.wav", "high.wav.png"] {
+        assert_eq!(resource(&library, &dsl, path), None, "{path}");
+    }
+}
+
+#[test]
+fn a_sound_no_archive_has_is_not_found() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    add(&mut library, "lsa/tones.lsa");
+    assert_eq!(resource(&library, &dsl, "missing.wav"), None);
+}
+
+#[test]
+fn disabled_and_unready_archives_are_skipped() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    let lsa = add(&mut library, "lsa/tones.lsa");
+
+    library.set_enabled(lsa.id, false).unwrap();
+    assert_eq!(resource(&library, &dsl, "High.wav"), None, "disabled");
+    library.set_enabled(lsa.id, true).unwrap();
+    assert!(resource(&library, &dsl, "High.wav").is_some(), "enabled again");
+
+    library.reindex(lsa.id).unwrap();
+    assert_eq!(resource(&library, &dsl, "High.wav"), None, "being reindexed");
+}
+
+#[test]
+fn the_first_archive_in_library_order_that_has_the_sound_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    let other = dir.path().join("other.lsa");
+    fs::write(&other, one_sound_archive_named("High.wav")).unwrap();
+    let tones = add(&mut library, "lsa/tones.lsa");
+    let other = add_path(&mut library, &other);
+    let samples = |library: &Library| wav_samples(&resource(library, &dsl, "high.wav").unwrap().bytes);
+    assert_eq!(samples(&library), 5000, "tones.lsa, listed first");
+
+    library.move_dictionary(other.id, 0).unwrap();
+    assert_eq!(samples(&library), 4000, "other.lsa, now first");
+
+    library.set_enabled(other.id, false).unwrap();
+    assert_eq!(samples(&library), 5000, "the next one when the first is disabled");
+    library.set_enabled(tones.id, false).unwrap();
+    assert_eq!(resource(&library, &dsl, "high.wav"), None);
 }
 
 #[test]
