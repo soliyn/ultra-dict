@@ -6,7 +6,7 @@ v1 reads MDict dictionaries (`.mdx`, with their `.mdd` resource files) and ABBYY
 
 - **Library:** dictionaries are used where they are, never copied. Each one is indexed once, in the background, when it's added or its file changes. You can enable, disable, reorder, rename and re-locate them, and each shows its icon.
 - **Search:** results appear as you type and ignore case and accents. A typo gets "did you mean" suggestions.
-- **Articles:** one section per dictionary, in your order. Redirects are followed, links open the linked word, and "see also" links lead to other spellings. Sounds play, Speex (`.spx`) included. Back/forward history, a recent-lookups list, and pop-out windows.
+- **Articles:** one section per dictionary, in your order. Redirects are followed, links open the linked word, and "see also" links lead to other spellings. Sounds play, Speex (`.spx`) included, and a sound a dictionary lacks is played from a sound archive in the library. Looking a word up also shows a play row from each sound archive that has it. Back/forward history, a recent-lookups list, and pop-out windows.
 - **Safety:** dictionary scripts are off by default. A dictionary allowed to run scripts still can't reach the rest of the app.
 
 The design and its decisions are in [`docs/spec-v1.md`](docs/spec-v1.md).

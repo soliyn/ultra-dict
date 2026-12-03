@@ -1,10 +1,10 @@
 # ultra-dict v1 spec
 
-A desktop dictionary app: the user adds dictionary files of various formats and looks words up across all of them at once. v1 supports MDict (`.mdx` + `.mdd`) and DSL (`.dsl`, `.dsl.dz`); the architecture must let further formats (StarDict, Lingvo `.lsa` sound archives, …) be added without touching search or UI.
+A desktop dictionary app: the user adds dictionary files of various formats and looks words up across all of them at once. v1 supports MDict (`.mdx` + `.mdd`), DSL (`.dsl`, `.dsl.dz`) and ABBYY Lingvo sound archives (`.lsa`); the architecture must let further formats (StarDict, …) be added without touching search or UI.
 
 ## Scope
 
-**In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict and DSL formats, everything below.
+**In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict and DSL formats and Lingvo sound archives, everything below.
 
 **Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
 
@@ -43,18 +43,32 @@ ABBYY Lingvo's text format, as GoldenDict reads it (#42). Our own reader, `crate
   - `[ref]` and `<<…>>` become `entry://` links. `[s]` becomes a `sound://` link for audio, a relative `<img>` for pictures, and plain text otherwise.
   - `[p]` labels carry their meaning from the abbreviations file as a tooltip.
   - Tolerant: a close tag that doesn't match the innermost open one closes back to its match and reopens the tags in between; a close tag with no match is dropped; an unknown tag is dropped and its text kept. Text is always escaped: DSL never passes HTML through.
-- **Companion files**, beside the dictionary, read when first needed and again whenever they change (so they need no reindex): `x_abrv.dsl(.dz)` (abbreviations), `x.ann` (the description, in its detected encoding, `#` lines dropped), and the resources `x.dsl.files.zip` or `x.dsl.dz.files.zip`, then an `x.dsl.files` or `x.dsl.dz.files` folder. After those, the library's loose-file lookup applies as for MDict. Lingvo `.lsa` sound archives are not supported yet; their sounds get the usual missing-sound handling.
+- **Companion files**, beside the dictionary, read when first needed and again whenever they change (so they need no reindex): `x_abrv.dsl(.dz)` (abbreviations), `x.ann` (the description, in its detected encoding, `#` lines dropped), and the resources `x.dsl.files.zip` or `x.dsl.dz.files.zip`, then an `x.dsl.files` or `x.dsl.dz.files` folder. After those, the library's loose-file lookup applies as for MDict, then the sound archives (see "Lingvo sound archives").
 - **Details:** the title is `#NAME`; the format is "DSL" or "DSL (dictzip)"; `#INDEX_LANGUAGE` and `#CONTENTS_LANGUAGE` are listed; the companion files in use are listed. Index and contents languages appear under their header names, as MDict's other header properties do.
+
+### Lingvo sound archives
+
+ABBYY Lingvo's pronunciation archives (#58), as GoldenDict reads them. The layout is in `docs/research/lsa-format.md`. Our own reader, `crates/lsa`, knows nothing of Tauri or the library; `src-tauri/src/format/lsa.rs` is the only code that uses it.
+
+- **Files:** `x.lsa`, added like any dictionary (by "Add file" or a folder scan). An archive is an index of named sounds followed by one Ogg Vorbis stream; each sound is a range of the stream's decoded samples, not a file of its own. The `.dat` archives GoldenDict also reads are not picked up.
+- **Headwords:** every sound's name without its audio extension (`hello.wav` is "hello"). Sounds named by numeric ids are headwords too, as in GoldenDict. **Locator:** the byte offset of the sound's index record.
+- **Article:** the sound's name and a `sound://` play link, rendered in Rust under the adapter's own stylesheet (light and dark). So looking a word up shows a play row from each archive that has it, among the other dictionaries' sections.
+- **Resources:** the archive's sounds, found by name in any letter case, with any audio extension (`.wav`, `.ogg`, `.mp3`, `.spx`) or none, always served as WAV. Where several sounds share a name, the first answers.
+- **Fallback for other dictionaries' sounds:** when a dictionary's sound (a bare file name with an audio extension) is found neither among its own resources nor beside it, the sound archives answer. Only enabled, `ready` archives whose headwords hold the name are asked (the index picks them, so no other archive is opened): first the one a DSL dictionary's `#SOUND_DICTIONARY` names (matched case-insensitively against the archive's file name without extension), then the others in library order. A `#SOUND_DICTIONARY` naming an archive that is disabled or not in the library falls through to library order. Any archive in the library can therefore answer any dictionary, as in GoldenDict; disabling an archive takes it out of the fallback.
+- **Decoding:** with Symphonia 0.6 (pure Rust, MPL-2.0; only its `ogg` and `vorbis` features), reading the archive through a source shifted to the Ogg stream. An accurate seek lands at or before the sound's start; the samples before it are dropped and exactly its length kept, as 16-bit PCM WAV at the stream's rate, mono or stereo. A zero-length sound is an empty WAV. 0.5.x seeks to the wrong place in these archives, so 0.6 is required.
+- **Limits:** the index's sound count must fit in the file, a name is at most 1,024 UTF-16 units, a sound may not end past the last addressable sample, an Ogg stream must follow the index, and the stream must be mono or stereo. A sound longer than 10 minutes is refused.
+- **Damaged input:** a damaged index (cut short, an absurd count, no Ogg stream, a stream without a Vorbis header) makes the archive `error` with the reason. A sound whose audio is damaged or cut short fails alone: its resource is a 404 ("Sound not found") and the article is unaffected. Every sound of a damaged stream decodes whole or fails with an error.
+- **Details:** the title is the file name without extension; the format is "Lingvo sound archive"; the number of sounds, the sample rate and the channels are listed, read from the index and the stream's first header, never the audio. An icon beside it (`x.bmp`, …) is used as for the other formats.
 
 ### Icons
 
 - Every dictionary may have an icon, shown at 16 px in the Dictionaries dialog's list (a neutral book glyph when it has none).
-- A DSL dictionary's is the file its `#ICON_FILE` names, if that is a picture inside its folder. Otherwise, for both formats, it is `x.bmp`, `x.ico`, `x.png` or `x.jpg` beside the `.mdx`, `.dsl` or `.dsl.dz`.
+- A DSL dictionary's is the file its `#ICON_FILE` names, if that is a picture inside its folder. Otherwise, for every format, it is `x.bmp`, `x.ico`, `x.png` or `x.jpg` beside the `.mdx`, `.dsl`, `.dsl.dz` or `.lsa`.
 - The icon is found when indexing and its path stored on the dictionary's row, so drawing the list never opens a reader; a new icon appears after a reindex. The `dict` scheme serves it at `<base>icon/<dict-id>`.
 
 ## Library
 
-- **Adding:** "Add file" (one `.mdx`, `.dsl` or `.dsl.dz`) and "Add folder" (scanned on add; rescan on demand). Files are referenced in place, never copied. Adding an already-present path is a no-op.
+- **Adding:** "Add file" (one `.mdx`, `.dsl`, `.dsl.dz` or `.lsa`) and "Add folder" (scanned on add; rescan on demand). Files are referenced in place, never copied. Adding an already-present path is a no-op.
 - **Display name:** MDX `Title` (or DSL `#NAME`) with HTML stripped, falling back to the filename. The user can rename; the rename survives reindexing.
 - **Organisation:** a flat list; each dictionary can be enabled/disabled and reordered. The order drives article order in lookups.
 - **Status per dictionary:** `indexing (progress)`, `ready`, `needs reindex`, `missing`, `error (message)`.
@@ -73,7 +87,7 @@ Indexing:
 - Each dictionary is indexed once, when added (or when it changes). Startup only reads SQLite; the format reader is opened lazily to fetch articles and resources.
 - Runs on a background thread, emitting progress events to the UI, and is cancellable. Headwords are written in short batches; the dictionary turns `ready` in the last one.
 - A dictionary is searchable only once indexing completes. Interrupted or cancelled indexing leaves it `needs reindex`, never half-indexed.
-- The largest reference dictionary (500 MB `.mdx`) is the performance benchmark for indexing time: about 0.7 s for its ~250k headwords in a release build (#16).
+- The largest reference dictionary (500 MB `.mdx`) is the performance benchmark for indexing time: about 0.7 s for its ~250k headwords in a release build (#16). The largest sound archive (138 MB, ~35,700 sounds) indexes in under 0.1 s, and its last sound, at the end of the stream, decodes in under 0.1 s (#64).
 
 ## Search
 
@@ -103,11 +117,11 @@ Indexing:
 - **Resources:** a custom URI scheme `dict` serves CSS, JS, images, fonts and audio at `<base><dict-id>/<path>`.
   - The base is `dict://localhost/`, or `http://dict.localhost/` on Windows, where WebView2 fixes the host. So the id is a path segment, and article HTML is rewritten to absolute resource URLs (root-relative `/img/a.png` included).
   - Known limitation: inside a served stylesheet, a root-relative `url(/…)` or a `../` climbing above the dictionary root loses the id and is not found. The reference set has this only in leftover web paths.
-  - Resolution order: the dictionary's own resources (MDict `.mdd` volumes; DSL `.files.zip`, then `.files` folder), then loose files in the dictionary's folder. Many dictionaries ship CSS/JS beside the `.mdx`, and some have no `.mdd` at all.
+  - Resolution order: the dictionary's own resources (MDict `.mdd` volumes; DSL `.files.zip`, then `.files` folder; a sound archive's sounds), then loose files in the dictionary's folder. Many dictionaries ship CSS/JS beside the `.mdx`, and some have no `.mdd` at all. Last, a sound (a bare file name with an audio extension) comes from the sound archives: the one a DSL `#SOUND_DICTIONARY` names first, then the others in library order (see "Lingvo sound archives").
   - Paths escaping the folder (`..`) are refused.
 - **Stylesheets:** articles get whatever stylesheet they link to (no picker in v1, even where a dictionary ships alternative stylesheets).
 - **Links:** `entry://word` (and equivalent in-dictionary links) become in-app lookups and push history.
-- **Sound:** `sound://…` links play audio the webview supports (mp3, wav, ogg), and Speex (`.spx`), which the `dict` scheme serves decoded to WAV (`crates/speex`, over the vendored libspeex reference decoder). Other formats, and Speex that won't decode, show "can't play this format".
+- **Sound:** `sound://…` links play audio the webview supports (mp3, wav, ogg), and Speex (`.spx`), which the `dict` scheme serves decoded to WAV (`crates/speex`, over the vendored libspeex reference decoder). A sound archive's sounds are served as WAV too, whatever extension the link names. Other formats, and Speex that won't decode, show "can't play this format"; a sound found nowhere, or an archived one that won't decode, shows "Sound not found".
 - **Scripts:** dictionary JS is controlled by a per-dictionary "Allow scripts" toggle, default off. Enabled scripts run in a sandboxed, opaque-origin iframe. **Requirement:** a dictionary script must not be able to reach the Tauri IPC / backend commands. This is verified in the first slice.
   - Verified on Windows (issue #12) with `tools/isolation-check`, which reruns the check against the live app. Tauri injects its internals into every frame, but it refuses IPC from the opaque origin, and a frame's `postMessage` never reaches it.
   - The app disables Chromium's `IsolateSandboxedIframes`. WebView2 doesn't route an isolated frame process's first requests through custom schemes, so scripted frames would lose their `dict` resources. The opaque origin still provides the isolation.
@@ -123,7 +137,7 @@ Plain React with hooks and plain CSS; no router or state library until a concret
 
 ## Testing
 
-- **Automated (Rust, `cargo test`):** format adapter, index (folding, prefix search, exact-case ordering, redirects and loop guard), resource resolution (mdd → folder, `..` refusal), Speex decoding (in `crates/speex`, on generated tones whose length and pitch are checked). They run against one or two tiny, freely licensed sample dictionaries committed to the repo.
+- **Automated (Rust, `cargo test`):** format adapter, index (folding, prefix search, exact-case ordering, redirects and loop guard), resource resolution (mdd → folder, `..` refusal), Speex decoding (in `crates/speex`, on generated tones whose length and pitch are checked), sound archives (in `crates/lsa`, on generated tone archives: the index, sample-exact decoding, stereo, damaged streams; in the library, the sound fallback and `#SOUND_DICTIONARY`). They run against one or two tiny, freely licensed sample dictionaries committed to the repo.
 - **Manual reference set** (the developer's own dictionaries; local only, never committed). It covers these roles:
   - a small dictionary that ships JS
   - one with multi-volume `.mdd`
@@ -131,6 +145,7 @@ Plain React with hooks and plain CSS; no router or state library until a concret
   - a large community dictionary
   - a ~500 MB `.mdx` with a multi-GB `.mdd` and alternative stylesheets (the indexing benchmark)
   - a large DSL dictionary: about 90k cards, UTF-16LE in dictzip, with an annotation, abbreviations and an icon (the DSL indexing benchmark, and the manual check of DSL rendering)
+  - Lingvo sound archives beside it, the largest English (about 35,700 sounds, 138 MB; the sound archive indexing benchmark, which also times decoding its last sound), that the DSL dictionary's `[s]` sounds come from (the manual check of the sound fallback)
 - No frontend tests in v1; add Vitest once TypeScript-side logic warrants it.
 
 ## Build order
