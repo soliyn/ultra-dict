@@ -1370,9 +1370,11 @@ fn verify_dsl_annotation(dir: &Path) {
 /// `dsl-sounds/`: a DSL dictionary whose sounds are mostly in no file of its
 /// own, for the fallback to sound archives: `High.wav` only `lsa/tones.lsa`
 /// has (as `high.wav`), `low.wav` both it and the loose file beside the
-/// dictionary have, and `missing.wav` nothing has.
+/// dictionary have, and `missing.wav` nothing has. `named.dsl` plays
+/// `High.wav` too, but names its archive, `Other`, with `#SOUND_DICTIONARY`.
 fn build_dsl_sounds(files: &mut Files) {
     files.insert("dsl-sounds/sounds.dsl", utf16le_with_bom(DSL_SOUNDS));
+    files.insert("dsl-sounds/named.dsl", utf16le_with_bom(DSL_NAMED_SOUNDS));
     files.insert("dsl-sounds/low.wav", wav_square());
 }
 
@@ -1383,11 +1385,24 @@ const DSL_SOUNDS: &str = concat!(
     "\t[m1][s]High.wav[/s] [s]low.wav[/s] [s]missing.wav[/s] [s]high.png[/s]\n",
 );
 
+const DSL_NAMED_SOUNDS: &str = concat!(
+    "#NAME\t\"Named Sounds DSL Test\"\n",
+    "#SOUND_DICTIONARY\t\"Other\"\n",
+    "\n",
+    "high\n",
+    "\t[m1][s]High.wav[/s]\n",
+);
+
 fn verify_dsl_sounds(dir: &Path) {
-    let bytes = fs::read(dir.join("dsl-sounds/sounds.dsl")).expect("read sounds.dsl");
-    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
-    let text = String::from_utf16(&units).expect("valid UTF-16");
-    assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nhigh\n\t[m1][s]High.wav[/s]"));
+    let read_utf16 = |name: &str| {
+        let bytes = fs::read(dir.join("dsl-sounds").join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
+        assert!(bytes.starts_with(&[0xFF, 0xFE]), "{name}: byte-order mark");
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        String::from_utf16(&units).expect("valid UTF-16")
+    };
+    assert!(read_utf16("sounds.dsl").contains("\nhigh\n\t[m1][s]High.wav[/s]"));
+    let named = read_utf16("named.dsl");
+    assert!(named.contains("#SOUND_DICTIONARY\t\"Other\"\n") && named.contains("\nhigh\n\t[m1][s]High.wav[/s]"));
     assert!(fs::read(dir.join("dsl-sounds/low.wav")).unwrap().starts_with(b"RIFF"));
 }
 

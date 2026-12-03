@@ -75,6 +75,13 @@ pub trait Dictionary: Send + Sync {
         Vec::new()
     }
 
+    /// The sound archive this dictionary names as the one its sounds are
+    /// in, by the archive's file name without extension (DSL
+    /// `#SOUND_DICTIONARY`). Formats that can't name one keep the default.
+    fn sound_archive(&self) -> Option<&str> {
+        None
+    }
+
     /// Number of headwords [`Dictionary::headwords`] will yield, for
     /// progress reporting. May be an estimate for formats that don't know.
     fn headword_count(&self) -> u64;

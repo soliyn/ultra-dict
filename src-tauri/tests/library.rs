@@ -2581,6 +2581,58 @@ fn the_first_archive_in_library_order_that_has_the_sound_answers() {
     assert_eq!(resource(&library, &dsl, "high.wav"), None);
 }
 
+/// A library with `dsl-sounds/named.dsl`, `lsa/tones.lsa` and then a second
+/// archive whose one sound, `High.wav`, is also in `tones.lsa`, saved as
+/// `other_name` (`named.dsl` names `Other`).
+fn two_archives_sharing_a_sound(other_name: &str) -> (TempDir, Library, DictionaryInfo, DictionaryInfo, DictionaryInfo) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add(&mut library, "dsl-sounds/named.dsl");
+    let tones = add(&mut library, "lsa/tones.lsa");
+    let other = dir.path().join(other_name);
+    fs::write(&other, one_sound_archive_named("High.wav")).unwrap();
+    let other = add_path(&mut library, &other);
+    (dir, library, dsl, tones, other)
+}
+
+fn high_samples(library: &Library, dict: &DictionaryInfo) -> Option<usize> {
+    resource(library, dict, "High.wav").map(|sound| wav_samples(&sound.bytes))
+}
+
+#[test]
+fn the_archive_a_dsl_dictionary_names_answers_before_earlier_ones() {
+    // Its file name without extension matches `Other` in any letter case.
+    let (_dir, mut library, dsl, _tones, other) = two_archives_sharing_a_sound("OTHER.lsa");
+    assert_eq!(high_samples(&library, &dsl), Some(4000), "OTHER.lsa, though listed after tones.lsa");
+
+    let unnamed = add(&mut library, "dsl-sounds/sounds.dsl");
+    assert_eq!(high_samples(&library, &unnamed), Some(5000), "list order for a dictionary naming none");
+
+    library.rename(other.id, "Something else").unwrap();
+    assert_eq!(high_samples(&library, &dsl), Some(4000), "matched by file name, not title");
+}
+
+#[test]
+fn a_named_archive_that_is_disabled_or_absent_falls_through_to_list_order() {
+    let (_dir, mut library, dsl, _tones, other) = two_archives_sharing_a_sound("Other.lsa");
+    library.set_enabled(other.id, false).unwrap();
+    assert_eq!(high_samples(&library, &dsl), Some(5000), "disabled: tones.lsa");
+    library.set_enabled(other.id, true).unwrap();
+    library.remove(other.id).unwrap();
+    assert_eq!(high_samples(&library, &dsl), Some(5000), "not in the library: tones.lsa");
+
+    let (_dir, library, dsl, _tones, _other) = two_archives_sharing_a_sound("another.lsa");
+    assert_eq!(high_samples(&library, &dsl), Some(5000), "no archive by that name: list order");
+}
+
+#[test]
+fn dsl_details_list_the_sound_dictionary_header() {
+    let (_dir, mut library) = new_library();
+    let dsl = add(&mut library, "dsl-sounds/named.dsl");
+    let declared = library.details(dsl.id).unwrap().declared.unwrap();
+    assert_eq!(declared.other, [("SOUND_DICTIONARY".to_owned(), "Other".to_owned())]);
+}
+
 #[test]
 fn history_survives_reopening_and_can_be_cleared() {
     let dir = tempfile::tempdir().unwrap();

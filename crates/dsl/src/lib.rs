@@ -56,6 +56,9 @@ pub struct Header {
     pub contents_language: Option<String>,
     /// `#ICON_FILE`, the dictionary's icon, relative to its folder.
     pub icon_file: Option<String>,
+    /// `#SOUND_DICTIONARY`, the sound archive (`.lsa`) the dictionary's
+    /// sounds are in, by its file name without extension.
+    pub sound_dictionary: Option<String>,
 }
 
 /// A headword and the card (or subentry) it belongs to.
@@ -140,6 +143,7 @@ impl Dictionary {
                 "INDEX_LANGUAGE" => header.index_language = Some(value),
                 "CONTENTS_LANGUAGE" => header.contents_language = Some(value),
                 "ICON_FILE" => header.icon_file = Some(value),
+                "SOUND_DICTIONARY" => header.sound_dictionary = Some(value),
                 _ => {}
             }
         }

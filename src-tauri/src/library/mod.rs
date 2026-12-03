@@ -861,8 +861,9 @@ impl Library {
     /// The dictionary's own resource files (MDict `.mdd` volumes, in volume
     /// order) are searched first, then loose files in the dictionary's
     /// folder. A sound (a bare file name with an audio extension) found in
-    /// neither then comes from the first enabled, ready sound archive in
-    /// library order that has it. `None` means not found. That includes an unknown or unusable
+    /// neither then comes from an enabled, ready sound archive that has it:
+    /// the one the dictionary names (DSL `#SOUND_DICTIONARY`), else the
+    /// first in library order. `None` means not found. That includes an unknown or unusable
     /// dictionary, a resource file that can't be read, junk paths, and paths
     /// that would leave the folder (`..`, absolute paths), which are refused.
     /// Dictionaries routinely reference resources the user's copy lacks, so
@@ -886,28 +887,30 @@ impl Library {
 
         // A dictionary or resource file that can't be read only means this
         // resource isn't there; the article itself reports unreadable files.
-        let bundled = self
-            .reader(id, &dict_path)
-            .and_then(|dict| dict.resource(&relative))
-            .ok()
-            .flatten();
+        let reader = self.reader(id, &dict_path).ok();
+        let bundled = reader.as_ref().and_then(|dict| dict.resource(&relative).ok().flatten());
         let bytes = bundled.or_else(|| {
             let folder = dict_path.parent()?;
             fs::read(resource::loose_file(folder, &segments)?).ok()
         });
         let bytes = match bytes {
             Some(bytes) => Some(bytes),
-            None => self.archived_sound(id, &segments)?,
+            None => {
+                let named = reader.as_ref().and_then(|dict| dict.sound_archive());
+                self.archived_sound(id, named, &segments)?
+            }
         };
         Ok(bytes.map(|bytes| resource::playable(&relative, bytes)))
     }
 
-    /// The sound `segments` names, from the first enabled, ready sound
-    /// archive (other than dictionary `id`) in library order that has it.
-    /// Only a bare file name with an audio extension is looked for. The
-    /// archives' headwords are their sound names, so the index picks the
-    /// candidates and no archive without the sound is opened.
-    fn archived_sound(&self, id: DictionaryId, segments: &[&str]) -> Result<Option<Vec<u8>>, LibraryError> {
+    /// The sound `segments` names, from the enabled, ready sound archives
+    /// (other than dictionary `id`) that have it: first the one whose file
+    /// name without extension is `named`, in any letter case, then the
+    /// others in library order. Only a bare file name with an audio
+    /// extension is looked for. The archives' headwords are their sound
+    /// names, so the index picks the candidates and no archive without the
+    /// sound is opened.
+    fn archived_sound(&self, id: DictionaryId, named: Option<&str>, segments: &[&str]) -> Result<Option<Vec<u8>>, LibraryError> {
         let [name] = segments else {
             return Ok(None);
         };
@@ -925,10 +928,21 @@ impl Library {
             )?
             .query_map(rusqlite::params![fold(stem), id.0], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        Ok(candidates
+        let mut candidates: Vec<(DictionaryId, PathBuf)> = candidates
             .into_iter()
             .map(|(archive, path)| (DictionaryId(archive), PathBuf::from(path)))
             .filter(|(_, path)| format::is_sound_archive(path))
+            .collect();
+        if let Some(named) = named.map(str::to_lowercase) {
+            let is_named = |path: &Path| {
+                let stem = path.file_stem().and_then(|stem| stem.to_str());
+                stem.is_some_and(|stem| stem.to_lowercase() == named)
+            };
+            // Stable, so the others keep their library order.
+            candidates.sort_by_key(|(_, path)| !is_named(path));
+        }
+        Ok(candidates
+            .into_iter()
             .find_map(|(archive, path)| self.reader(archive, &path).and_then(|dict| dict.resource(name)).ok().flatten()))
     }
 
