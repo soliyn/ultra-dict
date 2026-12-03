@@ -65,6 +65,11 @@ fn the_index_lists_the_tones() {
 }
 
 #[test]
+fn the_stream_s_format_is_read_from_its_header() {
+    assert_eq!(tones().stream().unwrap(), lsa::Stream { sample_rate: 16_000, channels: 1 });
+}
+
+#[test]
 fn the_first_sound_decodes_to_exactly_its_length_and_pitch() {
     let wav = decode("low.wav");
     assert_eq!((wav.sample_rate, wav.channels), (16000, 1));
