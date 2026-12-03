@@ -44,10 +44,25 @@ impl Format for Lsa {
         for (i, entry) in archive.entries().iter().enumerate() {
             by_name.entry(sound_key(&entry.name)).or_insert(i);
         }
+        // Read from the stream's first header, not its audio.
+        let stream = archive.stream().map_err(convert_error)?;
+        let channels = match stream.channels {
+            1 => "mono".to_owned(),
+            2 => "stereo".to_owned(),
+            n => n.to_string(),
+        };
         let metadata = Metadata {
             title: display_title(None, path),
             description: None,
-            details: FileDetails { format: "Lingvo sound archive".to_owned(), ..FileDetails::default() },
+            details: FileDetails {
+                format: "Lingvo sound archive".to_owned(),
+                other: vec![
+                    ("Sounds".to_owned(), archive.entries().len().to_string()),
+                    ("Sample rate".to_owned(), format!("{} Hz", stream.sample_rate)),
+                    ("Channels".to_owned(), channels),
+                ],
+                ..FileDetails::default()
+            },
         };
         Ok(Box::new(LsaArchive { archive, by_name, metadata, path: path.to_owned() }))
     }

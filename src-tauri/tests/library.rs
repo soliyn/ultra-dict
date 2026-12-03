@@ -2372,6 +2372,47 @@ fn a_sound_archive_shows_the_icon_of_the_same_name() {
     assert!(library.icon(lsa.id).unwrap().is_some());
 }
 
+#[test]
+fn a_sound_archive_s_details_give_its_sounds_rate_and_channels() {
+    let (_dir, mut library) = new_library();
+    let lsa = add(&mut library, "lsa/tones.lsa");
+    let details = library.details(lsa.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.description, None);
+    assert_eq!(details.companions, []);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "Lingvo sound archive");
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(other, [("Sounds", "5"), ("Sample rate", "16000 Hz"), ("Channels", "mono")]);
+}
+
+#[test]
+fn a_sound_archive_s_details_need_only_its_index_and_stream_headers() {
+    // The fixture archive cut where its audio starts: after the Ogg pages
+    // whose granule position is 0, which hold the Vorbis headers.
+    let bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
+    let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+    let mut end = stream;
+    while bytes[end..].starts_with(b"OggS") && bytes[end + 6..end + 14] == [0; 8] {
+        let segments = usize::from(bytes[end + 26]);
+        let body: usize = bytes[end + 27..end + 27 + segments].iter().map(|&n| usize::from(n)).sum();
+        end += 27 + segments + body;
+    }
+    assert!(end > stream && end < bytes.len(), "the headers end before the audio");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let path = dir.path().join("headers.lsa");
+    fs::write(&path, &bytes[..end]).unwrap();
+    let lsa = add_path(&mut library, &path);
+    assert_eq!(lsa.status, Status::Ready);
+    let details = library.details(lsa.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    let declared = details.declared.expect("declared details");
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(other, [("Sounds", "5"), ("Sample rate", "16000 Hz"), ("Channels", "mono")]);
+}
+
 /// The fixture archive with its index replaced by one sound, `pear.wav`,
 /// the stream's first 4,000 samples.
 fn one_sound_archive() -> Vec<u8> {

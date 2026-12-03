@@ -6,6 +6,7 @@
 //! is described, with sources, in `docs/research/lsa-format.md`.
 
 mod decode;
+mod header;
 mod index;
 
 use std::fmt;
@@ -60,6 +61,19 @@ impl Archive {
     pub fn decode(&self, entry: &Entry) -> Result<Wav, Error> {
         decode::decode(&self.path, self.ogg_start, entry)
     }
+
+    /// The stream's format, read from its first header alone, without
+    /// decoding any audio.
+    pub fn stream(&self) -> Result<Stream, Error> {
+        header::read(&self.path, self.ogg_start)
+    }
+}
+
+/// The format of an archive's Ogg Vorbis stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stream {
+    pub sample_rate: u32,
+    pub channels: u16,
 }
 
 /// Decoded audio: 16-bit samples, interleaved if stereo.
