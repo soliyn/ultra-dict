@@ -1,27 +1,27 @@
-// A dialog over the main window: Settings (modeless), About, and the small
-// ones stacked on them. Rendered only while open.
-//
-// A modal dialog makes the rest of the window inert. It stays centred, and
-// Esc, the × button and a click on the backdrop close it.
-//
-// A `modeless` one leaves the window usable: it floats at a position the
-// user moves it to by its title bar, with no backdrop. Esc (while focus is in
-// it) and × close it. Its position and size are kept across restarts in
-// `localStorage`, under its class, and kept inside the window as it shrinks.
+// A modal dialog over the main window: Settings, About, and the small ones
+// stacked on them. Rendered only while open; the rest of the window is inert
+// behind it.
 //
 // It opens with focus on the element marked `data-autofocus`, if any (React's
 // `autoFocus` runs before the dialog is shown, which moves focus again), and
-// gives focus back to where it was when it closes. Changing `focusKey` while
-// it is open focuses it again. Dialogs may stack: one opened from inside
-// another is rendered inside it.
+// gives focus back to where it was when it closes. Dialogs may stack: one
+// opened from inside another is rendered inside it.
 //
-// A control inside that handles Esc itself (cancelling a rename, say) calls
-// `preventDefault` on the key event, and the dialog stays open.
+// Esc and the × button close it, and so does a click on the backdrop unless
+// `backdropCloses` is false. A control inside that handles Esc itself
+// (cancelling a rename, say) calls `preventDefault` on the key event, and the
+// dialog stays open. `actions` go in the title bar, before ×.
 //
-// A `resizable` dialog has a grip in its bottom-right corner. A modal one
-// stays centred, so it grows by twice the drag, keeping the corner under the
-// pointer; its size is kept for the rest of the session. A modeless one grows
-// from its top-left corner.
+// A `resizable` dialog has a grip in its bottom-right corner. Without
+// `movable`, it stays centred, so it grows by twice the drag, keeping the
+// corner under the pointer; its size is kept for the rest of the session.
+//
+// A `movable` one (Settings) is moved by its title bar and grows from its
+// top-left corner. Its position and size are kept across restarts in
+// `localStorage`, under its class, and fitted back inside a window that
+// shrank. While `maximized`, it fills the window and can't be moved or
+// resized; a double click on the title bar asks to toggle that
+// (`onToggleMaximize`).
 
 import { PointerEvent, ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { strings } from "./strings";
@@ -32,10 +32,15 @@ interface Props {
   className?: string;
   /** Resizable by the user, down to this size (px). */
   resizable?: { minWidth: number; minHeight: number };
-  /** Leave the window usable, and keep the position and size across restarts. */
-  modeless?: boolean;
-  /** Focus the dialog again when this changes. */
-  focusKey?: unknown;
+  /** Moved by its title bar, with its position and size kept across restarts. */
+  movable?: boolean;
+  /** Filling the window (a movable dialog). */
+  maximized?: boolean;
+  onToggleMaximize?(): void;
+  /** Whether a click on the backdrop closes it (default true). */
+  backdropCloses?: boolean;
+  /** Buttons in the title bar, before ×. */
+  actions?: ReactNode;
   onClose(): void;
   children: ReactNode;
 }
@@ -47,7 +52,8 @@ interface Box {
   height: number;
 }
 
-// Sizes the user gave resizable modal dialogs, by class, for this session.
+// Sizes the user gave resizable dialogs that aren't movable, by class, for
+// this session.
 const savedSizes = new Map<string, { width: number; height: number }>();
 
 // Room kept between a dialog and the window's edges (px).
@@ -86,6 +92,14 @@ function fitBox(box: Box, min: { minWidth: number; minHeight: number } | undefin
   return { left, top, width, height };
 }
 
+/** The whole window, less the margin. */
+const fullBox = (): Box => ({
+  left: EDGE,
+  top: EDGE,
+  width: window.innerWidth - 2 * EDGE,
+  height: window.innerHeight - 2 * EDGE,
+});
+
 function applyBox(dialog: HTMLElement, box: Box) {
   dialog.style.left = `${box.left}px`;
   dialog.style.top = `${box.top}px`;
@@ -93,12 +107,35 @@ function applyBox(dialog: HTMLElement, box: Box) {
   dialog.style.height = `${box.height}px`;
 }
 
+function currentBox(dialog: HTMLElement): Box {
+  const rect = dialog.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+/** The dialog at its default size (from CSS), centred. */
+function centredBox(dialog: HTMLElement): Box {
+  dialog.style.width = dialog.style.height = "";
+  const { width, height } = dialog.getBoundingClientRect();
+  return { left: (window.innerWidth - width) / 2, top: (window.innerHeight - height) / 2, width, height };
+}
+
 /** Whether `target` is inside a dialog: the main window's shortcuts leave it alone. */
 export function inDialog(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("dialog") !== null;
 }
 
-export function Dialog({ title, className, resizable, modeless, focusKey, onClose, children }: Props) {
+export function Dialog({
+  title,
+  className,
+  resizable,
+  movable,
+  maximized = false,
+  onToggleMaximize,
+  backdropCloses = true,
+  actions,
+  onClose,
+  children,
+}: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const key = className ?? "";
@@ -115,29 +152,16 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
     // (React's development double-run finds it open already.)
     if (!dialog.open) {
       before.current = document.activeElement;
-      if (modeless) {
-        dialog.show();
-        // At the default size (from CSS), centred, the first time.
-        const rect = dialog.getBoundingClientRect();
-        const centred = {
-          left: (window.innerWidth - rect.width) / 2,
-          top: (window.innerHeight - rect.height) / 2,
-          width: rect.width,
-          height: rect.height,
-        };
-        applyBox(dialog, fitBox(loadBox(key) ?? centred, resizable));
-      } else {
-        const saved = resizable && savedSizes.get(key);
-        if (saved) {
-          dialog.style.width = `${saved.width}px`;
-          dialog.style.height = `${saved.height}px`;
-        }
-        dialog.showModal();
+      const saved = !movable && resizable && savedSizes.get(key);
+      if (saved) {
+        dialog.style.width = `${saved.width}px`;
+        dialog.style.height = `${saved.height}px`;
       }
+      dialog.showModal();
       dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
     return () => {
-      // Once the dialog has gone; while a modal one is open, the rest is inert.
+      // Once the dialog has gone; while it is open, the rest is inert.
       const target = before.current;
       if (target instanceof HTMLElement && target.isConnected) target.focus();
       // What had focus went with this dialog (a removed item's button, say):
@@ -147,34 +171,23 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
     // Shown once, at the size it opened with (later resizes set it directly).
   }, []);
 
-  // Asked for again while open: bring focus back into it.
-  const firstFocusKey = useRef(focusKey);
+  // A movable dialog's box: the window while maximized, else the one kept
+  // (the default the first time), fitted inside the window, also as the
+  // window shrinks. The kept box stays what the user chose.
   useLayoutEffect(() => {
-    if (focusKey === firstFocusKey.current) return;
-    firstFocusKey.current = focusKey;
     const dialog = ref.current;
-    if (dialog === null || dialog.contains(document.activeElement)) return;
-    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog).focus();
-  }, [focusKey]);
-
-  // A modeless dialog stays inside the window as it shrinks. Its saved box
-  // stays what the user chose.
-  useEffect(() => {
-    if (!modeless) return;
-    const onResize = () => {
-      const dialog = ref.current;
-      if (dialog === null) return;
-      applyBox(dialog, fitBox(loadBox(key) ?? currentBox(dialog), resizable));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [modeless, key, resizable]);
+    if (!movable || dialog === null) return;
+    const place = () => applyBox(dialog, maximized ? fullBox() : fitBox(loadBox(key) ?? centredBox(dialog), resizable));
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [movable, maximized, key, resizable]);
 
   // The box and pointer position a move or resize started from.
   const drag = useRef<{ x: number; y: number; box: Box; mode: "move" | "resize" } | null>(null);
   const startDrag = (e: PointerEvent<HTMLElement>, mode: "move" | "resize") => {
     const dialog = ref.current;
-    if (dialog === null || e.button !== 0) return;
+    if (dialog === null || e.button !== 0 || maximized) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, y: e.clientY, box: currentBox(dialog), mode };
@@ -190,16 +203,11 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
       return;
     }
     if (!resizable) return;
-    if (modeless) {
+    if (movable) {
       // Grows from the top-left corner, up to the window's edge.
-      const width = Math.max(
-        resizable.minWidth,
-        Math.min(start.box.width + dx, window.innerWidth - EDGE - start.box.left),
-      );
-      const height = Math.max(
-        resizable.minHeight,
-        Math.min(start.box.height + dy, window.innerHeight - EDGE - start.box.top),
-      );
+      const room = (size: number, from: number, window: number) => Math.min(size, window - EDGE - from);
+      const width = Math.max(resizable.minWidth, room(start.box.width + dx, start.box.left, window.innerWidth));
+      const height = Math.max(resizable.minHeight, room(start.box.height + dy, start.box.top, window.innerHeight));
       applyBox(dialog, { ...start.box, width: Math.round(width), height: Math.round(height) });
       return;
     }
@@ -213,14 +221,19 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
   };
   const endDrag = () => {
     const dialog = ref.current;
-    if (drag.current !== null && dialog !== null && modeless) saveBox(key, currentBox(dialog));
+    if (drag.current !== null && dialog !== null && movable) saveBox(key, currentBox(dialog));
     drag.current = null;
   };
+
+  // The title bar's buttons stay buttons: no drag, no double click.
+  const onTitleBar = (e: { target: EventTarget }) => !(e.target instanceof Element && e.target.closest("button"));
 
   return (
     <dialog
       ref={ref}
-      className={"dialog" + (modeless ? " modeless" : "") + (className ? " " + className : "")}
+      className={
+        "dialog" + (movable ? " movable" : "") + (maximized ? " maximized" : "") + (className ? " " + className : "")
+      }
       aria-labelledby={titleId}
       tabIndex={-1}
       // Esc is handled below, after the controls inside had their say.
@@ -232,7 +245,7 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
         e.preventDefault();
         onClose();
       }}
-      onMouseDown={(e) => (pressedBackdrop.current = !modeless && e.target === ref.current)}
+      onMouseDown={(e) => (pressedBackdrop.current = backdropCloses && e.target === ref.current)}
       onClick={(e) => {
         if (pressedBackdrop.current && e.target === ref.current) onClose();
       }}
@@ -240,28 +253,23 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
       <div className="dialog-body">
         <header
           className="dialog-header"
-          onPointerDown={
-            modeless
-              ? (e) => {
-                  // The × button stays a button.
-                  if (!(e.target instanceof Element && e.target.closest("button"))) startDrag(e, "move");
-                }
-              : undefined
-          }
-          onPointerMove={modeless ? moveDrag : undefined}
-          onPointerUp={modeless ? endDrag : undefined}
-          onPointerCancel={modeless ? endDrag : undefined}
+          onPointerDown={movable ? (e) => onTitleBar(e) && startDrag(e, "move") : undefined}
+          onPointerMove={movable ? moveDrag : undefined}
+          onPointerUp={movable ? endDrag : undefined}
+          onPointerCancel={movable ? endDrag : undefined}
+          onDoubleClick={onToggleMaximize ? (e) => onTitleBar(e) && onToggleMaximize() : undefined}
         >
           <h1 id={titleId} className="dialog-title">
             {title}
           </h1>
+          {actions}
           <button className="dialog-close" onClick={onClose} aria-label={strings.close} title={strings.close}>
             ×
           </button>
         </header>
         {children}
       </div>
-      {resizable && (
+      {resizable && !maximized && (
         <div
           className="dialog-grip"
           aria-hidden="true"
@@ -273,9 +281,4 @@ export function Dialog({ title, className, resizable, modeless, focusKey, onClos
       )}
     </dialog>
   );
-}
-
-function currentBox(dialog: HTMLElement): Box {
-  const rect = dialog.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }

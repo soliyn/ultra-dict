@@ -929,24 +929,60 @@ body,
   max-height: calc(100vh - 32px);
 }
 
-/* A modeless dialog floats where it was put (Dialog.tsx sets its box), over
-   the window, which stays usable. */
-.dialog.modeless {
+/* A movable dialog sits where it was put (Dialog.tsx sets its box). */
+.dialog.movable {
   position: fixed;
   inset: auto;
   margin: 0;
-  z-index: 20;
 }
 
-/* Moved by its title bar. */
-.dialog.modeless > .dialog-body > .dialog-header {
-  cursor: move;
+/* Moved by its title bar, unless maximized. */
+.dialog.movable > .dialog-body > .dialog-header {
   touch-action: none;
   user-select: none;
 }
 
-.dialog.modeless .dialog-close {
+.dialog.movable:not(.maximized) > .dialog-body > .dialog-header {
+  cursor: move;
+}
+
+.dialog.movable .dialog-close {
   cursor: default;
+}
+
+/* Title bar buttons before ×: icons the size of its glyph. */
+.dialog-action {
+  display: flex;
+  align-items: center;
+  padding: 4px 6px;
+}
+
+/* Settings docked as a tab: its title and "Open as dialog", then the tree
+   and the page filling the rest. */
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings-tab-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px 20px;
+}
+
+.settings-tab-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
 }
 
 /* The resize grip of a resizable dialog (Dialog.tsx). */

@@ -1,8 +1,8 @@
 // The single main window: the menu bar and toolbar across the top, then the
 // search box and results on the left, the tabs in the middle (tabs.ts: each
 // article tab shows a word's article or the recent lookups), and the active
-// tab's dictionaries on the right. Settings floats over it as a modeless dialog; About
-// opens as a modal one.
+// tab's dictionaries on the right. Settings and About open as modal
+// dialogs; Settings may instead be docked as the last tab.
 
 import { KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -14,7 +14,7 @@ import { useHistoryKeys } from "./HistoryNav";
 import { Menu, MenuBar, SEPARATOR } from "./MenuBar";
 import { RecentView } from "./RecentView";
 import { ResultsList } from "./ResultsList";
-import { SettingsDialog, SettingsPageId, SettingsRequest } from "./SettingsDialog";
+import { SettingsDialog, SettingsPageId, SettingsRequest, SettingsTabView } from "./SettingsDialog";
 import { strings } from "./strings";
 import { TabBar, tabElementId } from "./TabBar";
 import { ArticleTab, activeTab, initialTabs, TabsAction, tabsReducer } from "./tabs";
@@ -43,6 +43,32 @@ const SETTINGS_SHORTCUT = IS_MAC ? "⌘," : "Ctrl+,";
 const NEW_TAB_SHORTCUT = IS_MAC ? "⌘T" : "Ctrl+T";
 
 const panelId = (tabId: number) => `tab-panel-${tabId}`;
+
+/** How Settings opens: docked as a tab, or as a dialog, maximized or not. */
+interface SettingsMode {
+  docked: boolean;
+  maximized: boolean;
+}
+
+const SETTINGS_MODE_KEY = "settings-mode";
+
+function loadSettingsMode(): SettingsMode {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(SETTINGS_MODE_KEY) ?? "null");
+    const mode = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+    return { docked: mode.docked === true, maximized: mode.maximized === true };
+  } catch {
+    return { docked: false, maximized: false };
+  }
+}
+
+function saveSettingsMode(mode: SettingsMode) {
+  try {
+    localStorage.setItem(SETTINGS_MODE_KEY, JSON.stringify(mode));
+  } catch {
+    // Not kept, then.
+  }
+}
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -130,18 +156,41 @@ export default function App() {
   // back to the search box, once the window behind is no longer inert.
   const [dialog, setDialog] = useState<"about" | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
-  // The modeless Settings dialog: open or not, and the latest request to
-  // show it (a new one focuses it while open). It opens on the page last
-  // chosen in this session.
+  // Settings: whether its dialog is open, and the latest request to show it
+  // (a new one shows the page it names). It opens on the page last chosen in
+  // this session, and the way it was last left (`settingsMode`): docked as a
+  // tab, or as a dialog, maximized or not.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({});
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>("dictionaries");
-  const openSettings = useCallback((page?: SettingsPageId) => {
-    if (page !== undefined) setSettingsPage(page);
-    setSettingsRequest({ page });
-    setSettingsOpen(true);
-  }, []);
+  const [settingsMode, setSettingsMode] = useState(loadSettingsMode);
+  useEffect(() => saveSettingsMode(settingsMode), [settingsMode]);
+  const settingsTab = tabs.tabs.find((t) => t.kind === "settings");
+  const settingsDocked = settingsTab !== undefined || settingsMode.docked;
+  const openSettings = useCallback(
+    (page?: SettingsPageId) => {
+      if (page !== undefined) setSettingsPage(page);
+      setSettingsRequest({ page });
+      if (settingsDocked) {
+        setSelectedIndex(null);
+        setOpening(null);
+        dispatchTabs({ type: "showSettings" });
+      } else setSettingsOpen(true);
+    },
+    [settingsDocked],
+  );
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const dockSettings = () => {
+    setSettingsMode((mode) => ({ ...mode, docked: true }));
+    setSettingsOpen(false);
+    dispatchTabs({ type: "showSettings" });
+  };
+  const undockSettings = () => {
+    setSettingsMode((mode) => ({ ...mode, docked: false }));
+    if (settingsTab) dispatchTabs({ type: "close", id: settingsTab.id });
+    setSettingsOpen(true);
+  };
+  const toggleSettingsMaximized = () => setSettingsMode((mode) => ({ ...mode, maximized: !mode.maximized }));
   const hadDialog = useRef(false);
   useEffect(() => {
     const any = dialog !== null || settingsOpen;
@@ -149,10 +198,11 @@ export default function App() {
     hadDialog.current = any;
   }, [dialog, settingsOpen]);
   // The Settings shortcuts, anywhere in the window (the search box and
-  // Settings itself too), unless a modal dialog is open.
-  const modalOpen = dialog !== null;
+  // Settings itself too), unless About is open.
+  const modalOpen = dialog !== null || settingsOpen;
+  const aboutOpen = dialog !== null;
   useEffect(() => {
-    if (modalOpen) return;
+    if (aboutOpen) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const modified = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
       let page: SettingsPageId | undefined;
@@ -164,7 +214,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modalOpen, openSettings]);
+  }, [aboutOpen, openSettings]);
 
   // Opens row `index`. Each opened row is a new history entry, except that
   // stepping through the rows with the arrow keys (`replace`) updates the
@@ -419,12 +469,27 @@ export default function App() {
                 <div
                   key={tab.id}
                   id={panelId(tab.id)}
-                  className={"article-pane tab-panel" + (isActive ? " active" : "")}
+                  className={
+                    (tab.kind === "article" ? "article-pane" : "settings-pane") +
+                    " tab-panel" +
+                    (isActive ? " active" : "")
+                  }
                   role="tabpanel"
                   aria-labelledby={tabElementId(tab.id)}
                   inert={!isActive}
                 >
-                  {tab.kind === "article" ? articleContent(tab) : null}
+                  {tab.kind === "article" ? (
+                    articleContent(tab)
+                  ) : (
+                    <SettingsTabView
+                      libraryVersion={libraryVersion}
+                      onChanged={libraryChanged}
+                      page={settingsPage}
+                      onPageChange={setSettingsPage}
+                      request={settingsRequest}
+                      onUndock={undockSettings}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -438,6 +503,9 @@ export default function App() {
           libraryVersion={libraryVersion}
           onChanged={libraryChanged}
           onClose={closeSettings}
+          maximized={settingsMode.maximized}
+          onToggleMaximize={toggleSettingsMaximized}
+          onDock={dockSettings}
           page={settingsPage}
           onPageChange={setSettingsPage}
           request={settingsRequest}

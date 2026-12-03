@@ -80,6 +80,10 @@ export const strings = {
   toolbarLabel: "Toolbar",
   settings: "Settings",
   settingsHint: (shortcut: string) => `Dictionaries and settings (${shortcut})`,
+  openInMainWindow: "Open in main window",
+  openAsDialog: "Open as dialog",
+  maximize: "Maximize",
+  restore: "Restore",
   // The Settings dialog's tree and search (SettingsDialog.tsx). A
   // page matches a search for its title or any of its keywords.
   searchSettings: "Search settings",
