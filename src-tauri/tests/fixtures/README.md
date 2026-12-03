@@ -1,10 +1,10 @@
 # Test dictionaries
 
-Tiny MDict and DSL dictionaries for the automated Rust tests (see `docs/spec-v1.md`, "Testing"). Each dictionary has its own folder, because companion `.mdd` volumes and loose resource files are found by looking next to the `.mdx`.
+Tiny MDict and DSL dictionaries, and a Lingvo sound archive, for the automated Rust tests (see `docs/spec-v1.md`, "Testing"). Each dictionary has its own folder, because companion `.mdd` volumes and loose resource files are found by looking next to the `.mdx`.
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures` and the sound archive in `crates/lsa/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -133,6 +133,20 @@ All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the c
 
 `make-fixtures` writes both from the `basic.dsl` text. It checks that each decompresses to `basic.dsl`, and that the chunk sizes in `basic.dsl.dz`'s table add up to its deflate stream.
 
+### `lsa/` — `tones.lsa`
+
+A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the `L9SA` index of five sounds, then one mono 16 kHz Ogg Vorbis stream of 18,500 samples, in pages of at least 256 bytes so that it spans several. Each sound is a triangle wave of its own pitch and length, whose period is a whole number of samples:
+
+| Name | Start | Length | Tone | What it covers |
+|---|---|---|---|---|
+| `low.wav` | 0 | 4,000 | 400 Hz | the first record, which has no start and the `00 FF` marker |
+| `Mid.wav` | 4,000 | 6,000 | 800 Hz | a capital letter; a page boundary falls inside it |
+| `empty.wav` | 10,500 | 0 | | a zero-length sound, after 500 silent samples |
+| `high.wav` | 10,500 | 5,000 | 1,600 Hz | a later record with the `00 FF` marker |
+| `last word.wav` | 15,500 | 3,000 | 2,000 Hz | a space in the name; it ends on the stream's last sample |
+
+The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so the archive is byte-for-byte reproducible on one platform but may differ on another compiler. The encoder is used only here; the app decodes with Symphonia.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.
@@ -140,4 +154,4 @@ All but `latin.dsl` hold the same text (`#NAME "Encodings DSL Test"`, then the c
 
 ## Licence
 
-Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed), the WAV samples (computed square wave) and the Speex sounds (computed triangle waves). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is AGPL-3.0-only, like the rest of the repository.
+Everything in this folder was written for this project: the dictionary text, the CSS, the PNG pixels (computed), the WAV samples (computed square wave) the Speex sounds and the sound archive (computed triangle waves). It is released under CC0 1.0 (public domain dedication). The generator in `tools/make-fixtures` is AGPL-3.0-only, like the rest of the repository.

@@ -12,6 +12,9 @@ mdictlib = { version = "=0.2.8", features = ["lzo"] }
 # The Speex fixtures are encoded with the app's own vendored libspeex.
 speex = { path = "../../crates/speex", features = ["encode"] }
 ogg = "0.9"
+# The Vorbis stream of the Lingvo sound archive fixtures. Only here: the app
+# decodes with Symphonia and never ships an encoder.
+vorbis_rs = { version = "0.5.6", default-features = false }
 encoding_rs = "0.8"
 flate2 = "1"
 # The resource archives of the DSL fixtures, written uncompressed.

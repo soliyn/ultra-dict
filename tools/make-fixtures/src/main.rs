@@ -8,14 +8,15 @@
 //! cargo run -- <OUT_DIR>    # write somewhere else (laid out like the repo root)
 //! ```
 //!
-//! It writes two folders: the dictionaries in `src-tauri/tests/fixtures` and
+//! It writes three folders: the dictionaries in `src-tauri/tests/fixtures`,
 //! the Speex streams the `speex` crate's tests decode, in
-//! `crates/speex/tests/fixtures`.
+//! `crates/speex/tests/fixtures`, and the Lingvo sound archive the `lsa`
+//! crate's tests read, in `crates/lsa/tests/fixtures`.
 //!
 //! Output is byte-for-byte deterministic: no timestamps, fixed insertion
-//! order, and no floating point except inside the Speex encoder (so the
-//! `.spx` files are reproducible on one platform, not necessarily across
-//! compilers). After writing (or checking), every dictionary is reopened
+//! order, and no floating point except inside the Speex and Vorbis encoders
+//! (so the `.spx` and `.lsa` files are reproducible on one platform, not
+//! necessarily across compilers). After writing (or checking), every dictionary is reopened
 //! with `mdictlib` and its expected contents are asserted.
 //!
 //! All dictionary text, CSS, the image and the sound are written in this file
@@ -34,6 +35,7 @@ type Files = BTreeMap<&'static str, Vec<u8>>;
 /// Where the two fixture folders sit, relative to the repo root.
 const DICTIONARY_FIXTURES: &str = "src-tauri/tests/fixtures";
 const SPEEX_FIXTURES: &str = "crates/speex/tests/fixtures";
+const LSA_FIXTURES: &str = "crates/lsa/tests/fixtures";
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -95,6 +97,8 @@ fn main() -> ExitCode {
     verify_dsl_resources(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
     verify_icons(&out_dir.join(DICTIONARY_FIXTURES));
+    verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa/tones.lsa"));
+    verify_lsa(&out_dir.join(LSA_FIXTURES).join("tones.lsa"));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -106,7 +110,11 @@ fn main() -> ExitCode {
 /// Every fixture, keyed by its path from the repo root.
 fn build_all() -> BTreeMap<String, Vec<u8>> {
     let mut all = BTreeMap::new();
-    for (root, files) in [(DICTIONARY_FIXTURES, build_dictionaries()), (SPEEX_FIXTURES, build_speex_streams())] {
+    for (root, files) in [
+        (DICTIONARY_FIXTURES, build_dictionaries()),
+        (SPEEX_FIXTURES, build_speex_streams()),
+        (LSA_FIXTURES, build_lsa_streams()),
+    ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
         }
@@ -125,6 +133,7 @@ fn build_dictionaries() -> Files {
     build_damaged(&mut files);
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
+    build_lsa_archive(&mut files);
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);
@@ -829,6 +838,131 @@ fn verify_speex_dictionary(dir: &Path) {
     assert_eq!(mdd_bytes(&mdd, "\\broken.spx"), b"not a Speex stream");
     assert!(mdd_bytes(&mdd, "\\tone.ogg").starts_with(b"OggS"));
     assert!(fs::read(dir.join("speex/loose.spx")).unwrap().starts_with(b"OggS"));
+}
+
+// ---------------------------------------------------------------------------
+// Lingvo sound archives
+// ---------------------------------------------------------------------------
+
+/// The sample rate of the archive fixture's stream.
+const LSA_RATE: u32 = 16000;
+
+/// One sound of the archive fixture.
+struct LsaSound {
+    name: &'static str,
+    /// Whether its record has the `00 FF` marker rather than `FF`.
+    long_marker: bool,
+    start: u32,
+    length: u32,
+    /// The triangle wave's period in samples (16 kHz / period = its pitch).
+    period: u32,
+}
+
+/// The archive fixture's sounds, in index order. Each is a tone of its own
+/// pitch and length. `Mid` and `high` have 500 silent samples between them,
+/// as some real archives put between every pair, and `empty` (zero samples)
+/// sits in that place. The last sound ends on the stream's last sample.
+const LSA_SOUNDS: &[LsaSound] = &[
+    LsaSound { name: "low.wav", long_marker: true, start: 0, length: 4000, period: 40 }, // 400 Hz
+    LsaSound { name: "Mid.wav", long_marker: false, start: 4000, length: 6000, period: 20 }, // 800 Hz
+    LsaSound { name: "empty.wav", long_marker: false, start: 10500, length: 0, period: 1 },
+    LsaSound { name: "high.wav", long_marker: true, start: 10500, length: 5000, period: 10 }, // 1600 Hz
+    LsaSound { name: "last word.wav", long_marker: false, start: 15500, length: 3000, period: 8 }, // 2000 Hz
+];
+
+/// `tones.lsa`, for the `lsa` crate's tests.
+fn build_lsa_streams() -> Files {
+    let mut files = Files::new();
+    files.insert("tones.lsa", lsa_archive());
+    files
+}
+
+/// `lsa/tones.lsa`: the same archive, for the app's tests.
+fn build_lsa_archive(files: &mut Files) {
+    files.insert("lsa/tones.lsa", lsa_archive());
+}
+
+/// A Lingvo sound archive of [`LSA_SOUNDS`]: the `L9SA` signature, the
+/// count, a record per sound, then one mono Ogg Vorbis stream holding them
+/// all, in pages small enough that the stream spans several.
+fn lsa_archive() -> Vec<u8> {
+    let mut out = vec![b'L', 0, b'9', 0, b'S', 0, b'A', 0, 0xFF];
+    out.extend((LSA_SOUNDS.len() as u32).to_le_bytes());
+    for (i, sound) in LSA_SOUNDS.iter().enumerate() {
+        out.extend(sound.name.encode_utf16().chain([0x0D, 0x0A]).flat_map(u16::to_le_bytes));
+        if sound.long_marker {
+            out.push(0x00);
+        }
+        out.push(0xFF);
+        // The first record has no start: it starts at sample 0.
+        if i > 0 {
+            out.extend(sound.start.to_le_bytes());
+            out.push(0xFF);
+        }
+        out.extend(sound.length.to_le_bytes());
+    }
+    out.extend(lsa_stream());
+    out
+}
+
+/// The archive's Ogg Vorbis stream: each sound's tone in its range, silence
+/// between.
+fn lsa_stream() -> Vec<u8> {
+    use std::num::{NonZeroU32, NonZeroU8};
+    use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
+
+    let total = LSA_SOUNDS.iter().map(|s| s.start + s.length).max().unwrap();
+    let mut samples = vec![0f32; total as usize];
+    for sound in LSA_SOUNDS {
+        for i in 0..sound.length {
+            samples[(sound.start + i) as usize] = f32::from(triangle(i, sound.period)) / 32768.0;
+        }
+    }
+    let mut encoder = VorbisEncoderBuilder::new_with_serial(
+        NonZeroU32::new(LSA_RATE).unwrap(),
+        NonZeroU8::new(1).unwrap(),
+        Vec::new(),
+        0x4C53_4121,
+    )
+    .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr { target_quality: 0.3 })
+    .minimum_page_data_size(Some(256))
+    .build()
+    .expect("set up the Vorbis encoder");
+    for block in samples.chunks(1024) {
+        encoder.encode_audio_block([block]).expect("encode Vorbis");
+    }
+    encoder.finish().expect("finish the Vorbis stream")
+}
+
+/// Checks the archive fixture: its index, and that its stream spans several
+/// pages with a page boundary inside `Mid` (the `lsa` crate's test of
+/// decoding across one relies on it).
+fn verify_lsa(path: &Path) {
+    let bytes = fs::read(path).expect("read the archive fixture");
+    assert!(bytes.starts_with(b"L\09\0S\0A\0\xFF"));
+    let index_len: usize = LSA_SOUNDS
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.name.encode_utf16().count() + 2) * 2 + 1 + usize::from(s.long_marker) + if i > 0 { 5 } else { 0 } + 4)
+        .sum();
+    let stream = &bytes[13 + index_len..];
+    assert!(stream.starts_with(b"OggS"), "the stream follows the index");
+
+    let mut reader = ogg::reading::PacketReader::new(std::io::Cursor::new(stream));
+    let mut page_ends = Vec::new();
+    while let Some(packet) = reader.read_packet().expect("read the Ogg stream") {
+        if packet.last_in_page() {
+            page_ends.push(packet.absgp_page());
+        }
+    }
+    let mid = &LSA_SOUNDS[1];
+    assert!(page_ends.len() >= 4, "{page_ends:?}");
+    assert!(
+        page_ends.iter().any(|&end| end > u64::from(mid.start) && end < u64::from(mid.start + mid.length)),
+        "a page ends inside Mid: {page_ends:?}"
+    );
+    let last = LSA_SOUNDS.last().unwrap();
+    assert_eq!(page_ends.last(), Some(&u64::from(last.start + last.length)), "the stream ends with the last sound");
 }
 
 // ---------------------------------------------------------------------------
