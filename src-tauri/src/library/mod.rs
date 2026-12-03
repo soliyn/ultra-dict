@@ -863,7 +863,9 @@ impl Library {
     /// folder. A sound (a bare file name with an audio extension) found in
     /// neither then comes from an enabled, ready sound archive that has it:
     /// the one the dictionary names (DSL `#SOUND_DICTIONARY`), else the
-    /// first in library order. `None` means not found. That includes an unknown or unusable
+    /// first in library order. A sound an archive has but can't decode,
+    /// whether asked of the archive itself or in that fallback, is not
+    /// looked for any further. `None` means not found. That includes an unknown or unusable
     /// dictionary, a resource file that can't be read, junk paths, and paths
     /// that would leave the folder (`..`, absolute paths), which are refused.
     /// Dictionaries routinely reference resources the user's copy lacks, so
@@ -888,7 +890,13 @@ impl Library {
         // A dictionary or resource file that can't be read only means this
         // resource isn't there; the article itself reports unreadable files.
         let reader = self.reader(id, &dict_path).ok();
-        let bundled = reader.as_ref().and_then(|dict| dict.resource(&relative).ok().flatten());
+        let bundled = match reader.as_ref().map(|dict| dict.resource(&relative)) {
+            Some(Ok(bytes)) => bytes,
+            // A sound archive's own sound that won't decode: it is the one
+            // the link means, so nothing else answers for it.
+            Some(Err(_)) if format::is_sound_archive(&dict_path) => return Ok(None),
+            _ => None,
+        };
         let bytes = bundled.or_else(|| {
             let folder = dict_path.parent()?;
             fs::read(resource::loose_file(folder, &segments)?).ok()
@@ -906,7 +914,8 @@ impl Library {
     /// The sound `segments` names, from the enabled, ready sound archives
     /// (other than dictionary `id`) that have it: first the one whose file
     /// name without extension is `named`, in any letter case, then the
-    /// others in library order. Only a bare file name with an audio
+    /// others in library order. The first that has it answers, so a sound
+    /// it can't decode is `None`. Only a bare file name with an audio
     /// extension is looked for. The archives' headwords are their sound
     /// names, so the index picks the candidates and no archive without the
     /// sound is opened.
@@ -941,9 +950,19 @@ impl Library {
             // Stable, so the others keep their library order.
             candidates.sort_by_key(|(_, path)| !is_named(path));
         }
-        Ok(candidates
-            .into_iter()
-            .find_map(|(archive, path)| self.reader(archive, &path).and_then(|dict| dict.resource(name)).ok().flatten()))
+        // The first archive that has the sound answers, even if it won't
+        // decode; one that can't be opened has none.
+        for (archive, path) in candidates {
+            let Ok(dict) = self.reader(archive, &path) else {
+                continue;
+            };
+            match dict.resource(name) {
+                Ok(Some(bytes)) => return Ok(Some(bytes)),
+                Ok(None) => {}
+                Err(_) => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     /// The icon of dictionary `id`: the picture file found beside it when it

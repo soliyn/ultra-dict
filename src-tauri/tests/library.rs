@@ -2667,6 +2667,66 @@ fn a_named_archive_that_is_disabled_or_absent_falls_through_to_list_order() {
     assert_eq!(high_samples(&library, &dsl), Some(5000), "no archive by that name: list order");
 }
 
+/// [`one_sound_archive_named`] with the first audio page damaged, so its
+/// index and stream headers read but its one sound doesn't decode.
+fn damaged_one_sound_archive_named(name: &str) -> Vec<u8> {
+    let mut bytes = one_sound_archive_named(name);
+    let mut page = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+    // Past the header pages, whose granule position is 0.
+    while bytes[page + 6..page + 14] == [0; 8] {
+        let segments = usize::from(bytes[page + 26]);
+        let body: usize = bytes[page + 27..page + 27 + segments].iter().map(|&n| usize::from(n)).sum();
+        page += 27 + segments + body;
+    }
+    let segments = usize::from(bytes[page + 26]);
+    bytes[page + 27 + segments + 10] ^= 0x5A;
+    bytes
+}
+
+#[test]
+fn an_archive_s_own_sound_that_wont_decode_is_not_looked_for_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let damaged = dir.path().join("damaged.lsa");
+    fs::write(&damaged, damaged_one_sound_archive_named("High.wav")).unwrap();
+    // A loose file by the same name beside it, and another archive with it.
+    fs::write(dir.path().join("High.wav"), fs::read(fixture("dsl-sounds/low.wav")).unwrap()).unwrap();
+    let damaged = add_path(&mut library, &damaged);
+    add(&mut library, "lsa/tones.lsa");
+    assert_eq!(damaged.status, Status::Ready);
+    assert_eq!(resource(&library, &damaged, "High.wav"), None);
+}
+
+#[test]
+fn the_first_archive_that_has_a_sound_answers_even_if_it_wont_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add(&mut library, "dsl-sounds/sounds.dsl");
+    let damaged = dir.path().join("damaged.lsa");
+    fs::write(&damaged, damaged_one_sound_archive_named("High.wav")).unwrap();
+    let damaged = add_path(&mut library, &damaged);
+    let tones = add(&mut library, "lsa/tones.lsa");
+    assert_eq!(resource(&library, &dsl, "High.wav"), None, "the damaged archive, listed first");
+
+    library.move_dictionary(tones.id, 0).unwrap();
+    assert_eq!(high_samples(&library, &dsl), Some(5000), "tones.lsa, now first");
+    library.move_dictionary(damaged.id, 0).unwrap();
+    library.set_enabled(damaged.id, false).unwrap();
+    assert_eq!(high_samples(&library, &dsl), Some(5000), "the damaged one disabled");
+}
+
+#[test]
+fn the_named_archive_answers_even_if_its_sound_wont_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let dsl = add(&mut library, "dsl-sounds/named.dsl");
+    add(&mut library, "lsa/tones.lsa");
+    let other = dir.path().join("Other.lsa");
+    fs::write(&other, damaged_one_sound_archive_named("High.wav")).unwrap();
+    add_path(&mut library, &other);
+    assert_eq!(high_samples(&library, &dsl), None, "Other.lsa, named, though listed after tones.lsa");
+}
+
 #[test]
 fn dsl_details_list_the_sound_dictionary_header() {
     let (_dir, mut library) = new_library();
