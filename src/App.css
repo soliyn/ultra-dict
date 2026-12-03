@@ -400,6 +400,143 @@ body,
   cursor: pointer;
 }
 
+/* --- tabs over the middle pane (TabBar.tsx) ---------------------------- */
+
+.tabs-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-bar {
+  display: flex;
+  flex: none;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.tab-new {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: none;
+  border: none;
+  border-right: 1px solid var(--border);
+}
+
+.tab-new:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+}
+
+.tab-new:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Tabs shrink to their minimum, then the list scrolls sideways. */
+.tab-list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: flex;
+  flex: 0 1 180px;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  font-size: 0.9rem;
+  color: var(--fg-muted);
+  border-right: 1px solid var(--border);
+  cursor: default;
+}
+
+.tab:hover {
+  color: var(--fg);
+}
+
+/* The active tab joins the pane under it. */
+.tab.active {
+  margin-bottom: -1px;
+  color: var(--fg);
+  background: var(--bg);
+  box-shadow: inset 0 2px 0 var(--focus);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tab-icon {
+  flex: none;
+}
+
+.tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  flex: none;
+  padding: 0 5px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--fg-muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  visibility: hidden;
+}
+
+.tab.active .tab-close,
+.tab:hover .tab-close {
+  visibility: visible;
+}
+
+.tab-close:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+}
+
+.tabs-notice {
+  margin: 8px 24px 0;
+}
+
+/* Every tab's panel stays laid out (keeping its scroll position and its
+   frames' sizes); only the active one shows. */
+.tab-panels {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.tab-panel {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.tab-panel.active {
+  visibility: visible;
+}
+
 /* --- right sidebar: the open article's dictionaries (ArticleView.tsx) --- */
 
 .article-sidebar {

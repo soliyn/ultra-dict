@@ -171,6 +171,8 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryL
   useEffect(() => {
     const pane = scroller();
     if (!pane || dictionaryList === undefined) return;
+    // (Listed afresh: its tab may just have become the active one.)
+    spy();
     pane.addEventListener("scroll", spy, { passive: true });
     return () => pane.removeEventListener("scroll", spy);
   }, [spy, dictionaryList]);

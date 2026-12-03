@@ -1,21 +1,25 @@
 // The single main window: the menu bar and toolbar across the top, then the
-// search box and results on the left, the article area (or the recent
-// lookups) in the middle, and the open article's dictionaries on the right. Settings floats over it as a modeless dialog; About
+// search box and results on the left, the tabs in the middle (tabs.ts: each
+// article tab shows a word's article or the recent lookups), and the active
+// tab's dictionaries on the right. Settings floats over it as a modeless dialog; About
 // opens as a modal one.
 
-import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
 import { ArticleView } from "./ArticleView";
+import { inDialog } from "./Dialog";
 import { useHistoryKeys } from "./HistoryNav";
 import { Menu, MenuBar, SEPARATOR } from "./MenuBar";
 import { RecentView } from "./RecentView";
 import { ResultsList } from "./ResultsList";
 import { SettingsDialog, SettingsPageId, SettingsRequest } from "./SettingsDialog";
 import { strings } from "./strings";
+import { TabBar, tabElementId } from "./TabBar";
+import { ArticleTab, activeTab, initialTabs, TabsAction, tabsReducer } from "./tabs";
 import { Toolbar } from "./Toolbar";
-import { useHistory } from "./useHistory";
+import { canGoBack, canGoForward, historyCurrent } from "./useHistory";
 import { useSearch } from "./useSearch";
 import "./App.css";
 
@@ -36,6 +40,9 @@ const SETTLE_MS = 1500;
 
 const IS_MAC = /Mac/i.test(navigator.platform);
 const SETTINGS_SHORTCUT = IS_MAC ? "⌘," : "Ctrl+,";
+const NEW_TAB_SHORTCUT = IS_MAC ? "⌘T" : "Ctrl+T";
+
+const panelId = (tabId: number) => `tab-panel-${tabId}`;
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -82,9 +89,13 @@ export default function App() {
   const resultKey = `${libraryVersion}:${query}`;
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // The headword shown is the current entry of the session history. It
-  // outlives the results: typing a new query keeps it shown.
-  const history = useHistory();
+  // The tabs. The headword an article tab shows is the current entry of its
+  // session history. It outlives the results: typing a new query keeps it
+  // shown.
+  const [tabs, dispatchTabs] = useReducer(tabsReducer, undefined, initialTabs);
+  const active = activeTab(tabs);
+  const activeArticle = active.kind === "article" ? active : null;
+  const current = activeArticle && historyCurrent(activeArticle.history);
 
   // Lookups are recorded in the persistent history too (back/forward steps
   // aren't lookups). `recentVersion` is bumped after each, so the recent
@@ -114,9 +125,6 @@ export default function App() {
     setSelectedIndex(null);
     setOpening(null);
   }
-
-  // The recent lookups replace the article while open.
-  const [recentOpen, setRecentOpen] = useState(false);
 
   // The modal dialog open over the window (About). Closing it gives focus
   // back to the search box, once the window behind is no longer inert.
@@ -167,47 +175,82 @@ export default function App() {
     // takes its place as a new entry.
     const stepping = selectedIndex !== null && (opening === null || opening.replace);
     setOpening({ index, replace: replace && stepping, settle: replace });
-    setRecentOpen(false);
   };
 
   // The row's headword may still be loading (arrow keys across a page edge).
   const { item } = results;
-  const { open } = history;
   useEffect(() => {
     if (opening === null) return;
     const headword = item(opening.index);
     if (headword === undefined) return;
     setOpening(null);
-    open(headword, opening.replace);
+    dispatchTabs({ type: "open", word: headword, replace: opening.replace });
     record(headword, opening.settle);
-  }, [item, opening, open, record]);
+  }, [item, opening, record]);
 
-  // Showing a word that isn't the highlighted row's: an entry link, or a
-  // step through the history.
+  // Showing a word that isn't the highlighted row's (an entry link, or a
+  // step through the history), or another tab.
   const leaveResults = () => {
     setSelectedIndex(null);
     setOpening(null);
-    setRecentOpen(false);
   };
   const openEntry = (word: string) => {
     leaveResults();
-    open(word);
+    dispatchTabs({ type: "open", word, replace: false });
     record(word);
   };
+  const tabAction = (action: TabsAction) => {
+    leaveResults();
+    dispatchTabs(action);
+  };
+  const newTab = () => {
+    tabAction({ type: "new" });
+    searchRef.current?.focus();
+  };
+  // Ctrl+T, Ctrl+W and Ctrl+(Shift+)Tab, anywhere but in a dialog.
+  const latestTabKeys = useRef({ newTab, tabAction, activeId: tabs.activeId });
+  useEffect(() => {
+    latestTabKeys.current = { newTab, tabAction, activeId: tabs.activeId };
+  });
+  useEffect(() => {
+    if (modalOpen) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (inDialog(e.target)) return;
+      const keys = latestTabKeys.current;
+      // Ctrl+Tab is Ctrl on macOS too, as in browsers.
+      if (e.key === "Tab" && e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        keys.tabAction({ type: "cycle", step: e.shiftKey ? -1 : 1 });
+        return;
+      }
+      const modified = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+      if (!modified) return;
+      const key = e.key.toLowerCase();
+      if (key === "t") {
+        e.preventDefault();
+        keys.newTab();
+      } else if (key === "w") {
+        e.preventDefault();
+        keys.tabAction({ type: "close", id: keys.activeId });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen]);
   // A "did you mean" suggestion: search for it, and show it.
   const openSuggestion = (word: string) => {
     setQuery(word);
     openEntry(word);
   };
   const goBack = () => {
-    if (!history.canGoBack) return;
+    if (activeArticle === null || !canGoBack(activeArticle.history)) return;
     leaveResults();
-    history.back();
+    dispatchTabs({ type: "back" });
   };
   const goForward = () => {
-    if (!history.canGoForward) return;
+    if (activeArticle === null || !canGoForward(activeArticle.history)) return;
     leaveResults();
-    history.forward();
+    dispatchTabs({ type: "forward" });
   };
 
   useHistoryKeys(goBack, goForward);
@@ -215,9 +258,9 @@ export default function App() {
   // The article shown, in a window of its own.
   const [popOutError, setPopOutError] = useState<string | null>(null);
   const popOut = () => {
-    if (history.current === null) return;
+    if (current === null) return;
     setPopOutError(null);
-    api.popOut(history.current).catch((e) => setPopOutError(strings.popOutFailed(String(e))));
+    api.popOut(current).catch((e) => setPopOutError(strings.popOutFailed(String(e))));
   };
 
   const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -252,7 +295,7 @@ export default function App() {
     { label: strings.menuHelp, items: [{ label: strings.menuAbout, onSelect: () => setDialog("about") }] },
   ];
 
-  const articleOpen = history.current !== null;
+  const articleOpen = current !== null;
   const emptyLibrary = dictionaries !== null && dictionaries.length === 0;
 
   // Indexing progress shows in the status line.
@@ -265,44 +308,56 @@ export default function App() {
         ? strings.matchCount(results.totalCount)
         : " ";
 
-  const current = history.current;
-  let content;
-  if (current === null && emptyLibrary) {
-    content = (
-      <div className="empty-library">
-        <h1 className="empty-library-title">{strings.emptyLibrary}</h1>
-        <p className="placeholder">{strings.emptyLibraryHint}</p>
-        <button className="button" onClick={() => openSettings("files")}>
-          {strings.addDictionaries}
-        </button>
-      </div>
-    );
-  } else if (current === null) {
-    content = <RecentView version={recentVersion} emptyText={strings.noSelection} onOpen={openEntry} />;
-  } else if (recentOpen) {
-    content = <RecentView version={recentVersion} emptyText={strings.noRecentLookups} onOpen={openEntry} />;
-  } else {
-    content = (
+  // What an article tab shows: its word's article, the recent lookups, or,
+  // before its first lookup in an empty library, the way to add some.
+  const articleContent = (tab: ArticleTab) => {
+    const word = historyCurrent(tab.history);
+    const isActive = tab.id === tabs.activeId;
+    if (word === null && emptyLibrary) {
+      return (
+        <div className="empty-library">
+          <h1 className="empty-library-title">{strings.emptyLibrary}</h1>
+          <p className="placeholder">{strings.emptyLibraryHint}</p>
+          <button className="button" onClick={() => openSettings("files")}>
+            {strings.addDictionaries}
+          </button>
+        </div>
+      );
+    }
+    if (word === null) {
+      return <RecentView version={recentVersion} emptyText={strings.noSelection} onOpen={openEntry} />;
+    }
+    if (tab.recentOpen) {
+      return <RecentView version={recentVersion} emptyText={strings.noRecentLookups} onOpen={openEntry} />;
+    }
+    return (
       <ArticleView
-        headword={current}
+        headword={word}
         libraryVersion={libraryVersion}
         onOpenEntry={openEntry}
-        dictionaryList={dictionaryList}
+        // Only the active tab lists its dictionaries.
+        dictionaryList={isActive ? dictionaryList : undefined}
       />
     );
-  }
+  };
+
+  const tabInfos = tabs.tabs.map((tab) =>
+    tab.kind === "settings"
+      ? { id: tab.id, label: strings.settings, settings: true }
+      : { id: tab.id, label: historyCurrent(tab.history) ?? strings.untitled },
+  );
 
   return (
     <div className="app">
       <MenuBar menus={menus} label={strings.menuBarLabel} inactive={modalOpen} />
       <Toolbar
-        canGoBack={history.canGoBack}
-        canGoForward={history.canGoForward}
+        canGoBack={activeArticle !== null && canGoBack(activeArticle.history)}
+        canGoForward={activeArticle !== null && canGoForward(activeArticle.history)}
         onBack={goBack}
         onForward={goForward}
         // With no article open, the recent lookups show in its place.
-        recentShown={recentOpen || !articleOpen}
-        onRecent={() => articleOpen && setRecentOpen((shown) => !shown)}
+        recentShown={activeArticle !== null && (activeArticle.recentOpen || !articleOpen)}
+        onRecent={() => tabAction({ type: "recent" })}
         canPopOut={articleOpen}
         onPopOut={popOut}
         onSettings={() => openSettings()}
@@ -337,16 +392,43 @@ export default function App() {
           />
           <div className="status">{status}</div>
         </aside>
-        <main className="article-pane">
+        <main className="tabs-area">
+          <TabBar
+            tabs={tabInfos}
+            activeId={tabs.activeId}
+            panelId={panelId}
+            onActivate={(id) => tabAction({ type: "activate", id })}
+            onClose={(id) => tabAction({ type: "close", id })}
+            onNew={newTab}
+            newShortcut={NEW_TAB_SHORTCUT}
+          />
           {popOutError !== null && (
-            <div className="notice" role="alert">
+            <div className="notice tabs-notice" role="alert">
               <span>{popOutError}</span>
               <button className="notice-dismiss" onClick={() => setPopOutError(null)} aria-label={strings.dismiss}>
                 ×
               </button>
             </div>
           )}
-          {content}
+          {/* Every tab stays laid out, so it keeps its scroll position and
+              frames; only the active one is visible and reachable. */}
+          <div className="tab-panels">
+            {tabs.tabs.map((tab) => {
+              const isActive = tab.id === tabs.activeId;
+              return (
+                <div
+                  key={tab.id}
+                  id={panelId(tab.id)}
+                  className={"article-pane tab-panel" + (isActive ? " active" : "")}
+                  role="tabpanel"
+                  aria-labelledby={tabElementId(tab.id)}
+                  inert={!isActive}
+                >
+                  {tab.kind === "article" ? articleContent(tab) : null}
+                </div>
+              );
+            })}
+          </div>
         </main>
         {/* Filled by the open article (ArticleView); empty otherwise. */}
         <aside className="article-sidebar" ref={setArticleSidebar} />

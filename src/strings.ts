@@ -43,6 +43,12 @@ export const strings = {
   expandAll: "Expand all",
   collapseAll: "Collapse all",
   articleDictionaries: "Dictionaries with this word",
+  // The tabs over the middle pane (TabBar.tsx).
+  tabsLabel: "Tabs",
+  untitled: "(untitled)",
+  newTab: "New tab",
+  newTabHint: (shortcut: string) => `New tab (${shortcut})`,
+  closeTab: (label: string) => `Close ${label}`,
   redirect: (from: string, to: string) => `${from} → ${to}`,
   back: "Back",
   backHint: (shortcut: string) => `Back to the previous word (${shortcut})`,
