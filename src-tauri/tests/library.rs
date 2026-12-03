@@ -2388,22 +2388,21 @@ fn a_sound_archive_s_details_give_its_sounds_rate_and_channels() {
 
 #[test]
 fn a_sound_archive_s_details_need_only_its_index_and_stream_headers() {
-    // The fixture archive cut where its audio starts: after the Ogg pages
-    // whose granule position is 0, which hold the Vorbis headers.
+    // The fixture archive without its audio: the Ogg pages whose granule
+    // position is 0, which hold the Vorbis headers, then only the last
+    // page, which gives the stream's length.
     let bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
-    let stream = bytes.windows(4).position(|w| w == b"OggS").unwrap();
-    let mut end = stream;
-    while bytes[end..].starts_with(b"OggS") && bytes[end + 6..end + 14] == [0; 8] {
-        let segments = usize::from(bytes[end + 26]);
-        let body: usize = bytes[end + 27..end + 27 + segments].iter().map(|&n| usize::from(n)).sum();
-        end += 27 + segments + body;
-    }
-    assert!(end > stream && end < bytes.len(), "the headers end before the audio");
+    let pages = ogg_pages(&bytes);
+    let headers = pages.iter().take_while(|page| page.granule == 0).last().unwrap();
+    let last = pages.last().unwrap();
+    assert!(pages.len() > 4, "audio pages between");
+    let mut cut = bytes[..headers.end].to_vec();
+    cut.extend(&bytes[last.start..]);
 
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
     let path = dir.path().join("headers.lsa");
-    fs::write(&path, &bytes[..end]).unwrap();
+    fs::write(&path, &cut).unwrap();
     let lsa = add_path(&mut library, &path);
     assert_eq!(lsa.status, Status::Ready);
     let details = library.details(lsa.id).unwrap();
@@ -2411,6 +2410,36 @@ fn a_sound_archive_s_details_need_only_its_index_and_stream_headers() {
     let declared = details.declared.expect("declared details");
     let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(other, [("Sounds", "5"), ("Sample rate", "16000 Hz"), ("Channels", "mono")]);
+}
+
+/// One Ogg page of an archive: where it starts and ends, and its granule
+/// position.
+struct OggPage {
+    start: usize,
+    end: usize,
+    granule: u64,
+}
+
+/// The Ogg pages of `archive`, in order.
+fn ogg_pages(archive: &[u8]) -> Vec<OggPage> {
+    let mut start = archive.windows(4).position(|w| w == b"OggS").unwrap();
+    let mut pages = Vec::new();
+    while archive[start..].starts_with(b"OggS") {
+        let segments = usize::from(archive[start + 26]);
+        let body: usize = archive[start + 27..start + 27 + segments].iter().map(|&n| usize::from(n)).sum();
+        let end = start + 27 + segments + body;
+        let granule = u64::from_le_bytes(archive[start + 6..start + 14].try_into().unwrap());
+        pages.push(OggPage { start, end, granule });
+        start = end;
+    }
+    pages
+}
+
+/// `archive` with a byte of the body of its first page past sample
+/// `sample` changed, so that page fails its checksum.
+fn damage_page_after(archive: &mut [u8], sample: u64) {
+    let page = ogg_pages(archive).into_iter().find(|page| page.granule > sample && page.granule != u64::MAX).unwrap();
+    archive[page.end - 10] ^= 0x5A;
 }
 
 /// The fixture archive with its index replaced by one sound, `pear.wav`,
@@ -2477,10 +2506,10 @@ fn a_missing_sound_archive_can_be_relocated() {
 fn a_sound_that_wont_decode_is_missing_and_its_article_unaffected() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
-    // The stream cut short: the index and the stream's headers are intact,
-    // the first sound decodes, the sounds that need a seek don't.
+    // A page inside `Mid.wav` (samples 4,000 to 10,000) damaged: the index
+    // and the stream's headers are intact, and so are the other sounds.
     let mut bytes = fs::read(fixture("lsa/tones.lsa")).unwrap();
-    bytes.truncate(bytes.len() - 1500);
+    damage_page_after(&mut bytes, 6000);
     let path = dir.path().join("damaged.lsa");
     fs::write(&path, bytes).unwrap();
 
@@ -2489,8 +2518,8 @@ fn a_sound_that_wont_decode_is_missing_and_its_article_unaffected() {
     let entry = &entries(&library, "Mid")[0];
     assert!(entry.contains(r#"href="sound://Mid.wav""#), "{entry}");
     assert_eq!(resource(&library, &lsa, "Mid.wav"), None);
-    assert_eq!(resource(&library, &lsa, "last word.wav"), None);
     assert_eq!(wav_samples(&resource(&library, &lsa, "low.wav").expect("low.wav").bytes), 4000);
+    assert_eq!(wav_samples(&resource(&library, &lsa, "last word.wav").expect("last word.wav").bytes), 3000);
 }
 
 #[test]
@@ -2671,15 +2700,7 @@ fn a_named_archive_that_is_disabled_or_absent_falls_through_to_list_order() {
 /// index and stream headers read but its one sound doesn't decode.
 fn damaged_one_sound_archive_named(name: &str) -> Vec<u8> {
     let mut bytes = one_sound_archive_named(name);
-    let mut page = bytes.windows(4).position(|w| w == b"OggS").unwrap();
-    // Past the header pages, whose granule position is 0.
-    while bytes[page + 6..page + 14] == [0; 8] {
-        let segments = usize::from(bytes[page + 26]);
-        let body: usize = bytes[page + 27..page + 27 + segments].iter().map(|&n| usize::from(n)).sum();
-        page += 27 + segments + body;
-    }
-    let segments = usize::from(bytes[page + 26]);
-    bytes[page + 27 + segments + 10] ^= 0x5A;
+    damage_page_after(&mut bytes, 0);
     bytes
 }
 

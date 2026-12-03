@@ -8,10 +8,15 @@
 mod decode;
 mod header;
 mod index;
+mod ogg;
 
 use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+
+/// The fastest sample rate accepted, so that the 10-minute limit on a sound
+/// bounds its decoded size too.
+pub(crate) const MAX_SAMPLE_RATE: u32 = 192_000;
 
 /// One sound in an archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,18 +34,28 @@ pub struct Entry {
 
 /// An opened archive: its index, read in full.
 pub struct Archive {
-    path: PathBuf,
+    stream: OggStream,
     entries: Vec<Entry>,
-    ogg_start: u64,
+}
+
+/// Where an archive's Ogg stream is: the file, and the byte it starts at.
+pub(crate) struct OggStream {
+    pub path: PathBuf,
+    pub start: u64,
 }
 
 impl Archive {
-    /// Opens the archive at `path` and reads its index.
+    /// Opens the archive at `path` and reads its index. Entries that start
+    /// or end past the stream's last sample, as its last whole page gives
+    /// it, are left out: they could never decode.
     pub fn open(path: &Path) -> Result<Self, Error> {
         let file = File::open(path)?;
         let len = file.metadata()?.len();
-        let index = index::read(file, len)?;
-        Ok(Self { path: path.to_owned(), entries: index.entries, ogg_start: index.ogg_start })
+        let index = index::read(&file, len)?;
+        let total = ogg::total_samples(&file, index.ogg_start, len)?;
+        let mut entries = index.entries;
+        entries.retain(|entry| u64::from(entry.start) + u64::from(entry.length) <= total);
+        Ok(Self { stream: OggStream { path: path.to_owned(), start: index.ogg_start }, entries })
     }
 
     /// Every entry, in file order.
@@ -59,13 +74,13 @@ impl Archive {
     /// samples. Refuses an entry longer than 10 minutes, and fails if the
     /// stream is damaged or ends before the entry does.
     pub fn decode(&self, entry: &Entry) -> Result<Wav, Error> {
-        decode::decode(&self.path, self.ogg_start, entry)
+        decode::decode(&self.stream, entry)
     }
 
     /// The stream's format, read from its first header alone, without
-    /// decoding any audio.
+    /// decoding any audio. A stream faster than 192 kHz is refused.
     pub fn stream(&self) -> Result<Stream, Error> {
-        header::read(&self.path, self.ogg_start)
+        header::read(&self.stream)
     }
 }
 
@@ -87,20 +102,22 @@ pub struct Wav {
 }
 
 impl Wav {
-    /// The audio as a RIFF WAVE file: 16-bit little-endian PCM.
+    /// The audio as a RIFF WAVE file: 16-bit little-endian PCM. A size too
+    /// big for its header field is written as the field's largest value;
+    /// decoded sounds, at most 10 minutes at 192 kHz, never come near.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let block_align = self.channels * 2;
-        // The 10-minute limit keeps every size far below 4 GiB.
-        let data_len = (self.samples.len() * 2) as u32;
-        let mut out = Vec::with_capacity(44 + data_len as usize);
+        let block_align = u16::try_from(u32::from(self.channels) * 2).unwrap_or(u16::MAX);
+        let byte_rate = u32::try_from(u64::from(self.sample_rate) * u64::from(block_align)).unwrap_or(u32::MAX);
+        let data_len = u32::try_from(self.samples.len() as u64 * 2).unwrap_or(u32::MAX);
+        let mut out = Vec::with_capacity(44 + self.samples.len() * 2);
         out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(&data_len.saturating_add(36).to_le_bytes());
         out.extend_from_slice(b"WAVEfmt ");
         out.extend_from_slice(&16u32.to_le_bytes());
         out.extend_from_slice(&1u16.to_le_bytes()); // PCM
         out.extend_from_slice(&self.channels.to_le_bytes());
         out.extend_from_slice(&self.sample_rate.to_le_bytes());
-        out.extend_from_slice(&(self.sample_rate * u32::from(block_align)).to_le_bytes());
+        out.extend_from_slice(&byte_rate.to_le_bytes());
         out.extend_from_slice(&block_align.to_le_bytes());
         out.extend_from_slice(&16u16.to_le_bytes());
         out.extend_from_slice(b"data");
@@ -137,6 +154,11 @@ impl std::error::Error for Error {
             Self::Corrupt(_) => None,
         }
     }
+}
+
+/// A [`Error::Corrupt`] saying `what`.
+pub(crate) fn corrupt(what: impl Into<String>) -> Error {
+    Error::Corrupt(what.into())
 }
 
 impl From<std::io::Error> for Error {

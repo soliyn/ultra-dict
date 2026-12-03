@@ -1,8 +1,9 @@
 //! Reading an archive's index, from archives built byte by byte here. The
-//! audio after the index is only its `OggS` signature: reading the index
-//! never decodes.
+//! audio after the index is the Ogg stream of `tests/fixtures/tones.lsa`,
+//! 18,500 samples long; reading the index never decodes it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use lsa::{Archive, Entry, Error};
 
@@ -68,7 +69,15 @@ fn summary(archive: &Archive) -> Vec<(&str, u32, u32)> {
     archive.entries().iter().map(|e: &Entry| (e.name.as_str(), e.start, e.length)).collect()
 }
 
-const OGG: &[u8] = b"OggS\0\x02rest of the stream";
+/// The fixture's Ogg stream.
+static STREAM: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tones.lsa")).unwrap();
+    let start = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+    bytes[start..].to_vec()
+});
+
+/// The number of samples in [`STREAM`].
+const STREAM_SAMPLES: u32 = 18_500;
 
 #[test]
 fn records_are_read_in_file_order_with_either_marker() {
@@ -80,7 +89,7 @@ fn records_are_read_in_file_order_with_either_marker() {
         record("empty.wav", Marker::Short, Some(680), 0),
         record("café — ünïcode.wav", Marker::Short, Some(680), 7),
     ];
-    let archive = open(&archive(5, &records, OGG)).unwrap();
+    let archive = open(&archive(5, &records, &STREAM)).unwrap();
     assert_eq!(
         summary(&archive),
         [
@@ -100,7 +109,7 @@ fn each_entry_is_known_by_the_byte_offset_of_its_record() {
         record("b.wav", Marker::Short, Some(10), 10),
         record("c.wav", Marker::Long, Some(20), 10),
     ];
-    let archive = open(&archive(3, &records, OGG)).unwrap();
+    let archive = open(&archive(3, &records, &STREAM)).unwrap();
     let offsets: Vec<u64> = archive.entries().iter().map(|e| e.record).collect();
     let first = 13;
     let second = first + records[0].len() as u64;
@@ -112,7 +121,7 @@ fn each_entry_is_known_by_the_byte_offset_of_its_record() {
 
 #[test]
 fn an_empty_archive_has_no_entries() {
-    let archive = open(&archive(0, &[], OGG)).unwrap();
+    let archive = open(&archive(0, &[], &STREAM)).unwrap();
     assert!(archive.entries().is_empty());
 }
 
@@ -132,7 +141,7 @@ fn two_records() -> [Vec<u8>; 2] {
 
 #[test]
 fn a_file_without_the_signature_is_refused() {
-    let mut bytes = archive(2, &two_records(), OGG);
+    let mut bytes = archive(2, &two_records(), &STREAM);
     bytes[2] = b'8';
     assert!(refusal(&bytes).contains("not a Lingvo sound archive"));
     assert!(refusal(b"L\09").contains("not a Lingvo sound archive"), "shorter than the signature");
@@ -155,12 +164,12 @@ fn an_index_without_an_ogg_stream_after_it_is_refused() {
     assert!(refusal(&archive(2, &two_records(), b"Og")).contains("no Ogg stream"));
     assert!(refusal(&archive(2, &two_records(), b"")).contains("no Ogg stream"));
     // One more record declared than written: the stream is read as a record.
-    assert!(open(&archive(3, &two_records(), OGG)).is_err());
+    assert!(open(&archive(3, &two_records(), &STREAM)).is_err());
 }
 
 #[test]
 fn an_absurd_count_is_refused_before_anything_is_allocated() {
-    assert!(refusal(&archive(u32::MAX, &two_records(), OGG)).contains("more than the file can hold"));
+    assert!(refusal(&archive(u32::MAX, &two_records(), &STREAM)).contains("more than the file can hold"));
 }
 
 #[test]
@@ -168,26 +177,26 @@ fn a_record_without_its_markers_is_refused() {
     // "a.wav" CR LF is 14 bytes; the marker follows.
     let mut no_marker = record("a.wav", Marker::Short, None, 10);
     no_marker[14] = 0x01;
-    assert!(refusal(&archive(1, &[no_marker], OGG)).contains("no marker"));
+    assert!(refusal(&archive(1, &[no_marker], &STREAM)).contains("no marker"));
     // The start's own `FF` follows the marker and the start.
     let mut second = record("b.wav", Marker::Short, Some(10), 10);
     second[15 + 4] = 0x00;
     let records = [record("a.wav", Marker::Short, None, 10), second];
-    assert!(refusal(&archive(2, &records, OGG)).contains("no marker"));
+    assert!(refusal(&archive(2, &records, &STREAM)).contains("no marker"));
 }
 
 #[test]
 fn a_name_not_ended_by_a_line_break_is_refused() {
     let mut bytes = record("a.wav", Marker::Short, None, 10);
     bytes[12] = b'x';
-    assert!(refusal(&archive(1, &[bytes], OGG)).contains("line break"));
+    assert!(refusal(&archive(1, &[bytes], &STREAM)).contains("line break"));
 }
 
 #[test]
 fn an_overlong_name_is_refused() {
     let name = "x".repeat(5000);
     let records = [record(&name, Marker::Short, None, 10)];
-    assert!(refusal(&archive(1, &records, OGG)).contains("longer than"));
+    assert!(refusal(&archive(1, &records, &STREAM)).contains("longer than"));
 }
 
 #[test]
@@ -196,5 +205,54 @@ fn a_sound_past_the_last_addressable_sample_is_refused() {
         record("a.wav", Marker::Short, None, 10),
         record("b.wav", Marker::Short, Some(u32::MAX - 5), 10),
     ];
-    assert!(refusal(&archive(2, &records, OGG)).contains("past the last sample"));
+    assert!(refusal(&archive(2, &records, &STREAM)).contains("past the last sample"));
+}
+
+// The stream's length -----------------------------------------------------
+
+#[test]
+fn sounds_past_the_end_of_the_stream_are_left_out() {
+    let records = [
+        record("a.wav", Marker::Short, None, 100),
+        record("to the end.wav", Marker::Short, Some(STREAM_SAMPLES - 50), 50),
+        record("empty at the end.wav", Marker::Short, Some(STREAM_SAMPLES), 0),
+        record("one too many.wav", Marker::Short, Some(STREAM_SAMPLES - 50), 51),
+        record("after the end.wav", Marker::Short, Some(STREAM_SAMPLES + 1), 0),
+        record("far past.wav", Marker::Short, Some(4_000_000_000), 10),
+        record("b.wav", Marker::Short, Some(100), 100),
+    ];
+    let archive = open(&archive(7, &records, &STREAM)).unwrap();
+    assert_eq!(
+        summary(&archive),
+        [
+            ("a.wav", 0, 100),
+            ("to the end.wav", STREAM_SAMPLES - 50, 50),
+            ("empty at the end.wav", STREAM_SAMPLES, 0),
+            ("b.wav", 100, 100),
+        ]
+    );
+    // The ones kept are still found by their records.
+    let b = archive.entries().last().unwrap();
+    assert_eq!(archive.entry_at(b.record), Some(b));
+}
+
+#[test]
+fn the_stream_s_length_is_its_last_whole_page_s() {
+    let records = [record("all.wav", Marker::Short, None, STREAM_SAMPLES), record("start.wav", Marker::Short, Some(0), 10)];
+
+    // The last page cut short: the page before it gives the length.
+    let mut stream = STREAM.clone();
+    let last = stream.windows(4).rposition(|w| w == b"OggS").unwrap();
+    stream.truncate(last + 40);
+    let cut = open(&archive(2, &records, &stream)).unwrap();
+    assert_eq!(summary(&cut), [("start.wav", 0, 10)]);
+
+    // A page whose checksum fails is no page.
+    let mut stream = STREAM.clone();
+    *stream.last_mut().unwrap() ^= 0x5A;
+    let damaged = open(&archive(2, &records, &stream)).unwrap();
+    assert_eq!(summary(&damaged), [("start.wav", 0, 10)]);
+
+    // The whole stream: both.
+    assert_eq!(open(&archive(2, &records, &STREAM)).unwrap().entries().len(), 2);
 }

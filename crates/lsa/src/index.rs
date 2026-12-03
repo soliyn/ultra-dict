@@ -8,7 +8,7 @@
 
 use std::io::{BufReader, Read};
 
-use crate::{Entry, Error};
+use crate::{Entry, Error, corrupt};
 
 /// UTF-16LE `L9SA`, then `FF`.
 const SIGNATURE: [u8; 9] = [b'L', 0, b'9', 0, b'S', 0, b'A', 0, 0xFF];
@@ -20,6 +20,10 @@ const MAX_NAME_UNITS: usize = 1024;
 /// The fewest bytes a record takes: an empty name's CR LF, the marker and
 /// the length.
 const MIN_RECORD_LEN: u64 = 4 + 1 + 4;
+
+/// The most entries room is made for before any is read. The largest real
+/// archives hold about 36,000.
+const MAX_INITIAL_CAPACITY: u32 = 1 << 16;
 
 /// The index of an archive `file_len` bytes long, read from its start.
 pub(crate) struct Index {
@@ -40,7 +44,8 @@ pub(crate) fn read(file: impl Read, file_len: u64) -> Result<Index, Error> {
     if u64::from(count) > file_len.saturating_sub(reader.position) / MIN_RECORD_LEN {
         return Err(corrupt(format!("the index claims {count} sounds, more than the file can hold")));
     }
-    let mut entries = Vec::with_capacity(count as usize);
+    // A huge file can still claim more than memory holds.
+    let mut entries = Vec::with_capacity(count.min(MAX_INITIAL_CAPACITY) as usize);
     for i in 0..count {
         let record = reader.position;
         let name = reader.name()?;
@@ -67,7 +72,7 @@ pub(crate) fn read(file: impl Read, file_len: u64) -> Result<Index, Error> {
     let ogg_start = reader.position;
     let mut capture = [0; 4];
     if reader.bytes(&mut capture).is_err() || &capture != b"OggS" {
-        return Err(corrupt("no Ogg stream follows the index".to_owned()));
+        return Err(corrupt("no Ogg stream follows the index"));
     }
     Ok(Index { entries, ogg_start })
 }
@@ -80,7 +85,7 @@ struct Reader<R> {
 impl<R: Read> Reader<R> {
     fn bytes(&mut self, buf: &mut [u8]) -> Result<(), Error> {
         self.inner.read_exact(buf).map_err(|e| match e.kind() {
-            std::io::ErrorKind::UnexpectedEof => corrupt("the index is cut short".to_owned()),
+            std::io::ErrorKind::UnexpectedEof => corrupt("the index is cut short"),
             _ => Error::Io(e),
         })?;
         self.position += buf.len() as u64;
@@ -116,16 +121,27 @@ impl<R: Read> Reader<R> {
             }
         }
         if self.u16()? != 0x0A {
-            return Err(corrupt("a sound's name is not ended by a line break".to_owned()));
+            return Err(corrupt("a sound's name is not ended by a line break"));
         }
         Ok(String::from_utf16_lossy(&units))
     }
 }
 
 fn not_an_archive() -> Error {
-    corrupt("not a Lingvo sound archive (no L9SA signature)".to_owned())
+    corrupt("not a Lingvo sound archive (no L9SA signature)")
 }
 
-fn corrupt(what: String) -> Error {
-    Error::Corrupt(what)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The count is checked against the file's size, which a huge file
+    /// doesn't bound, so the entries are not all allocated up front.
+    #[test]
+    fn a_huge_count_is_not_allocated_up_front() {
+        let mut bytes = SIGNATURE.to_vec();
+        bytes.extend(u32::MAX.to_le_bytes());
+        let error = read(bytes.as_slice(), u64::MAX).err().expect("cut short");
+        assert!(error.to_string().contains("cut short"), "{error}");
+    }
 }

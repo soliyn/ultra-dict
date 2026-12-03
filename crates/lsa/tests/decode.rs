@@ -205,14 +205,22 @@ fn each_sound_whole_or_corrupt(archive: &Archive) -> Vec<bool> {
         .collect()
 }
 
-/// Seeking needs the stream's last page, so only the sounds decoded from
-/// the stream's start survive a cut.
+/// The sounds past the last whole page are left out of the index; the
+/// others still decode.
 #[test]
-fn a_stream_cut_short_fails_the_sounds_it_must_seek_to() {
+fn a_stream_cut_short_lists_only_the_sounds_before_the_cut() {
     let len = std::fs::read(fixture()).unwrap().len();
+    let names = |archive: &Archive| archive.entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+
+    // Into the last page.
+    let (_dir, archive) = damaged(|bytes| bytes.truncate(len - 100));
+    assert_eq!(names(&archive), ["low.wav", "Mid.wav", "empty.wav", "high.wav"]);
+    assert_eq!(each_sound_whole_or_corrupt(&archive), [true; 4]);
+
+    // Further.
     let (_dir, archive) = damaged(|bytes| bytes.truncate(len - 1500));
-    let decoded = each_sound_whole_or_corrupt(&archive);
-    assert_eq!(decoded, [true, false, true, false, false]);
+    assert_eq!(names(&archive), ["low.wav"]);
+    assert_eq!(each_sound_whole_or_corrupt(&archive), [true]);
 }
 
 #[test]
@@ -279,4 +287,57 @@ fn a_stereo_sound_decodes_to_its_full_length_in_both_channels() {
     assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 16000 * 4, "byte rate");
     assert_eq!(u16::from_le_bytes([bytes[32], bytes[33]]), 4, "block align");
     assert_eq!(bytes.len(), 44 + 3000 * 4);
+}
+
+// Limits ----------------------------------------------------------------------
+
+/// The Ogg page checksum: CRC-32, polynomial 0x04C11DB7, unreflected, over
+/// the page with its checksum field zeroed.
+fn ogg_crc(page: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for &byte in page {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+        }
+    }
+    crc
+}
+
+/// `tones.lsa` with the sample rate in its Vorbis identification header set
+/// to `rate`, the page's checksum fixed to match.
+fn with_sample_rate(rate: u32) -> (tempfile::TempDir, Archive) {
+    damaged(|bytes| {
+        let page = bytes.windows(4).position(|w| w == b"OggS").unwrap();
+        let segments = usize::from(bytes[page + 26]);
+        let body: usize = bytes[page + 27..page + 27 + segments].iter().map(|&n| usize::from(n)).sum();
+        let packet = page + 27 + segments;
+        assert_eq!(&bytes[packet..packet + 7], b"\x01vorbis");
+        bytes[packet + 12..packet + 16].copy_from_slice(&rate.to_le_bytes());
+        bytes[page + 22..page + 26].fill(0);
+        let crc = ogg_crc(&bytes[page..packet + body]);
+        bytes[page + 22..page + 26].copy_from_slice(&crc.to_le_bytes());
+    })
+}
+
+#[test]
+fn a_stream_faster_than_192_khz_is_refused() {
+    let (_dir, archive) = with_sample_rate(192_000);
+    assert_eq!(archive.stream().unwrap().sample_rate, 192_000, "the fastest allowed");
+
+    let (_dir, archive) = with_sample_rate(192_001);
+    let error = archive.stream().unwrap_err().to_string();
+    assert!(error.contains("sample rate"), "{error}");
+    let error = archive.decode(&archive.entries()[0]).unwrap_err().to_string();
+    assert!(error.contains("sample rate"), "{error}");
+}
+
+#[test]
+fn a_wav_too_big_for_its_header_saturates_the_sizes_instead_of_overflowing() {
+    let wav = Wav { sample_rate: u32::MAX, channels: u16::MAX, samples: vec![1, 2] };
+    let bytes = wav.to_bytes();
+    assert_eq!(bytes.len(), 44 + 4);
+    assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), u32::MAX, "byte rate");
+    assert_eq!(u16::from_le_bytes([bytes[32], bytes[33]]), u16::MAX, "block align");
+    assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 4, "data length");
 }

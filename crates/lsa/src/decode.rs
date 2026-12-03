@@ -9,7 +9,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::ops::Range;
 
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
@@ -19,13 +19,14 @@ use symphonia::core::units::Timestamp;
 use symphonia::default::codecs::VorbisDecoder;
 use symphonia::default::formats::OggReader;
 
-use crate::{Entry, Error, Wav};
+use crate::header::check_sample_rate;
+use crate::{Entry, Error, OggStream, Wav, corrupt};
 
 /// The longest sound decoded. Real ones last a second or two.
 const MAX_SECONDS: u64 = 10 * 60;
 
-pub(crate) fn decode(path: &Path, ogg_start: u64, entry: &Entry) -> Result<Wav, Error> {
-    let source = Shifted::new(File::open(path)?, ogg_start)?;
+pub(crate) fn decode(stream: &OggStream, entry: &Entry) -> Result<Wav, Error> {
+    let source = Shifted::new(File::open(&stream.path)?, stream.start)?;
     let stream = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
     let mut reader = OggReader::try_new(stream, FormatOptions::default()).map_err(damaged)?;
     let track = reader.tracks().first().ok_or_else(|| corrupt("the archive's Ogg stream has no track"))?;
@@ -38,6 +39,7 @@ pub(crate) fn decode(path: &Path, ogg_start: u64, entry: &Entry) -> Result<Wav, 
     if sample_rate == 0 || !(1..=2).contains(&channels) {
         return Err(corrupt("the archive's stream is neither mono nor stereo"));
     }
+    check_sample_rate(sample_rate)?;
     if u64::from(entry.length) > MAX_SECONDS * u64::from(sample_rate) {
         return Err(corrupt(format!("sound {:?} is longer than {} minutes", entry.name, MAX_SECONDS / 60)));
     }
@@ -80,7 +82,8 @@ pub(crate) fn decode(path: &Path, ogg_start: u64, entry: &Entry) -> Result<Wav, 
         decoded.copy_to_vec_interleaved(&mut buffer);
         let from = start.saturating_sub(first) as usize;
         let to = (end.min(last) - first) as usize;
-        wav.samples.extend_from_slice(&buffer[from * channels..to * channels]);
+        let frames = frames_of(&buffer, decoded.spec().channels().count(), channels, from..to)?;
+        wav.samples.extend_from_slice(frames);
         if last >= end {
             break;
         }
@@ -143,6 +146,30 @@ fn damaged(error: symphonia::core::errors::Error) -> Error {
     }
 }
 
-fn corrupt(what: impl Into<String>) -> Error {
-    Error::Corrupt(what.into())
+/// Frames `range` of `buffer`, interleaved samples in `buffer_channels`
+/// channels, which must be the stream's `channels`.
+fn frames_of(buffer: &[i16], buffer_channels: usize, channels: usize, range: Range<usize>) -> Result<&[i16], Error> {
+    if buffer_channels != channels {
+        return Err(corrupt(format!(
+            "the archive's stream changes from {channels} to {buffer_channels} channels"
+        )));
+    }
+    buffer
+        .get(range.start * channels..range.end * channels)
+        .ok_or_else(|| corrupt("the archive's stream decoded to fewer samples than it said"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_with_other_channels_than_the_stream_is_an_error() {
+        let stereo = [1, 2, 3, 4, 5, 6];
+        assert_eq!(frames_of(&stereo, 2, 2, 1..3).unwrap(), [3, 4, 5, 6]);
+        let error = frames_of(&stereo, 2, 1, 0..3).unwrap_err().to_string();
+        assert!(error.contains("changes from 1 to 2 channels"), "{error}");
+        assert!(frames_of(&stereo, 1, 2, 0..1).is_err());
+        assert!(frames_of(&stereo, 2, 2, 2..4).is_err(), "past the buffer");
+    }
 }
