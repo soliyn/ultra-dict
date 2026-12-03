@@ -15,6 +15,7 @@
 // items draws a line; the keyboard skips it.
 
 import { KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { inDialog } from "./Dialog";
 
 export interface MenuItem {
   label: string;
@@ -133,6 +134,11 @@ export function MenuBar({ menus, label, inactive }: Props) {
   useEffect(() => {
     if (inactive) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // A modeless dialog's controls have the keyboard while focused.
+      if (inDialog(e.target)) {
+        altAlone.current = false;
+        return;
+      }
       if (e.key === "Alt") {
         if (!e.repeat) altAlone.current = !e.ctrlKey && !e.shiftKey && !e.metaKey;
         if (altAlone.current) setCues(true);

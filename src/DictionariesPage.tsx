@@ -1,4 +1,4 @@
-// The Dictionaries dialog's Dictionaries page: the dictionaries in library
+// The Settings dialog's Dictionaries page: the dictionaries in library
 // order on the left, each with its icon (a filter box above; drag the grip
 // to reorder, the checkbox to turn one on or off; the divider beside it sets
 // its width), and the selected dictionary on the right: its status, "Allow

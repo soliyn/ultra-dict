@@ -532,7 +532,7 @@ body,
   list-style: none;
 }
 
-/* --- Dictionaries dialog pages (LibraryPages.tsx) -------------------- */
+/* --- Settings dialog pages (LibraryPages.tsx) ------------------------ */
 
 .library-header {
   display: flex;
@@ -651,20 +651,31 @@ body,
 }
 
 .settings-dialog {
-  width: min(480px, 80vw);
-}
-
-.settings-empty {
-  margin: 0;
-  padding: 8px 20px 24px;
-}
-
-.dictionaries-dialog {
   width: min(900px, 80vw);
   height: min(700px, 80vh);
   /* A size the user dragged to stays inside a window made smaller since. */
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
+}
+
+/* A modeless dialog floats where it was put (Dialog.tsx sets its box), over
+   the window, which stays usable. */
+.dialog.modeless {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 20;
+}
+
+/* Moved by its title bar. */
+.dialog.modeless > .dialog-body > .dialog-header {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.dialog.modeless .dialog-close {
+  cursor: default;
 }
 
 /* The resize grip of a resizable dialog (Dialog.tsx). */
@@ -694,7 +705,7 @@ body,
   opacity: 1;
 }
 
-/* --- tree and page (DictionariesDialog.tsx, TreeView.tsx) ------------- */
+/* --- tree and page (SettingsDialog.tsx, TreeView.tsx) ---------------- */
 
 .settings-layout {
   flex: 1;

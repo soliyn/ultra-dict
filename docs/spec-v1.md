@@ -62,7 +62,7 @@ ABBYY Lingvo's pronunciation archives (#58), as GoldenDict reads them. The layou
 
 ### Icons
 
-- Every dictionary may have an icon, shown at 16 px in the Dictionaries dialog's list (a neutral book glyph when it has none).
+- Every dictionary may have an icon, shown at 16 px in the dictionary list (Settings > Dictionaries) (a neutral book glyph when it has none).
 - A DSL dictionary's is the file its `#ICON_FILE` names, if that is a picture inside its folder. Otherwise, for every format, it is `x.bmp`, `x.ico`, `x.png` or `x.jpg` beside the `.mdx`, `.dsl`, `.dsl.dz` or `.lsa`.
 - The icon is found when indexing and its path stored on the dictionary's row, so drawing the list never opens a reader; a new icon appears after a reindex. The `dict` scheme serves it at `<base>icon/<dict-id>`.
 

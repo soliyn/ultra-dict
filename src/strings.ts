@@ -64,16 +64,14 @@ export const strings = {
   // Menu labels mark their access key with "&" (MenuBar.tsx).
   menuBarLabel: "Menu",
   menuFile: "&File",
-  menuDictionaries: "&Dictionaries…",
   menuSettings: "&Settings…",
   menuExit: "E&xit",
   menuHelp: "&Help",
   menuAbout: "&About Ultra Dict",
   toolbarLabel: "Toolbar",
   settings: "Settings",
-  noSettings: "No settings yet.",
-  dictionariesHint: (shortcut: string) => `Add and manage dictionaries (${shortcut})`,
-  // The Dictionaries dialog's tree and search (DictionariesDialog.tsx). A
+  settingsHint: (shortcut: string) => `Dictionaries and settings (${shortcut})`,
+  // The Settings dialog's tree and search (SettingsDialog.tsx). A
   // page matches a search for its title or any of its keywords.
   searchSettings: "Search settings",
   noMatchingSettings: "No matching settings",
