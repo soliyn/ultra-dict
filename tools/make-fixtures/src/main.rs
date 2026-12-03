@@ -16,7 +16,9 @@
 //! Output is byte-for-byte deterministic: no timestamps, fixed insertion
 //! order, and no floating point except inside the Speex and Vorbis encoders
 //! (so the `.spx` and `.lsa` files are reproducible on one platform, not
-//! necessarily across compilers). After writing (or checking), every dictionary is reopened
+//! necessarily across compilers; the `.lsa` Vorbis streams do differ, so
+//! `--check` compares an archive by its index and leaves its stream to the
+//! decoding check). After writing (or checking), every dictionary is reopened
 //! with `mdictlib` and its expected contents are asserted.
 //!
 //! All dictionary text, CSS, the image and the sound are written in this file
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         for (rel, bytes) in &files {
             match fs::read(out_dir.join(rel)) {
                 Ok(on_disk) if on_disk == *bytes => {}
+                Ok(on_disk) if rel.ends_with(".lsa") && lsa_matches(&on_disk, bytes) => {}
                 Ok(_) => stale.push(format!("{rel}: differs")),
                 Err(e) => stale.push(format!("{rel}: {e}")),
             }
@@ -98,8 +101,9 @@ fn main() -> ExitCode {
     verify_dsl_annotation(&out_dir.join(DICTIONARY_FIXTURES));
     verify_dsl_sounds(&out_dir.join(DICTIONARY_FIXTURES));
     verify_icons(&out_dir.join(DICTIONARY_FIXTURES));
-    verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa/tones.lsa"));
-    verify_lsa(&out_dir.join(LSA_FIXTURES).join("tones.lsa"));
+    verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa"), "tones.lsa", LSA_SOUNDS);
+    verify_lsa(&out_dir.join(LSA_FIXTURES), "tones.lsa", LSA_SOUNDS);
+    verify_lsa(&out_dir.join(LSA_FIXTURES), "stereo.lsa", LSA_STEREO_SOUNDS);
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -846,51 +850,72 @@ fn verify_speex_dictionary(dir: &Path) {
 // Lingvo sound archives
 // ---------------------------------------------------------------------------
 
-/// The sample rate of the archive fixture's stream.
+/// The sample rate of the archive fixtures' streams.
 const LSA_RATE: u32 = 16000;
 
-/// One sound of the archive fixture.
+/// One sound of an archive fixture.
 struct LsaSound {
     name: &'static str,
     /// Whether its record has the `00 FF` marker rather than `FF`.
     long_marker: bool,
     start: u32,
     length: u32,
-    /// The triangle wave's period in samples (16 kHz / period = its pitch).
-    period: u32,
+    /// The triangle wave's period in samples (16 kHz / period = its pitch),
+    /// one per channel.
+    periods: &'static [u32],
 }
 
-/// The archive fixture's sounds, in index order. Each is a tone of its own
-/// pitch and length. `Mid` and `high` have 500 silent samples between them,
-/// as some real archives put between every pair, and `empty` (zero samples)
-/// sits in that place. The last sound ends on the stream's last sample.
+/// The sounds of `tones.lsa`, mono, in index order. Each is a tone of its
+/// own pitch and length. `Mid` and `high` have 500 silent samples between
+/// them, as some real archives put between every pair, and `empty` (zero
+/// samples) sits in that place. The last sound ends on the stream's last
+/// sample.
 const LSA_SOUNDS: &[LsaSound] = &[
-    LsaSound { name: "low.wav", long_marker: true, start: 0, length: 4000, period: 40 }, // 400 Hz
-    LsaSound { name: "Mid.wav", long_marker: false, start: 4000, length: 6000, period: 20 }, // 800 Hz
-    LsaSound { name: "empty.wav", long_marker: false, start: 10500, length: 0, period: 1 },
-    LsaSound { name: "high.wav", long_marker: true, start: 10500, length: 5000, period: 10 }, // 1600 Hz
-    LsaSound { name: "last word.wav", long_marker: false, start: 15500, length: 3000, period: 8 }, // 2000 Hz
+    LsaSound { name: "low.wav", long_marker: true, start: 0, length: 4000, periods: &[40] }, // 400 Hz
+    LsaSound { name: "Mid.wav", long_marker: false, start: 4000, length: 6000, periods: &[20] }, // 800 Hz
+    LsaSound { name: "empty.wav", long_marker: false, start: 10500, length: 0, periods: &[1] },
+    LsaSound { name: "high.wav", long_marker: true, start: 10500, length: 5000, periods: &[10] }, // 1600 Hz
+    LsaSound { name: "last word.wav", long_marker: false, start: 15500, length: 3000, periods: &[8] }, // 2000 Hz
 ];
 
-/// `tones.lsa`, for the `lsa` crate's tests.
+/// The sounds of `stereo.lsa`: a different tone in each channel.
+const LSA_STEREO_SOUNDS: &[LsaSound] = &[
+    LsaSound { name: "first.wav", long_marker: false, start: 0, length: 4000, periods: &[40, 16] }, // 400 Hz, 1 kHz
+    LsaSound { name: "second.wav", long_marker: false, start: 4000, length: 3000, periods: &[8, 20] }, // 2 kHz, 800 Hz
+];
+
+/// `tones.lsa` and `stereo.lsa`, for the `lsa` crate's tests.
 fn build_lsa_streams() -> Files {
     let mut files = Files::new();
-    files.insert("tones.lsa", lsa_archive());
+    files.insert("tones.lsa", lsa_archive(LSA_SOUNDS));
+    files.insert("stereo.lsa", lsa_archive(LSA_STEREO_SOUNDS));
     files
 }
 
 /// `lsa/tones.lsa`: the same archive, for the app's tests.
 fn build_lsa_archive(files: &mut Files) {
-    files.insert("lsa/tones.lsa", lsa_archive());
+    files.insert("lsa/tones.lsa", lsa_archive(LSA_SOUNDS));
 }
 
-/// A Lingvo sound archive of [`LSA_SOUNDS`]: the `L9SA` signature, the
-/// count, a record per sound, then one mono Ogg Vorbis stream holding them
-/// all, in pages small enough that the stream spans several.
-fn lsa_archive() -> Vec<u8> {
+/// The channel count of an archive of `sounds`.
+fn lsa_channels(sounds: &[LsaSound]) -> usize {
+    sounds[0].periods.len()
+}
+
+/// A Lingvo sound archive of `sounds`: the `L9SA` signature, the count, a
+/// record per sound, then one Ogg Vorbis stream holding them all, in pages
+/// small enough that the stream spans several.
+fn lsa_archive(sounds: &[LsaSound]) -> Vec<u8> {
+    let mut out = lsa_index(sounds);
+    out.extend(lsa_stream(sounds));
+    out
+}
+
+/// The index of an archive of `sounds`: everything before its stream.
+fn lsa_index(sounds: &[LsaSound]) -> Vec<u8> {
     let mut out = vec![b'L', 0, b'9', 0, b'S', 0, b'A', 0, 0xFF];
-    out.extend((LSA_SOUNDS.len() as u32).to_le_bytes());
-    for (i, sound) in LSA_SOUNDS.iter().enumerate() {
+    out.extend((sounds.len() as u32).to_le_bytes());
+    for (i, sound) in sounds.iter().enumerate() {
         out.extend(sound.name.encode_utf16().chain([0x0D, 0x0A]).flat_map(u16::to_le_bytes));
         if sound.long_marker {
             out.push(0x00);
@@ -903,26 +928,28 @@ fn lsa_archive() -> Vec<u8> {
         }
         out.extend(sound.length.to_le_bytes());
     }
-    out.extend(lsa_stream());
     out
 }
 
-/// The archive's Ogg Vorbis stream: each sound's tone in its range, silence
-/// between.
-fn lsa_stream() -> Vec<u8> {
+/// The Ogg Vorbis stream of an archive of `sounds`: each sound's tones in
+/// its range, silence between.
+fn lsa_stream(sounds: &[LsaSound]) -> Vec<u8> {
     use std::num::{NonZeroU32, NonZeroU8};
     use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
-    let total = LSA_SOUNDS.iter().map(|s| s.start + s.length).max().unwrap();
-    let mut samples = vec![0f32; total as usize];
-    for sound in LSA_SOUNDS {
-        for i in 0..sound.length {
-            samples[(sound.start + i) as usize] = f32::from(triangle(i, sound.period)) / 32768.0;
+    let channels = lsa_channels(sounds);
+    let total = sounds.iter().map(|s| s.start + s.length).max().unwrap();
+    let mut planes = vec![vec![0f32; total as usize]; channels];
+    for sound in sounds {
+        for (plane, &period) in planes.iter_mut().zip(sound.periods) {
+            for i in 0..sound.length {
+                plane[(sound.start + i) as usize] = f32::from(triangle(i, period)) / 32768.0;
+            }
         }
     }
     let mut encoder = VorbisEncoderBuilder::new_with_serial(
         NonZeroU32::new(LSA_RATE).unwrap(),
-        NonZeroU8::new(1).unwrap(),
+        NonZeroU8::new(channels as u8).unwrap(),
         Vec::new(),
         0x4C53_4121,
     )
@@ -930,41 +957,85 @@ fn lsa_stream() -> Vec<u8> {
     .minimum_page_data_size(Some(256))
     .build()
     .expect("set up the Vorbis encoder");
-    for block in samples.chunks(1024) {
-        encoder.encode_audio_block([block]).expect("encode Vorbis");
+    for from in (0..total as usize).step_by(1024) {
+        let to = (from + 1024).min(total as usize);
+        let block: Vec<&[f32]> = planes.iter().map(|plane| &plane[from..to]).collect();
+        encoder.encode_audio_block(&block).expect("encode Vorbis");
     }
     encoder.finish().expect("finish the Vorbis stream")
 }
 
-/// Checks the archive fixture: its index, and that its stream spans several
+/// Whether the archive `on_disk` matches the freshly built `fresh`. The
+/// Vorbis encoder computes in floating point, so its stream may differ by a
+/// bit between platforms: the index must be identical byte for byte, and
+/// the stream is left to [`verify_lsa`], which decodes it.
+fn lsa_matches(on_disk: &[u8], fresh: &[u8]) -> bool {
+    let index = |bytes: &[u8]| bytes.windows(4).position(|w| w == b"OggS").map(|end| bytes[..end].to_vec());
+    index(on_disk).is_some() && index(on_disk) == index(fresh)
+}
+
+/// Checks the archive fixtures: that they read as the archives of their
+/// sounds, that each sound decodes (with the `lsa` crate) to its length and
+/// its tone in each channel, and that `tones.lsa`'s stream spans several
 /// pages with a page boundary inside `Mid` (the `lsa` crate's test of
 /// decoding across one relies on it).
-fn verify_lsa(path: &Path) {
-    let bytes = fs::read(path).expect("read the archive fixture");
-    assert!(bytes.starts_with(b"L\09\0S\0A\0\xFF"));
-    let index_len: usize = LSA_SOUNDS
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.name.encode_utf16().count() + 2) * 2 + 1 + usize::from(s.long_marker) + if i > 0 { 5 } else { 0 } + 4)
-        .sum();
-    let stream = &bytes[13 + index_len..];
-    assert!(stream.starts_with(b"OggS"), "the stream follows the index");
-
-    let mut reader = ogg::reading::PacketReader::new(std::io::Cursor::new(stream));
-    let mut page_ends = Vec::new();
-    while let Some(packet) = reader.read_packet().expect("read the Ogg stream") {
-        if packet.last_in_page() {
-            page_ends.push(packet.absgp_page());
+fn verify_lsa(dir: &Path, name: &str, sounds: &[LsaSound]) {
+    let path = dir.join(name);
+    let archive = lsa::Archive::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let entries: Vec<(&str, u32, u32)> =
+        archive.entries().iter().map(|e| (e.name.as_str(), e.start, e.length)).collect();
+    let expected: Vec<(&str, u32, u32)> = sounds.iter().map(|s| (s.name, s.start, s.length)).collect();
+    assert_eq!(entries, expected, "{name}");
+    let channels = lsa_channels(sounds);
+    for (entry, sound) in archive.entries().iter().zip(sounds) {
+        let wav = archive.decode(entry).unwrap_or_else(|e| panic!("{name} {}: {e}", sound.name));
+        assert_eq!((wav.sample_rate, usize::from(wav.channels)), (LSA_RATE, channels), "{name} {}", sound.name);
+        assert_eq!(wav.samples.len(), sound.length as usize * channels, "{name} {}", sound.name);
+        if sound.length == 0 {
+            continue;
+        }
+        for (c, &period) in sound.periods.iter().enumerate() {
+            let samples: Vec<i16> = wav.samples.iter().skip(c).step_by(channels).copied().collect();
+            // Its own pitch is far stronger than any other sound's.
+            let own = tone_power(&samples, period);
+            for other in sounds.iter().flat_map(|s| s.periods).filter(|&&p| p != period && p > 1) {
+                assert!(own > 10.0 * tone_power(&samples, *other), "{name} {} channel {c}", sound.name);
+            }
         }
     }
-    let mid = &LSA_SOUNDS[1];
-    assert!(page_ends.len() >= 4, "{page_ends:?}");
-    assert!(
-        page_ends.iter().any(|&end| end > u64::from(mid.start) && end < u64::from(mid.start + mid.length)),
-        "a page ends inside Mid: {page_ends:?}"
-    );
-    let last = LSA_SOUNDS.last().unwrap();
-    assert_eq!(page_ends.last(), Some(&u64::from(last.start + last.length)), "the stream ends with the last sound");
+
+    if name == "tones.lsa" {
+        let bytes = fs::read(&path).expect("read the archive fixture");
+        let stream = &bytes[lsa_index(sounds).len()..];
+        let mut reader = ogg::reading::PacketReader::new(std::io::Cursor::new(stream));
+        let mut page_ends = Vec::new();
+        while let Some(packet) = reader.read_packet().expect("read the Ogg stream") {
+            if packet.last_in_page() {
+                page_ends.push(packet.absgp_page());
+            }
+        }
+        let mid = &sounds[1];
+        assert!(page_ends.len() >= 4, "{page_ends:?}");
+        assert!(
+            page_ends.iter().any(|&end| end > u64::from(mid.start) && end < u64::from(mid.start + mid.length)),
+            "a page ends inside Mid: {page_ends:?}"
+        );
+        let last = sounds.last().unwrap();
+        assert_eq!(page_ends.last(), Some(&u64::from(last.start + last.length)), "the stream ends with the last sound");
+    }
+}
+
+/// The power of `samples` at the pitch of a wave of `period` samples
+/// (Goertzel).
+fn tone_power(samples: &[i16], period: u32) -> f64 {
+    let coeff = 2.0 * (2.0 * std::f64::consts::PI / f64::from(period)).cos();
+    let (mut s1, mut s2) = (0.0, 0.0);
+    for &x in samples {
+        let s0 = f64::from(x) + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    s1 * s1 + s2 * s2 - coeff * s1 * s2
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,15 +1394,17 @@ fn build_dsl_resources(files: &mut Files) {
     files.insert("dsl-resources/foldered.dsl.dz.files/sounds/cat.wav", sound);
 }
 
-/// A zip archive of `entries`, uncompressed and dated 1980-01-01, so that
-/// it is byte-for-byte reproducible.
+/// A zip archive of `entries`, uncompressed, dated 1980-01-01 and marked as
+/// made on Unix, so that it is byte-for-byte the same on every platform.
 fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::default())
-        .unix_permissions(0o644);
+        .unix_permissions(0o644)
+        // Otherwise the host's: DOS on Windows, Unix elsewhere.
+        .system(zip::System::Unix);
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in entries {
         zip.start_file(*name, options).expect("start zip entry");

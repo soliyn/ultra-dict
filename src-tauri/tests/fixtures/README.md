@@ -12,7 +12,7 @@ cargo run              # rewrite every fixture in this folder
 cargo run -- --check   # exit non-zero if a committed fixture differs from a fresh build
 ```
 
-Output is byte-for-byte deterministic. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL ones by decoding their text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
+Output is byte-for-byte deterministic, except the Vorbis streams of the sound archives (see `lsa/`), which `--check` compares by their index and what they decode to. Both modes then reopen every fixture and check the contents listed below: the MDict ones with `mdictlib`, the DSL ones by decoding their text independently of the app's reader. To change a fixture, edit `tools/make-fixtures/src/main.rs` and rerun.
 
 `.gitattributes` marks this folder `-text`, so git never rewrites line endings here (that would break `--check`).
 
@@ -107,7 +107,7 @@ Three cards in UTF-16LE. Its header names its icon, `#ICON_FILE "markup-icon.png
 
 Two one-card dictionaries whose `cat` card shows `cat.png`, and plays `sounds/cat.wav` and `missing.wav` (which neither has):
 
-- `zipped.dsl` keeps its resources in the archive `zipped.dsl.files.zip` (entries stored uncompressed and dated 1980-01-01, so the file is reproducible).
+- `zipped.dsl` keeps its resources in the archive `zipped.dsl.files.zip` (entries stored uncompressed, dated 1980-01-01 and marked as made on Unix, so the file is the same on every platform).
 - `foldered.dsl.dz` (dictzip) keeps them in the folder `foldered.dsl.dz.files/`.
 
 The picture is a 4×4 PNG and the sound the same square wave as `basic/`'s `hello.wav`. `make-fixtures` checks the archive's entries and the folder's sound.
@@ -152,7 +152,7 @@ A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the 
 | `high.wav` | 10,500 | 5,000 | 1,600 Hz | a later record with the `00 FF` marker |
 | `last word.wav` | 15,500 | 3,000 | 2,000 Hz | a space in the name; it ends on the stream's last sample |
 
-The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so the archive is byte-for-byte reproducible on one platform but may differ on another compiler. The encoder is used only here; the app decodes with Symphonia.
+The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that each sound decodes (with the `lsa` crate) to its length and pitch, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so its stream differs between platforms (Windows and Linux builds do). `--check` therefore requires the index to match a fresh build byte for byte, and accepts any stream that decodes to the sounds above. The encoder is used only here; the app decodes with Symphonia.
 
 ### Not covered
 
