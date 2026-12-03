@@ -1,0 +1,130 @@
+# Lingvo `.lsa` sound archives
+
+Research note for adding ABBYY Lingvo sound archives (`.lsa`, also `.dat`) as a format. Sources are GoldenDict's and goldendict-ng's source code, pinned to the commits below, the decoder crates' own repositories, and measurements on real archives. There is no published specification. Everything below about the layout is what GoldenDict reads, confirmed against real files.
+
+Pinned sources:
+
+- GoldenDict: [`goldendict/goldendict@b4f3fcd`](https://github.com/goldendict/goldendict/tree/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6), abbreviated `GD` below.
+- goldendict-ng: [`xiaoyifang/goldendict-ng@26565fe`](https://github.com/xiaoyifang/goldendict-ng/tree/26565fef0f373afdda91b546992b0b1a81be0cd8) (branch `staged`, 2026-12-02), abbreviated `NG` below.
+- lewton: [`RustAudio/lewton@bb2955b`](https://github.com/RustAudio/lewton/tree/bb2955b717094b40260902cf2f8dd9c5ea62a84a).
+- Symphonia: [`pdeljanov/Symphonia@512451e`](https://github.com/pdeljanov/Symphonia/tree/512451e5b6bd9ed3d558b2876bd18106c5e48ac8) (release 0.6.1 is current).
+- libvorbis: [`xiph/vorbis@1b75110`](https://github.com/xiph/vorbis/tree/1b75110b5a2754ba1931d82dd83cb822b266a21d).
+
+GoldenDict is GPL-3.0-or-later ([GD `lsa.cc` L1-2](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L1-L2)). This note describes the format so we can write our own reader; it is not code to copy.
+
+## 1. Byte layout
+
+All integers are little-endian `u32`. GoldenDict reads them in host order, with a "XXX handle big-endian machines here!" comment ([GD L582-583](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L582-L583)).
+
+| Offset | Size | Content |
+|---|---|---|
+| 0 | 9 | Signature `4C 00 39 00 53 00 41 00 FF`, i.e. UTF-16LE `"L9SA"` then `0xFF`. A file without it is skipped ([GD L546-553](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L546-L553)). |
+| 9 | 4 | Entry count ([GD L583](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L583)). |
+| 13 | … | `count` entry records, back to back. The first starts at byte 13: the reader recognises it by `f.tell() == 13` ([GD L102](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L102)). |
+| after last entry | to EOF | One Ogg Vorbis physical stream. Its offset is wherever the last record ends; GoldenDict checks that it starts with `OggS` ([GD L608-617](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L608-L617)). |
+
+There is no table of contents, no length field for the index, and no offset of the audio: the reader must walk every record to find where the Ogg data starts.
+
+**Entry record** ([GD `Entry::Entry`, L100-154](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L100-L154)):
+
+1. **Name:** UTF-16LE code units with **no length prefix**, terminated by CR LF (`0D 00 0A 00`). The reader reads units until one is `0x000D`, then requires the next to be `0x000A`. The name includes the extension (`.wav` in every archive seen). It is decoded from UTF-16LE to UTF-8 ([L152-153](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L152-L153)).
+2. **Marker:** either `FF`, or `00 FF`. GoldenDict accepts both after any name ([L125-134](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L125-L134)).
+3. **Offset**, every entry except the first: `u32` start position **in PCM samples** (per channel) within the decoded Ogg stream, followed by an `FF` byte ([L137-145](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L137-L145)). The first entry has no offset field and starts at sample 0 ([L146-147](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L146-L147)).
+4. **Length:** `u32` length **in PCM samples** ([L149-150](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L149-L150)).
+
+So the first record is `name CR LF [00] FF len` and every later one is `name CR LF [00] FF off FF len`. goldendict-ng reads the format identically ([NG `Entry::Entry` L94-148](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/lsa.cc#L94-L148), [`parseLsaEntries` L431-477](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/lsa.cc#L431-L477)).
+
+Offsets and lengths are `u32` sample counts, so an archive can address at most 2^32 samples, about 27 hours at 44.1 kHz.
+
+### Checked against real archives
+
+Measured with a script that follows the rules above, on a real English sound archive (about 138 MB) and, as a second check, four other archives (about 86, 51, 46 and 8 MB):
+
+- **English archive:** the header gives **35,666 entries**. Walking them ends exactly at byte **1,283,911**, where the first `OggS` is. The first record (at byte 13) is `"10.wav"`, then `00 FF`, then length 55,077. The next ones are `"100.wav"` at sample 55,077 (length 66,331) and `"1000.wav"` at 121,408 (length 52,654). The last four are `zoologist.wav`, `zoology.wav`, `zorbing.wav` and `zorro.wav`, the last at sample 1,733,677,491 with length 40,416.
+- **The entries tile the stream exactly.** In the English archive every entry starts where the previous one ends (35,665 of 35,665 gaps are 0), and the last ends at sample 1,733,717,907, which is exactly the final granule position of the Ogg stream. The stream is one logical bitstream (one serial number, one BOS and one EOS page, 32,382 pages): mono, 48 kHz, nominal 32 kbit/s, block sizes 512/4096, about 10 hours in all, about 1 s per entry. The 86, 51 and 8 MB archives behave the same way (zero gaps, last end = final granule, mono, 44.1 kHz).
+- **Marker variants.** In those four archives only the first record has `00 FF`; all later ones have `FF`. The 46 MB archive, an older-style one (mono, 11,025 Hz, both block sizes 512), has `FF` on the first record as well.
+- **Gaps between entries.** In the 46 MB archive every entry starts exactly **500 samples** after the previous one ends, and the final granule is the last end + 500. Decoding shows those gaps are silence, so the length excludes the padding. It also has **one zero-length entry**, and its names are not in code-point order (the other archives' are).
+- **Names.** All end in `.wav`, all lowercase; no two differ only by case. Some contain spaces (3,825 in the English archive, e.g. multi-word phrases), and a few contain non-ASCII characters (`é`, an em dash). Apostrophes appear to be dropped (`youre`). Of the English archive's names, 14,758 are bare numbers (`10.wav`, `13720.wav`), the rest words; numeric names are presumably sound ids that some Lingvo dictionary's `[s]` tags refer to (not verified).
+- **Sample alignment.** Decoding the whole start of the 46 MB archive and averaging the signal energy around every entry boundary shows silence through the 500-sample gap before each start and right after each end, with speech beginning within about 50 samples of the recorded start. Sample 0 of the offsets is therefore the first decoded PCM sample of the stream (granule 0), with no extra delay to correct for.
+
+## 2. How an entry maps to audio
+
+**One continuous Ogg Vorbis stream; entries are sample ranges in its decoded PCM.** They are not separate files: an entry has no Ogg headers or byte range of its own, and an entry can start or end in the middle of an Ogg page or packet. To play one, decode the stream from (or seek to) the entry's start sample and take `length` samples.
+
+How GoldenDict does it ([GD `getResource` L401-499](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L401-L499); [NG `loadLsaSound` L479-556](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/lsa.cc#L479-L556) is the same code moved into a function):
+
+1. Look up the name in its index and re-read that entry record from the archive.
+2. Open the Ogg data with libvorbisfile's `ov_open_callbacks` through `ShiftedVorbis`, callbacks that add the Ogg start offset to every `SEEK_SET` and subtract it from `tell`, so vorbisfile sees a file that starts at `OggS` ([GD L325-378](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L325-L378)). The archive is reopened for every sound.
+3. `ov_pcm_seek(&vf, samplesOffset)`, which is sample-accurate ([GD L431](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L431); see section 4).
+4. Write a 44-byte PCM WAV header: 16-bit, with `channels` and `rate` taken from the stream's `vorbis_info` ([GD L381-399, L448-466](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L448-L466)).
+5. Fill the data with `ov_read(..., bigendian 0, word 2, signed 1, ...)` until the buffer is full ([L470-494](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L470-L494)).
+
+The output is a WAV served as the resource. Edge cases in that code:
+
+- **The buffer is `samplesLength * 2` bytes whatever the channel count** ([GD L448](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L448)). That is right for mono, which every archive we have is, but a stereo archive would be cut to half its length. We should size by `samples × channels × 2`.
+- **Read errors:** if `ov_read` returns ≤ 0 before the buffer is full, the rest is zero-filled (silence) and a warning logged, not an error ([L478-483](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L478-L483)).
+- **Zero-length entries** give a header-only WAV (`dataLength` 0); the decode loop doesn't run. Nothing rejects them.
+- **Padding/silence:** nothing trims it. Where an archive puts silence between entries (the 500-sample gaps above), it lies outside the entry's range, so the entry plays without it. Where entries abut, playback is exactly the recorded range.
+- **The end of the stream:** the last entry ends exactly at the final granule, so a decoder must honour the end-of-stream granule trim to produce exactly `length` samples (Symphonia 0.6.1 did, see section 4).
+- **Failures** to open, seek or read stream info throw, so the resource fails ([L428-441](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L428-L441)).
+
+## 3. How GoldenDict links archives to dictionaries
+
+### The archive as a dictionary
+
+- **Found by the ordinary dictionary folder scan.** `*.lsa` and `*.dat` are among the dictionary name filters ([GD `loaddictionaries.cc` L63](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/loaddictionaries.cc#L63)), and each candidate is passed to `Lsa::makeDictionaries` ([L150-155](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/loaddictionaries.cc#L150-L155)), which accepts a file only if it ends in `.dat` or `.lsa` (case-insensitive) and has the signature ([GD `lsa.cc` L534-553](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L534-L553)). The same in NG ([`loaddictionaries.cc` L70](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/loaddictionaries.cc#L70), [`lsa.cc` L566-581](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/lsa.cc#L566-L581)).
+- **Every entry name is a headword:** the name minus a `.wav` extension (case-insensitive) is indexed, pointing at the entry record's byte offset ([GD L79-86, L591-606](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L591-L606)). Its name in the UI is the file name without its extension ([L192-200](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L192-L200)), and its icon is a same-named image file or a speaker icon ([L501-519](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L501-L519)).
+- **Its article** for a word is a table of play links (`gdau://<archive-id>/<name>`), exact case-folded matches first ([GD `getArticle` L216-322](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L216-L322)). Looking up "zoology" therefore shows a pronunciation row from the archive among the other dictionaries' articles.
+- **Its resources** are its sounds, by name ([`getResource`](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L401-L413)).
+
+### Name matching
+
+- **Extension:** only `.wav` is stripped from the requested name, case-sensitively in GD ([L406-408](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/lsa.cc#L404-L408)) and case-insensitively in NG ([L398](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/lsa.cc#L398)). A request for `x.ogg` or `x.mp3` doesn't find entry `x.wav`; a request for bare `x` does.
+- **Case:** insensitive. `findArticles` looks the name up in the index under GoldenDict's full folding, then `antialias` keeps only the hits that equal the request after Unicode normalisation and simple case folding ([GD `btreeidx.cc` L86-126](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/btreeidx.cc#L86-L126), [L912-938](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/btreeidx.cc#L912-L938)). Diacritics, punctuation and spaces must match (`getResource` uses the default `ignoreDiacritics = false`, [`btreeidx.hh` L89](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/btreeidx.hh#L89)). If several entries match, the first in the chain is used.
+- The DSL side trims surrounding whitespace from the `[s]` text but keeps its case ([GD `dsl.cc` L884](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/dsl.cc#L884), [`filetype.cc` `simplifyString` L24-47](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/filetype.cc#L24-L47)).
+
+### How a DSL `[s]x.wav[/s]` reaches an archive
+
+**GoldenDict (original): archives are shared by every dictionary, searched in dictionary order.** When rendering `[s]`, the DSL reader checks whether the file exists in its own resources: the `.files` folders, the folder beside the dictionary, or the `.files.zip`. If it does, the link is `gdau://<dsl-id>/x.wav`. If not, it is `gdau://search/x.wav`, with the `#SOUND_DICTIONARY` header's value as the URL fragment if the dictionary has one ([GD `dsl.cc` L882-912](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/dsl.cc#L882-L912); the header is parsed in [`dsl_details.cc` L971](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/dsl_details.cc#L971)). A click on a `search` link asks the dictionaries of the current group (all dictionaries if there are no groups): first the one whose name equals the fragment exactly, then every other dictionary in order, calling `getResource(name)` on each and stopping at the first that returns data ([GD `articleview.cc` L1293-1390](https://github.com/goldendict/goldendict/blob/b4f3fcdc4861975ec49ae2bb894f907c072fc8f6/articleview.cc#L1293-L1390)). An `.lsa` is just one of those dictionaries, so any archive anywhere in the dictionary paths can answer any dictionary's `[s]`. An archive is named in `#SOUND_DICTIONARY` by its file name without the extension.
+
+**goldendict-ng: own resources first, then the named sound dictionary, then an `.lsa` beside the DSL, then sound folders.** The `[s]` link always points at the DSL itself, `gdau://<dsl-id>/x.wav` (with the `#SOUND_DICTIONARY` fragment) ([NG `dsl.cc` L811-830](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L811-L830)). `DslResourceRequest::run` then tries, in order ([NG `dsl.cc` L1591-1710](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L1591-L1710)):
+
+1. The file beside the dictionary or in its `.files` folders, then its `.files.zip` ([L1617-1648](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L1617-L1648)).
+2. The `#SOUND_DICTIONARY` dictionary (from the fragment, or from the header), matched by name **case-insensitively** and only among sound folders and `.lsa` archives ([L1653-1663](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L1653-L1663); [`globalbroadcaster.cc` L237-260](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/common/globalbroadcaster.cc#L237-L260)).
+3. **The first `*.lsa` in the DSL's own folder**, if it was loaded as a dictionary and isn't muted in the dictionary bar ([L1665-1687](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L1665-L1687)). An archive placed beside a DSL is thereby tied to it.
+4. Every enabled **sound folder** dictionary, in order ([L1689-1704](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/dsl.cc#L1689-L1704)).
+
+Unlike GoldenDict, NG no longer searches every dictionary for a DSL sound. An archive elsewhere in the dictionary paths serves a DSL only through `#SOUND_DICTIONARY`, unless it sits in the DSL's folder.
+
+**Sound folders (NG only).** NG's separate "sound dirs" setting (`Config::SoundDirs`, [NG `sounddir.cc` L664](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/sounddir.cc#L664)) indexes loose sound files and, recursively, the entries of every `.lsa` inside each folder ([`addLsaArchives` L611-660](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/sounddir.cc#L611-L660), called at [L775](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/sounddir.cc#L775)). Its comment draws the distinction that matters for us: "universal" archives, whose entries are named after real words, are useful there, while "archives which name their sounds with internal ids are paired with a specific DSL dictionary and must stay beside it" ([L611-614](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/sounddir.cc#L611-L614)). A sound folder strips any sound extension from a requested name before looking it up, so it is extension-insensitive ([L470-491](https://github.com/xiaoyifang/goldendict-ng/blob/26565fef0f373afdda91b546992b0b1a81be0cd8/src/dict/sounddir.cc#L470-L491)). GoldenDict's original sound folders don't read `.lsa` files.
+
+## 4. Vorbis decoders usable from Rust
+
+| | lewton | Symphonia (`symphonia-format-ogg` + `symphonia-codec-vorbis`) | vendored libogg + libvorbis(file) via `cc` |
+|---|---|---|---|
+| Licence | MIT OR Apache-2.0 ([Cargo.toml L9](https://github.com/RustAudio/lewton/blob/bb2955b717094b40260902cf2f8dd9c5ea62a84a/Cargo.toml#L9)). Uses the `ogg` crate, BSD-3-Clause ([README](https://github.com/RustAudio/lewton/blob/bb2955b717094b40260902cf2f8dd9c5ea62a84a/README.md)). | MPL-2.0 ([Cargo.toml L31](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/Cargo.toml#L31)), already in our `about.toml` accepted list. | BSD-3-Clause, both repos ([xiph/vorbis](https://github.com/xiph/vorbis), [xiph/ogg](https://github.com/xiph/ogg)); the notice must ship, as with libspeex. |
+| Maintenance | Last commit 2023-03-02, latest release 0.10.2. Open issues include finer seeking ([#16](https://github.com/RustAudio/lewton/issues/16), [#94](https://github.com/RustAudio/lewton/issues/94)), CPU/memory blow-up on crafted input ([#41](https://github.com/RustAudio/lewton/issues/41), [#34](https://github.com/RustAudio/lewton/issues/34)) and the final packet not being truncated in short single-page files ([#106](https://github.com/RustAudio/lewton/issues/106)). | Active: release 0.6.1 on 2026-08-13, commits up to 2026-12-01. Vorbis is rated "Excellent", Ogg "Great", both gapless ([README L84, L113](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/README.md#L84)). MSRV 1.85 ([Cargo.toml L29](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/Cargo.toml#L29)). | The reference implementation. Latest releases libvorbis 1.3.7 (2020) and libogg 1.3.6 (2025); both repos still get commits. Mature, slow-moving, like Speex. |
+| Seeking | **Page granularity only:** `seek_absgp_pg` "Seeks to the specified absolute granule position, with a page granularity", landing at or before it ([`inside_ogg.rs` L300-313](https://github.com/RustAudio/lewton/blob/bb2955b717094b40260902cf2f8dd9c5ea62a84a/src/inside_ogg.rs#L300-L313)). We would decode forward from the page and count samples ourselves using `get_last_absgp`. | **Sample-accurate with trimming by the caller.** `SeekMode::Accurate` lands on a packet at or before the target ([`formats/mod.rs` L108-119](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/symphonia-core/src/formats/mod.rs#L108-L119)); the Ogg reader bisects by page, then steps back a random-access period ([`demuxer.rs` L163-302](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/symphonia-format-ogg/src/demuxer.rs#L163-L302)). The caller discards decoded samples up to `required_ts`, counting from the `pts` of the first packet that yields audio (the first packet after a reset yields none). | **Sample-accurate in the library:** `ov_pcm_seek` "Seeks to the offset specified (in pcm samples)… you can immediately call ov_read() and get data from the newly seeked to position" ([doc](https://github.com/xiph/vorbis/blob/1b75110b5a2754ba1931d82dd83cb822b266a21d/doc/vorbisfile/ov_pcm_seek.html)); `ov_pcm_seek_page` is the faster page-granular one ([doc](https://github.com/xiph/vorbis/blob/1b75110b5a2754ba1931d82dd83cb822b266a21d/doc/vorbisfile/ov_pcm_seek_page.html)). This is what GoldenDict uses. |
+| Known gaps | Floor 0 is implemented ([`audio.rs` L105-200](https://github.com/RustAudio/lewton/blob/bb2955b717094b40260902cf2f8dd9c5ea62a84a/src/audio.rs#L109-L160)); see the issues above. No unsafe code ([README L28](https://github.com/RustAudio/lewton/blob/bb2955b717094b40260902cf2f8dd9c5ea62a84a/README.md#L28)). Not tested on the archives. | Floor 0 is implemented ([`floor.rs` L125](https://github.com/pdeljanov/Symphonia/blob/512451e5b6bd9ed3d558b2876bd18106c5e48ac8/symphonia-codec-vorbis/src/floor.rs#L125)). Open crafted-input issues: huge codebook allocation ([#630](https://github.com/pdeljanov/Symphonia/issues/630)), a `lookup1_values` panic ([#622](https://github.com/pdeljanov/Symphonia/issues/622)). **0.5.5's Ogg seek was wrong on these archives** (below). | C: a second vendored C library and its build, unsafe FFI. libvorbis has had memory-safety CVEs in the past; we would track its releases. |
+
+Symphonia's demuxer needs to see a stream starting at `OggS`. Like GoldenDict's `ShiftedVorbis`, we wrap the archive file in a `MediaSource` whose `Seek` adds the Ogg start offset, with `byte_len` = file size − offset. It needs `byte_len` to bisect.
+
+### Tested on the real archives
+
+A throwaway probe (outside the repo) decoded the English and 46 MB archives with Symphonia, comparing a seek-and-decode against a straight decode from the start of the stream:
+
+- **Symphonia 0.6.1:** after `seek(Accurate, ts)` and trimming as described above, the 5,000 samples from each of nine targets (entry starts and arbitrary positions, both archives) were **bit-identical** to the straight decode. The track's `num_frames` equalled the final granule (1,733,717,907). Decoding the last entry stopped at EOF after exactly its 40,416 samples. A whole process (open, seek near the end of the 138 MB archive, decode one entry) took about 0.15 s.
+- **Symphonia 0.5.5** (the previous release): the same accurate seek, to sample 121,408 of the English archive, returned audio from about sample 82,068, about 0.85 s early, while labelling the packets with timestamps after the target. Straight decoding was correct in both versions (identical output). So 0.6.x is required.
+
+## Recommendation
+
+**Use Symphonia 0.6.x (`ogg` + `vorbis` features only), with a seek wrapper over the archive.** It is pure Rust, MPL-2.0 (already accepted), actively maintained, and it seeks sample-exactly on real archives. lewton would need our own sample counting on top of page seeks, and it is unmaintained with open robustness issues. Vendoring libvorbis would mirror `crates/speex` and is the reference decoder, but it adds a second C library and FFI for no gain over Symphonia. Its one advantage, sample-accurate seeking built in, Symphonia now matches. Pin `>=0.6.1`; 0.5.x seeks to the wrong place in these archives.
+
+For our adapter, from the above:
+
+- Parse the index by walking the records; accept `FF` or `00 FF` after each name; check that `OggS` follows the last record; bound the count and name lengths, since the format has none.
+- Size the PCM by `samples × channels`, not samples alone.
+- Treat zero-length entries as empty sounds.
+- Serve each entry as `audio/wav`, as GoldenDict does and as we already do for Speex.
+- Match names case-insensitively with `.wav` stripped (and probably any sound extension, as NG's sound folders do).
+- Decide on linking: in NG, an archive beside a DSL serves it; in GoldenDict, any archive serves any dictionary in order.

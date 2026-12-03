@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use super::{stem, Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+use super::{stem, Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, escape_html};
 
 pub(super) struct Dsl;
 
@@ -38,7 +38,11 @@ impl Format for Dsl {
         let dsl = dsl::Dictionary::open(path).map_err(convert_error)?;
         let header = dsl.header();
         // By their header names, as MDict's other properties are.
-        let languages = [("INDEX_LANGUAGE", &header.index_language), ("CONTENTS_LANGUAGE", &header.contents_language)];
+        let declared = [
+            ("INDEX_LANGUAGE", &header.index_language),
+            ("CONTENTS_LANGUAGE", &header.contents_language),
+            ("SOUND_DICTIONARY", &header.sound_dictionary),
+        ];
         let metadata = Metadata {
             title: display_title(header.name.as_deref(), path),
             // Read from the annotation each time: see `description`.
@@ -46,7 +50,7 @@ impl Format for Dsl {
             details: FileDetails {
                 format: if dsl.is_compressed() { "DSL (dictzip)" } else { "DSL" }.to_owned(),
                 encoding: Some(dsl.encoding().to_owned()),
-                other: languages
+                other: declared
                     .into_iter()
                     .filter_map(|(name, value)| Some((name.to_owned(), value.clone()?)))
                     .collect(),
@@ -130,6 +134,11 @@ impl Dictionary for DslDictionary {
         .into_iter()
         .flatten()
         .collect()
+    }
+
+    /// `#SOUND_DICTIONARY`.
+    fn sound_archive(&self) -> Option<&str> {
+        self.dsl.header().sound_dictionary.as_deref()
     }
 
     fn headword_count(&self) -> u64 {
@@ -254,20 +263,6 @@ impl<T> Fresh<T> {
     }
 }
 
-fn escape_html(text: &str) -> String {
-    let mut html = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => html.push_str("&amp;"),
-            '<' => html.push_str("&lt;"),
-            '>' => html.push_str("&gt;"),
-            '"' => html.push_str("&quot;"),
-            '\'' => html.push_str("&#39;"),
-            _ => html.push(ch),
-        }
-    }
-    html
-}
 
 fn convert_error(error: dsl::Error) -> FormatError {
     match error {

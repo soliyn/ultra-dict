@@ -8,6 +8,7 @@
 //! Adding a format means writing its module and listing it in [`FORMATS`].
 
 mod dsl;
+mod lsa;
 mod mdict;
 
 use std::fmt;
@@ -31,6 +32,13 @@ pub trait Format: Sync {
     /// files keep the default.
     fn is_companion(&self, name: &str) -> bool {
         let _ = name;
+        false
+    }
+
+    /// Whether this format's dictionaries are sound archives, whose
+    /// resources other dictionaries' missing sounds fall back to (see
+    /// [`is_sound_archive`]). Other formats keep the default.
+    fn is_sound_archive(&self) -> bool {
         false
     }
 
@@ -65,6 +73,13 @@ pub trait Dictionary: Send + Sync {
     /// the default.
     fn companion_files(&self) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    /// The sound archive this dictionary names as the one its sounds are
+    /// in, by the archive's file name without extension (DSL
+    /// `#SOUND_DICTIONARY`). Formats that can't name one keep the default.
+    fn sound_archive(&self) -> Option<&str> {
+        None
     }
 
     /// Number of headwords [`Dictionary::headwords`] will yield, for
@@ -102,7 +117,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -117,6 +132,26 @@ pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
 pub fn is_dictionary_file(path: &Path) -> bool {
     let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
     format_for(path).is_some_and(|format| !format.is_companion(&name))
+}
+
+/// Whether `path` (by file-name suffix) is a sound archive: a dictionary
+/// whose resources are sounds, found by name in any letter case and with
+/// any [audio extension](without_audio_extension), which other
+/// dictionaries' missing sounds fall back to.
+pub fn is_sound_archive(path: &Path) -> bool {
+    format_for(path).is_some_and(|format| format.is_sound_archive())
+}
+
+/// Extensions a sound's name may have, in any letter case.
+const AUDIO_EXTENSIONS: &[&str] = &["wav", "ogg", "mp3", "spx"];
+
+/// `name` without an audio extension (`.wav`, `.ogg`, `.mp3` or `.spx`, in
+/// any letter case), or `name` itself if it has none.
+pub fn without_audio_extension(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && AUDIO_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)) => stem,
+        _ => name,
+    }
 }
 
 /// `files` (dictionary files found together, e.g. by a folder scan) less
@@ -135,7 +170,7 @@ pub fn without_uncompressed_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
 const ICON_EXTENSIONS: &[&str] = &["bmp", "ico", "png", "jpg"];
 
 /// The icon beside the dictionary file at `path`: a picture of the same
-/// name, `x.mdx`, `x.dsl` or `x.dsl.dz` having `x.bmp`, `x.ico`, `x.png` or
+/// name, `x.mdx`, `x.dsl`, `x.dsl.dz` or `x.lsa` having `x.bmp`, `x.ico`, `x.png` or
 /// `x.jpg`, the first that exists.
 pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
     let stem = stem(path.file_name()?.to_str()?)?;
@@ -304,6 +339,22 @@ impl std::error::Error for FormatError {
             _ => None,
         }
     }
+}
+
+/// `text` escaped for HTML text and attribute values.
+pub(crate) fn escape_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\'' => html.push_str("&#39;"),
+            _ => html.push(ch),
+        }
+    }
+    html
 }
 
 /// Builds a display title from a format's raw title: HTML stripped,

@@ -41,6 +41,7 @@ jobs:
             src-tauri
             crates/speex
             crates/dsl
+            crates/lsa
 
       - run: bun install --frozen-lockfile
       # Type-checks the frontend, and writes the dist/ the Rust build embeds.
@@ -65,6 +66,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test (dsl)
         working-directory: crates/dsl
+        run: cargo test
+
+      - name: Clippy (lsa)
+        working-directory: crates/lsa
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (lsa)
+        working-directory: crates/lsa
         run: cargo test
 
   # Generated files that must match their sources.

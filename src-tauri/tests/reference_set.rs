@@ -7,10 +7,12 @@
 //! Every dictionary file found (recursively) is opened through the format
 //! layer, all headwords are enumerated, the first and last entries are
 //! fetched, and one resource referenced by the first few articles is looked
-//! up. Use it to accept a replacement reader against the manual reference set.
+//! up; a sound archive's last sound is decoded instead. Use it to accept a
+//! replacement reader against the manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
-//! found (MDict, DSL) through the library.
+//! found (MDict, DSL, Lingvo sound archive) through the library, and for a
+//! sound archive, decoding its last sound.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -48,12 +50,14 @@ fn check(path: &Path) -> Result<String, String> {
     let mut count = 0u64;
     let mut first = None;
     let mut last = None;
+    let mut last_text = String::new();
     for headword in dict.headwords() {
         let headword = headword.map_err(|e| format!("headword {count}: {e}"))?;
         if first.is_none() {
             first = Some(headword.locator);
         }
         last = Some(headword.locator);
+        last_text = headword.text;
         count += 1;
     }
     // Some formats only estimate the count (`Dictionary::headword_count`).
@@ -62,11 +66,24 @@ fn check(path: &Path) -> Result<String, String> {
     for locator in [first, last].into_iter().flatten() {
         sampled.push(dict.entry(locator).map_err(|e| format!("entry: {e}"))?);
     }
-    let resource = sample_resource(dict.as_ref(), &sampled)?;
+    let resource = if format::is_sound_archive(path) {
+        last_sound(dict.as_ref(), &last_text)?
+    } else {
+        sample_resource(dict.as_ref(), &sampled)?
+    };
     Ok(format!(
         "{:?} | {count} headwords ({declared} declared) | resource {resource}",
         dict.metadata().title
     ))
+}
+
+/// Decodes a sound archive's last sound, named `name`, which seeks to the
+/// end of its stream.
+fn last_sound(dict: &dyn Dictionary, name: &str) -> Result<String, String> {
+    let started = Instant::now();
+    let wav = dict.resource(name).map_err(|e| format!("sound {name:?}: {e}"))?;
+    let wav = wav.ok_or_else(|| format!("sound {name:?} not found"))?;
+    Ok(format!("last sound {name:?} decoded to {} bytes in {:.1?}", wav.len(), started.elapsed()))
 }
 
 /// Looks up the first `src="…"` / `href="….css"` reference found in the
@@ -117,8 +134,9 @@ fn indexing_benchmark() {
     let dir = std::env::var_os("ULTRA_DICT_REFERENCE_DIR").expect("set ULTRA_DICT_REFERENCE_DIR");
     let mut files = Vec::new();
     collect(Path::new(&dir), &mut files);
-    // The largest file of each format, by the format's name ("MDict 2.0" and
-    // "DSL (dictzip)" are "MDict" and "DSL").
+    // The largest file of each format, by the format's name ("MDict 2.0",
+    // "DSL (dictzip)" and "Lingvo sound archive" are "MDict", "DSL" and
+    // "Lingvo").
     let mut largest: std::collections::BTreeMap<String, (u64, PathBuf)> = Default::default();
     for path in files {
         let Ok(dict) = format::open(&path) else { continue };
@@ -168,6 +186,20 @@ fn benchmark(kind: &str, largest: &Path) {
         page.total_count,
         searched.elapsed()
     );
+    if format::is_sound_archive(largest) {
+        // The last sound: the seek that crosses the most of the stream.
+        let dict = format::open(largest).unwrap();
+        let name = dict.headwords().last().unwrap().unwrap().text;
+        let decoded = Instant::now();
+        let sound = library.resource(id, &format!("{name}.wav")).unwrap().expect("the last sound");
+        println!(
+            "decoded the last sound {name:?} to {} bytes ({}) in {:.1?}",
+            sound.bytes.len(),
+            sound.content_type,
+            decoded.elapsed()
+        );
+        assert_eq!(sound.content_type, "audio/wav");
+    }
     // "Did you mean" scans the most candidates on a query that matches
     // nothing but shares a one-letter prefix with very many headwords.
     for query in ["recieve", "acommodate", "sxyzzy"] {

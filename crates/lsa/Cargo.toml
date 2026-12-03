@@ -1,0 +1,15 @@
+[package]
+name = "lsa"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Reads ABBYY Lingvo sound archives (.lsa) and decodes their sounds to WAV"
+license = "AGPL-3.0-only"
+
+[dependencies]
+# Ogg Vorbis decoding. 0.5.x seeks to the wrong place in these archives
+# (docs/research/lsa-format.md), hence 0.6.1 at least.
+symphonia = { version = "0.6.1", default-features = false, features = ["ogg", "vorbis"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -39,7 +39,13 @@ pub(super) fn loose_file(folder: &Path, segments: &[&str]) -> Option<PathBuf> {
 /// webview can use: Ogg Speex, which no webview plays, becomes WAV. Only
 /// Ogg extensions are tried, so other resources cost nothing; anything that
 /// doesn't decode is served as it is.
+///
+/// A WAV file is served as one whatever `path` says, because a sound
+/// archive serves its sounds as WAV under any audio extension, or none.
 pub(super) fn playable(path: &str, bytes: Vec<u8>) -> Resource {
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE" {
+        return Resource { bytes, content_type: "audio/wav" };
+    }
     let content_type = content_type(path);
     if content_type.starts_with("audio/ogg")
         && let Some(wav) = speex::decode(&bytes)

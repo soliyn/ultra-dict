@@ -860,7 +860,12 @@ impl Library {
     ///
     /// The dictionary's own resource files (MDict `.mdd` volumes, in volume
     /// order) are searched first, then loose files in the dictionary's
-    /// folder. `None` means not found. That includes an unknown or unusable
+    /// folder. A sound (a bare file name with an audio extension) found in
+    /// neither then comes from an enabled, ready sound archive that has it:
+    /// the one the dictionary names (DSL `#SOUND_DICTIONARY`), else the
+    /// first in library order. A sound an archive has but can't decode,
+    /// whether asked of the archive itself or in that fallback, is not
+    /// looked for any further. `None` means not found. That includes an unknown or unusable
     /// dictionary, a resource file that can't be read, junk paths, and paths
     /// that would leave the folder (`..`, absolute paths), which are refused.
     /// Dictionaries routinely reference resources the user's copy lacks, so
@@ -884,16 +889,80 @@ impl Library {
 
         // A dictionary or resource file that can't be read only means this
         // resource isn't there; the article itself reports unreadable files.
-        let bundled = self
-            .reader(id, &dict_path)
-            .and_then(|dict| dict.resource(&relative))
-            .ok()
-            .flatten();
+        let reader = self.reader(id, &dict_path).ok();
+        let bundled = match reader.as_ref().map(|dict| dict.resource(&relative)) {
+            Some(Ok(bytes)) => bytes,
+            // A sound archive's own sound that won't decode: it is the one
+            // the link means, so nothing else answers for it.
+            Some(Err(_)) if format::is_sound_archive(&dict_path) => return Ok(None),
+            _ => None,
+        };
         let bytes = bundled.or_else(|| {
             let folder = dict_path.parent()?;
             fs::read(resource::loose_file(folder, &segments)?).ok()
         });
+        let bytes = match bytes {
+            Some(bytes) => Some(bytes),
+            None => {
+                let named = reader.as_ref().and_then(|dict| dict.sound_archive());
+                self.archived_sound(id, named, &segments)?
+            }
+        };
         Ok(bytes.map(|bytes| resource::playable(&relative, bytes)))
+    }
+
+    /// The sound `segments` names, from the enabled, ready sound archives
+    /// (other than dictionary `id`) that have it: first the one whose file
+    /// name without extension is `named`, in any letter case, then the
+    /// others in library order. The first that has it answers, so a sound
+    /// it can't decode is `None`. Only a bare file name with an audio
+    /// extension is looked for. The archives' headwords are their sound
+    /// names, so the index picks the candidates and no archive without the
+    /// sound is opened.
+    fn archived_sound(&self, id: DictionaryId, named: Option<&str>, segments: &[&str]) -> Result<Option<Vec<u8>>, LibraryError> {
+        let [name] = segments else {
+            return Ok(None);
+        };
+        let stem = format::without_audio_extension(name);
+        if stem.len() == name.len() {
+            return Ok(None);
+        }
+        let candidates: Vec<(i64, String)> = self
+            .db
+            .prepare_cached(
+                "SELECT d.id, d.path FROM dictionaries d
+                 WHERE d.enabled AND d.status = 'ready' AND d.id <> ?2
+                   AND EXISTS (SELECT 1 FROM headwords h WHERE h.folded = ?1 AND h.dictionary_id = d.id)
+                 ORDER BY d.position",
+            )?
+            .query_map(rusqlite::params![fold(stem), id.0], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut candidates: Vec<(DictionaryId, PathBuf)> = candidates
+            .into_iter()
+            .map(|(archive, path)| (DictionaryId(archive), PathBuf::from(path)))
+            .filter(|(_, path)| format::is_sound_archive(path))
+            .collect();
+        if let Some(named) = named.map(str::to_lowercase) {
+            let is_named = |path: &Path| {
+                let stem = path.file_stem().and_then(|stem| stem.to_str());
+                stem.is_some_and(|stem| stem.to_lowercase() == named)
+            };
+            // Stable, so the others keep their library order.
+            candidates.sort_by_key(|(_, path)| !is_named(path));
+        }
+        // The first archive that has the sound answers, even if it won't
+        // decode; one that can't be opened has none.
+        for (archive, path) in candidates {
+            let Ok(dict) = self.reader(archive, &path) else {
+                continue;
+            };
+            match dict.resource(name) {
+                Ok(Some(bytes)) => return Ok(Some(bytes)),
+                Ok(None) => {}
+                Err(_) => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     /// The icon of dictionary `id`: the picture file found beside it when it

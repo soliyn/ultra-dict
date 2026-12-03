@@ -319,6 +319,129 @@ fn dictionary_files_are_recognised_by_their_file_name_suffix() {
 }
 
 #[test]
+fn sound_archives_are_recognised_by_their_file_name_suffix() {
+    for name in ["a.lsa", "A.LSA", "En Sounds.Lsa"] {
+        assert!(format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+    // GoldenDict's other suffix for them is too generic to claim.
+    for name in ["a.dat", "lsa", ".lsa", "a.lsa.bak"] {
+        assert!(!format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_sound_archive_is_titled_by_its_file_name() {
+    let dict = open("lsa/tones.lsa");
+    assert_eq!(dict.metadata().title, "tones");
+    assert_eq!(dict.metadata().description, None);
+    assert_eq!(dict.metadata().details.format, "Lingvo sound archive");
+    assert_eq!(dict.companion_files(), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_sound_archives_headwords_are_its_sound_names_without_extension_in_file_order() {
+    let dict = open("lsa/tones.lsa");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["low", "Mid", "empty", "high", "last word"]);
+    assert_eq!(dict.headword_count(), 5);
+}
+
+#[test]
+fn sound_archive_locators_are_distinct_and_survive_persistence() {
+    let dict = open("lsa/tones.lsa");
+    let words = headwords(dict.as_ref());
+    let mut raw: Vec<u64> = words.iter().map(|h| h.locator.to_raw()).collect();
+    raw.sort();
+    raw.dedup();
+    assert_eq!(raw.len(), words.len(), "one locator per sound");
+
+    let mid = words.iter().find(|h| h.text == "Mid").unwrap();
+    let reopened = open("lsa/tones.lsa");
+    let restored = EntryLocator::from_raw(mid.locator.to_raw());
+    assert!(reopened.entry(restored).unwrap().contains("sound://Mid.wav"));
+}
+
+#[test]
+fn a_sound_archive_entry_is_its_name_and_a_play_link_under_a_stylesheet() {
+    let dict = open("lsa/tones.lsa");
+    let entry = &entries_for(dict.as_ref(), "last word")[0];
+    assert!(entry.starts_with("<style>") && entry.contains("prefers-color-scheme: dark"), "{entry}");
+    assert!(
+        entry.ends_with(concat!(
+            r#"</style><div class="lsa-sound">"#,
+            r#"<a class="lsa-play" href="sound://last word.wav" title="last word.wav">🔊</a> "#,
+            r#"<span class="lsa-name">last word</span></div>"#,
+        )),
+        "{entry}"
+    );
+}
+
+#[test]
+fn a_sound_archive_locator_that_is_no_record_is_an_error() {
+    let dict = open("lsa/tones.lsa");
+    let first = headwords(dict.as_ref())[0].locator.to_raw();
+    for raw in [0, first + 1, u64::MAX] {
+        let result = dict.entry(EntryLocator::from_raw(raw));
+        assert!(matches!(result, Err(FormatError::NoSuchEntry(_))), "{raw}: {result:?}");
+    }
+}
+
+/// The number of samples in a 16-bit mono WAV, checking it is one.
+fn wav_samples(bytes: &[u8]) -> usize {
+    assert!(bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE", "a WAV");
+    assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1, "mono");
+    (bytes.len() - 44) / 2
+}
+
+#[test]
+fn a_sound_archives_resources_are_its_sounds_as_wav_in_any_case_or_audio_extension() {
+    let dict = open("lsa/tones.lsa");
+    let mid = dict.resource("Mid.wav").unwrap().expect("Mid.wav");
+    assert_eq!(wav_samples(&mid), 6000);
+    for path in ["mid.wav", "MID", "Mid.ogg", "mid.MP3", "mid.spx", "/Mid.wav"] {
+        assert_eq!(dict.resource(path).unwrap().as_ref(), Some(&mid), "{path}");
+    }
+    assert_eq!(wav_samples(&dict.resource("last word.wav").unwrap().unwrap()), 3000);
+    assert_eq!(wav_samples(&dict.resource("empty.wav").unwrap().unwrap()), 0);
+    for path in ["nope.wav", "Mid.png", "Mid.wav.wav", "sub/Mid.wav", ""] {
+        assert_eq!(dict.resource(path).unwrap(), None, "{path}");
+    }
+}
+
+#[test]
+fn a_damaged_sound_archive_is_an_error_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = std::fs::read(fixture("lsa/tones.lsa")).unwrap();
+    for (name, damaged) in [
+        ("cut.lsa", bytes[..40].to_vec()),
+        ("signature.lsa", [b"X".as_slice(), &bytes[1..]].concat()),
+        ("stream.lsa", {
+            let mut b = bytes.clone();
+            let middle = b.len() / 2;
+            b[middle..].iter_mut().for_each(|x| *x = !*x);
+            b
+        }),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, damaged).unwrap();
+        let outcome = format::open(&path).and_then(|dict| {
+            let words = dict.headwords().collect::<Result<Vec<_>, _>>()?;
+            for word in &words {
+                dict.entry(word.locator)?;
+            }
+            let sounds: Vec<_> = words.iter().map(|w| dict.resource(&format!("{}.wav", w.text))).collect();
+            Ok(sounds.iter().filter(|s| matches!(s, Ok(Some(_)))).count())
+        });
+        match name {
+            // The index is intact: the sounds whose pages are damaged are
+            // missing or errors, never a panic.
+            "stream.lsa" => assert!(!matches!(outcome, Ok(5)), "{name}: {outcome:?}"),
+            _ => assert!(matches!(outcome, Err(FormatError::Corrupt(_))), "{name}: {outcome:?}"),
+        }
+    }
+}
+
+#[test]
 fn unknown_suffix_is_unsupported() {
     let err = format::open(&fixture("loose-css/loose.css")).err().unwrap();
     assert!(matches!(err, FormatError::Unsupported(_)), "{err:?}");
