@@ -11,7 +11,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, without_audio_extension};
+use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, escape_html, without_audio_extension};
+
+/// The format's name, also given as an archive's declared format.
+const FORMAT_NAME: &str = "Lingvo sound archive";
 
 /// The entry stylesheet, light by default, dark when the system asks.
 const STYLESHEET: &str = "\
@@ -27,7 +30,7 @@ pub(super) struct Lsa;
 
 impl Format for Lsa {
     fn name(&self) -> &'static str {
-        "Lingvo sound archive"
+        FORMAT_NAME
     }
 
     fn suffixes(&self) -> &'static [&'static str] {
@@ -56,7 +59,7 @@ impl Format for Lsa {
             title: display_title(None, path),
             description: None,
             details: FileDetails {
-                format: "Lingvo sound archive".to_owned(),
+                format: FORMAT_NAME.to_owned(),
                 other: vec![
                     ("Sounds".to_owned(), archive.entries().len().to_string()),
                     ("Sample rate".to_owned(), format!("{} Hz", stream.sample_rate)),
@@ -143,21 +146,6 @@ fn link_path(name: &str) -> String {
         }
     }
     path
-}
-
-fn escape_html(text: &str) -> String {
-    let mut html = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => html.push_str("&amp;"),
-            '<' => html.push_str("&lt;"),
-            '>' => html.push_str("&gt;"),
-            '"' => html.push_str("&quot;"),
-            '\'' => html.push_str("&#39;"),
-            _ => html.push(ch),
-        }
-    }
-    html
 }
 
 fn convert_error(error: lsa::Error) -> FormatError {

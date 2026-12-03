@@ -341,6 +341,22 @@ impl std::error::Error for FormatError {
     }
 }
 
+/// `text` escaped for HTML text and attribute values.
+pub(crate) fn escape_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\'' => html.push_str("&#39;"),
+            _ => html.push(ch),
+        }
+    }
+    html
+}
+
 /// Builds a display title from a format's raw title: HTML stripped,
 /// entities decoded, whitespace collapsed. Falls back to the file stem when
 /// the title is absent, blank, or a known authoring-tool placeholder.

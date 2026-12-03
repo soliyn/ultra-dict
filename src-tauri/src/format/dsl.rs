@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use super::{stem, Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+use super::{stem, Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title, escape_html};
 
 pub(super) struct Dsl;
 
@@ -263,20 +263,6 @@ impl<T> Fresh<T> {
     }
 }
 
-fn escape_html(text: &str) -> String {
-    let mut html = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => html.push_str("&amp;"),
-            '<' => html.push_str("&lt;"),
-            '>' => html.push_str("&gt;"),
-            '"' => html.push_str("&quot;"),
-            '\'' => html.push_str("&#39;"),
-            _ => html.push(ch),
-        }
-    }
-    html
-}
 
 fn convert_error(error: dsl::Error) -> FormatError {
     match error {
