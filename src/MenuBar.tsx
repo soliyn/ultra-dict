@@ -134,7 +134,7 @@ export function MenuBar({ menus, label, inactive }: Props) {
   useEffect(() => {
     if (inactive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      // A modeless dialog's controls have the keyboard while focused.
+      // A dialog's controls have the keyboard while focused.
       if (inDialog(e.target)) {
         altAlone.current = false;
         return;
