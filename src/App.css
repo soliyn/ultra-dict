@@ -413,7 +413,9 @@ body,
   display: flex;
   flex: none;
   background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border);
+  /* The line under the bar, drawn under the tabs, so the active one covers
+     it and joins the pane below. */
+  box-shadow: inset 0 -1px var(--border);
   user-select: none;
 }
 
@@ -446,6 +448,7 @@ body,
   flex: 1;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
 }
 
@@ -469,7 +472,6 @@ body,
 
 /* The active tab joins the pane under it. */
 .tab.active {
-  margin-bottom: -1px;
   color: var(--fg);
   background: var(--bg);
   box-shadow: inset 0 2px 0 var(--focus);
