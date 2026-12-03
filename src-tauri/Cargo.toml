@@ -37,6 +37,8 @@ dunce = "1"
 speex = { path = "../crates/speex" }
 # DSL dictionaries. Used only inside src/format/dsl.rs.
 dsl = { path = "../crates/dsl" }
+# Lingvo sound archives (`.lsa`). Used only inside src/format/lsa.rs.
+lsa = { path = "../crates/lsa" }
 # The resource archives (`.files.zip`) of DSL dictionaries. Used only inside src/format/dsl.rs.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 

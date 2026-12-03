@@ -8,6 +8,7 @@
 //! Adding a format means writing its module and listing it in [`FORMATS`].
 
 mod dsl;
+mod lsa;
 mod mdict;
 
 use std::fmt;
@@ -102,7 +103,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -135,7 +136,7 @@ pub fn without_uncompressed_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
 const ICON_EXTENSIONS: &[&str] = &["bmp", "ico", "png", "jpg"];
 
 /// The icon beside the dictionary file at `path`: a picture of the same
-/// name, `x.mdx`, `x.dsl` or `x.dsl.dz` having `x.bmp`, `x.ico`, `x.png` or
+/// name, `x.mdx`, `x.dsl`, `x.dsl.dz` or `x.lsa` having `x.bmp`, `x.ico`, `x.png` or
 /// `x.jpg`, the first that exists.
 pub(crate) fn icon_beside(path: &Path) -> Option<PathBuf> {
     let stem = stem(path.file_name()?.to_str()?)?;
