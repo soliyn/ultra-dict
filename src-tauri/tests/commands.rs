@@ -617,8 +617,12 @@ fn the_settings_answer_while_a_hotkey_is_being_caught() {
     let update = std::thread::spawn(move || {
         invoke_in(&webview, "update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
     });
+    let mut update = Some(update);
     if cfg!(windows) {
         catching.recv_timeout(Duration::from_secs(10)).expect("catching starts");
+    } else if let Some(update) = update.take() {
+        // Nothing is caught here, so nothing blocks: let the update land first.
+        update.join().unwrap();
     }
 
     let (send, answered) = mpsc::channel();
@@ -627,8 +631,10 @@ fn the_settings_answer_while_a_hotkey_is_being_caught() {
         let _ = send.send(invoke_in(&webview, "settings", json!({})).unwrap());
     });
     let settings = answered.recv_timeout(Duration::from_secs(5)).expect("settings answer at once");
-    finish.send(()).unwrap();
-    update.join().unwrap();
+    let _ = finish.send(());
+    if let Some(update) = update {
+        update.join().unwrap();
+    }
     assert_eq!(settings["hotkey"], ctrl_alt_d(), "the new hotkey is already saved");
 }
 
