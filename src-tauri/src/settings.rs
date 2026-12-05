@@ -71,24 +71,33 @@ impl Default for HotkeySettings {
     }
 }
 
-/// A chord: modifiers and one key.
+/// A chord: modifiers and one key. Saved flat: `{ ctrl, alt, shift, win, key }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Shortcut {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    /// The Windows key.
-    pub win: bool,
+    #[serde(flatten)]
+    pub modifiers: Modifiers,
     /// The key, as a W3C `KeyboardEvent.code` (`"KeyC"`, `"Digit1"`, `"F5"`)
     /// standing for its US-layout meaning (see [`crate::hotkey::virtual_key`]).
     pub key: String,
 }
 
 impl Default for Shortcut {
+    /// Ctrl+C.
     fn default() -> Self {
-        Self { ctrl: true, alt: false, shift: false, win: false, key: "KeyC".into() }
+        Self { modifiers: Modifiers { ctrl: true, ..Modifiers::default() }, key: "KeyC".into() }
     }
+}
+
+/// Which modifier keys a chord needs (exactly these, no others).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Windows key.
+    pub win: bool,
 }
 
 /// The lookup window's last size and position, in physical pixels. Each is
@@ -192,7 +201,8 @@ impl HotkeySettings {
 impl Shortcut {
     /// Whether it has Ctrl, Alt or Win (Shift alone would capture typing).
     pub fn has_modifier(&self) -> bool {
-        self.ctrl || self.alt || self.win
+        let m = self.modifiers;
+        m.ctrl || m.alt || m.win
     }
 
     /// Whether its key is one a hotkey can use (see [`virtual_key`]).

@@ -32,16 +32,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
+pub use crate::settings::Modifiers;
 use crate::settings::{HotkeySettings, Shortcut};
-
-/// Which modifier keys a chord needs (exactly these, no others).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Modifiers {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub win: bool,
-}
 
 /// A key with its modifiers, e.g. Ctrl+C, as the keyboard hook sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +54,7 @@ impl Chord {
     /// The chord a saved shortcut stands for; `None` if its key can't be
     /// used (see [`virtual_key`]).
     pub fn from_shortcut(shortcut: &Shortcut) -> Option<Self> {
-        let modifiers = Modifiers {
-            ctrl: shortcut.ctrl,
-            alt: shortcut.alt,
-            shift: shortcut.shift,
-            win: shortcut.win,
-        };
-        Some(Self { modifiers, key: virtual_key(&shortcut.key)? })
+        Some(Self { modifiers: shortcut.modifiers, key: virtual_key(&shortcut.key)? })
     }
 }
 

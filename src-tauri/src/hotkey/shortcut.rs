@@ -39,11 +39,12 @@ pub fn register<R: Runtime>(
     let code = Code::from_str(&shortcut.key)
         .map_err(|_| HotkeyError::Failed(super::UNUSABLE_KEY.into()))?;
     let mut modifiers = Modifiers::empty();
+    let held = shortcut.modifiers;
     for (on, modifier) in [
-        (shortcut.ctrl, Modifiers::CONTROL),
-        (shortcut.alt, Modifiers::ALT),
-        (shortcut.shift, Modifiers::SHIFT),
-        (shortcut.win, Modifiers::SUPER),
+        (held.ctrl, Modifiers::CONTROL),
+        (held.alt, Modifiers::ALT),
+        (held.shift, Modifiers::SHIFT),
+        (held.win, Modifiers::SUPER),
     ] {
         if on {
             modifiers |= modifier;

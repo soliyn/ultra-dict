@@ -24,13 +24,12 @@ use std::time::Duration;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::Serialize;
-use tauri::utils::config::WindowConfig;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Runtime, WebviewUrl,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Runtime,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::popout::MAIN_LABEL;
+use crate::popout::{self, MAIN_LABEL};
 use crate::settings::{LookupWindowPlacement, Position, Size};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
@@ -116,32 +115,12 @@ fn show<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
     window.set_focus()
 }
 
-/// Creates the lookup window, hidden, on `word`.
-///
-/// It copies the main window's configuration, as pop-outs do (see
-/// `popout::open`): WebView2 refuses a webview with other browser arguments
-/// in the same data directory.
+/// Creates the lookup window, hidden, on `word`. Like a pop-out, it copies
+/// the main window's configuration (see `popout::main_config`).
 fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWindow<R>> {
-    let mut config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == MAIN_LABEL)
-        .cloned()
-        .unwrap_or_else(WindowConfig::default);
-    config.label = LABEL.to_owned();
-    config.title = word.to_owned();
-    config.url = WebviewUrl::App(page_path(word).into());
-    config.width = WIDTH;
-    config.height = HEIGHT;
-    config.x = None;
-    config.y = None;
-    config.center = false;
+    let main = popout::main_config(app);
+    let mut config = popout::window_config(&main, LABEL, word, page_path(word), (WIDTH, HEIGHT));
     config.visible = false; // shown once placed
-    config.focus = true;
-    config.always_on_top = false;
-    config.create = true;
     app.manage(LookupState::default());
     let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
     let (handle, this) = (app.clone(), window.clone());
