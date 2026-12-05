@@ -1,5 +1,5 @@
 // The app's settings (`settings.json`) as the Settings pages show and change
-// them: the Interface page, and later the Hotkeys page.
+// them: the Interface and Hotkeys pages.
 
 import { useCallback, useEffect, useState } from "react";
 import * as api from "./api";
@@ -14,14 +14,19 @@ export function useAppSettings() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Loaded once, and again when the tray's "Look up clipboard text" changes them.
   useEffect(() => {
     let live = true;
-    api.settings().then(
-      (s) => live && setSettings(s),
-      (e) => live && setNotice({ message: strings.loadSettingsFailed(String(e)), error: true }),
-    );
+    const load = () =>
+      api.settings().then(
+        (s) => live && setSettings(s),
+        (e) => live && setNotice({ message: strings.loadSettingsFailed(String(e)), error: true }),
+      );
+    void load();
+    const unlisten = api.onSettingsChanged(() => void load());
     return () => {
       live = false;
+      void unlisten.then((stop) => stop());
     };
   }, []);
 

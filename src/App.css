@@ -1330,7 +1330,7 @@ svg.dictionary-icon {
   cursor: default;
 }
 
-/* Settings pages made of plain controls (InterfacePage.tsx). */
+/* Settings pages made of plain controls (InterfacePage.tsx, HotkeysPage.tsx). */
 .settings-fieldset {
   display: flex;
   flex-direction: column;
@@ -1348,6 +1348,45 @@ svg.dictionary-icon {
 /* A setting that needs the one above it. */
 .settings-dependent {
   margin-left: 22px;
+}
+
+.settings-hint {
+  margin-top: -4px;
+  margin-bottom: 0;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.settings-hint.error {
+  color: var(--error-fg);
+}
+
+.settings-unsupported {
+  margin: 0 0 12px;
+  color: var(--fg-muted);
+}
+
+/* The Hotkeys page's shortcut field: click, then press a chord. */
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-recorder {
+  flex: 0 1 220px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shortcut-recorder:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+.shortcut-recorder.recording {
+  border-color: var(--focus);
+  font-style: italic;
 }
 
 .dictionary-information-title {

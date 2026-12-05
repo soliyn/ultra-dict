@@ -256,7 +256,10 @@ export interface Shortcut {
   shift: boolean;
   /** The Windows key. */
   win: boolean;
-  /** A `KeyboardEvent.code`, such as "KeyC". */
+  /**
+   * A `KeyboardEvent.code`, such as "KeyC", standing for its US-layout
+   * meaning: "KeyC" is the key that types C (see src-tauri/src/hotkey/keys.rs).
+   */
   key: string;
 }
 
@@ -268,9 +271,19 @@ export interface HotkeySettings {
   pressTwice: boolean;
 }
 
+/** Whether the hotkey in the settings is being caught. */
+export type HotkeyStatus =
+  | { state: "off" }
+  | { state: "active" }
+  /** Saved, but the system refused it. */
+  | { state: "failed"; reason: string }
+  /** No hotkey on this platform yet, on or off. */
+  | { state: "unsupported" };
+
 export interface AppSettings {
   interface: InterfaceSettings;
   hotkey: HotkeySettings;
+  hotkeyStatus: HotkeyStatus;
 }
 
 export function settings(): Promise<AppSettings> {
@@ -279,10 +292,17 @@ export function settings(): Promise<AppSettings> {
 
 /**
  * Replaces the groups given, saves and applies them (the tray icon appears
- * or goes). Rejects an invalid combination with a readable message.
+ * or goes, the hotkey is caught anew). Rejects an invalid combination with a
+ * readable message; a hotkey the system refuses is saved, `hotkeyStatus`
+ * saying why.
  */
 export function updateSettings(change: { interface?: InterfaceSettings; hotkey?: HotkeySettings }): Promise<AppSettings> {
   return invoke("update_settings", change);
+}
+
+/** Calls `handler` when the settings were changed from the tray. */
+export function onSettingsChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("settings-changed", () => handler());
 }
 
 /** Calls `handler` when the tray's "Settings…" asks the main window to open Settings. */
