@@ -1,31 +1,46 @@
 //! The system tray icon (docs/spec-v1.md, "Clipboard hotkey, lookup window
 //! and tray"): there while "Enable system tray icon" is on. A left click
-//! shows the main window; its menu has Show Ultra Dict, Settings… and Exit.
+//! shows the main window; its menu has Show Ultra Dict, Settings…, a "Look
+//! up clipboard text" checkbox kept in step with the hotkey setting, and Exit.
 //!
 //! Only the real app has a tray: [`install`] (called by `setup`) turns it
 //! on, and until then [`apply`] does nothing, so the tests, which never run
 //! `setup`, don't create a real icon.
 
-use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use std::sync::{Mutex, PoisonError};
+
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::popout::MAIN_LABEL;
+use crate::{SharedSettings, lock_settings};
 
 /// Name of the event that asks the main window to open Settings.
 pub const OPEN_SETTINGS_EVENT: &str = "open-settings";
 
+/// Name of the event that tells the main window the settings were changed
+/// from the tray, so the Settings pages show them anew.
+pub const SETTINGS_CHANGED_EVENT: &str = "settings-changed";
+
 const TRAY_ID: &str = "tray";
 const SHOW_ID: &str = "tray-show";
 const SETTINGS_ID: &str = "tray-settings";
+const HOTKEY_ID: &str = "tray-hotkey";
 const EXIT_ID: &str = "tray-exit";
 
 /// Tauri state that marks an app with a tray.
 struct HasTray;
 
-/// Gives the app a tray, showing the icon if `enabled`. Call once.
+/// The menu's "Look up clipboard text" while the icon is there, as Tauri
+/// state, so it can be kept in step with the Hotkeys page.
+struct HotkeyItem<R: Runtime>(Mutex<Option<CheckMenuItem<R>>>);
+
+/// Gives the app a tray, showing the icon if `enabled`. Call once, with
+/// the settings managed.
 pub fn install<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()> {
     app.manage(HasTray);
+    app.manage(HotkeyItem::<R>(Mutex::new(None)));
     // Registered once for the app, so rebuilding the icon adds no listener.
     app.on_menu_event(on_menu_event);
     apply(app, enabled)
@@ -39,16 +54,21 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
     if !enabled {
         // The icon goes when its last handle is dropped.
         drop(app.remove_tray_by_id(TRAY_ID));
+        *hotkey_item(app) = None;
         return Ok(());
     }
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
     }
+    let hotkey_on = lock_settings(&app.state::<SharedSettings>()).get().hotkey.enabled;
+    let hotkey =
+        CheckMenuItem::with_id(app, HOTKEY_ID, "Look up clipboard text", true, hotkey_on, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, SHOW_ID, "Show Ultra Dict", true, None::<&str>)?,
             &MenuItem::with_id(app, SETTINGS_ID, "Settings…", true, None::<&str>)?,
+            &hotkey,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, EXIT_ID, "Exit", true, None::<&str>)?,
         ],
@@ -71,7 +91,45 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    *hotkey_item(app) = Some(hotkey);
     Ok(())
+}
+
+/// Ticks or clears the menu's "Look up clipboard text". Does nothing
+/// without the icon.
+pub fn set_hotkey_checked<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    if app.try_state::<HasTray>().is_none() {
+        return;
+    }
+    // Unlocked while it changes, which happens on the main thread.
+    let item = hotkey_item(app).clone();
+    if let Some(item) = item {
+        let _ = item.set_checked(on);
+    }
+}
+
+fn hotkey_item<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Option<CheckMenuItem<R>>> {
+    app.state::<HotkeyItem<R>>().inner().0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// "Look up clipboard text" chosen: turns the hotkey on or off.
+fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
+    let saved = lock_settings(&app.state::<SharedSettings>())
+        .update(|s| s.hotkey.enabled = !s.hotkey.enabled)
+        .map(|s| s.hotkey.clone());
+    match saved {
+        // Unlocked: see `crate::apply_hotkey`.
+        Ok(hotkey) => {
+            crate::apply_hotkey(app, &hotkey);
+            let _ = app.emit_to(MAIN_LABEL, SETTINGS_CHANGED_EVENT, ());
+        }
+        Err(e) => {
+            eprintln!("cannot change the clipboard hotkey: {e}");
+            // The menu ticked itself; put it back.
+            let on = lock_settings(&app.state::<SharedSettings>()).get().hotkey.enabled;
+            set_hotkey_checked(app, on);
+        }
+    }
 }
 
 fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
@@ -81,6 +139,7 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             show_main(app);
             let _ = app.emit_to(MAIN_LABEL, OPEN_SETTINGS_EVENT, ());
         }
+        HOTKEY_ID => toggle_hotkey(app),
         EXIT_ID => app.exit(0),
         _ => {}
     }

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::hotkey::virtual_key;
+
 /// Everything in `settings.json`. Each group defaults field by field, so a
 /// file from an older version gains the new fields' defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -66,7 +68,8 @@ pub struct Shortcut {
     pub shift: bool,
     /// The Windows key.
     pub win: bool,
-    /// The key, as a W3C `KeyboardEvent.code` (`"KeyC"`, `"Digit1"`, `"F5"`).
+    /// The key, as a W3C `KeyboardEvent.code` (`"KeyC"`, `"Digit1"`, `"F5"`)
+    /// standing for its US-layout meaning (see [`crate::hotkey::virtual_key`]).
     pub key: String,
 }
 
@@ -139,6 +142,9 @@ impl Settings {
         if !self.hotkey.shortcut.has_modifier() {
             return Err(SettingsError::NoModifier);
         }
+        if !self.hotkey.shortcut.has_usable_key() {
+            return Err(SettingsError::UnusableKey);
+        }
         Ok(())
     }
 
@@ -149,7 +155,8 @@ impl Settings {
             self.interface.start_to_tray = false;
             self.interface.close_to_tray = false;
         }
-        if !self.hotkey.shortcut.has_modifier() {
+        let shortcut = &self.hotkey.shortcut;
+        if !shortcut.has_modifier() || !shortcut.has_usable_key() {
             self.hotkey.shortcut = Shortcut::default();
         }
         self
@@ -161,6 +168,11 @@ impl Shortcut {
     pub fn has_modifier(&self) -> bool {
         self.ctrl || self.alt || self.win
     }
+
+    /// Whether its key is one a hotkey can use (see [`virtual_key`]).
+    pub fn has_usable_key(&self) -> bool {
+        virtual_key(&self.key).is_some()
+    }
 }
 
 /// Why the settings couldn't be changed. The messages are shown as they are.
@@ -170,6 +182,8 @@ pub enum SettingsError {
     TrayNeeded,
     /// A shortcut without Ctrl, Alt or Win.
     NoModifier,
+    /// A shortcut on a key a hotkey can't use.
+    UnusableKey,
     /// The file couldn't be written.
     Save(std::io::Error),
 }
@@ -181,6 +195,7 @@ impl std::fmt::Display for SettingsError {
                 f.write_str("Start to system tray and Close to system tray need the system tray icon.")
             }
             Self::NoModifier => f.write_str("A shortcut needs Ctrl, Alt or Win."),
+            Self::UnusableKey => f.write_str("A shortcut can't use that key."),
             Self::Save(e) => write!(f, "Couldn't save the settings: {e}"),
         }
     }

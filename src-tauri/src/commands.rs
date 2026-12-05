@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
+use crate::hotkey::{ActiveHotkey, HotkeyStatus};
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
 use crate::settings::{HotkeySettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
@@ -242,22 +243,29 @@ pub async fn remove_dictionary(
     with_library(&library, |lib| lib.remove(id)).map(list)
 }
 
-/// The Interface and Hotkeys settings.
+/// The Interface and Hotkeys settings, and whether the hotkey is caught.
 #[tauri::command]
-pub async fn settings(settings: State<'_, SharedSettings>) -> Result<SettingsInfo, String> {
-    Ok(SettingsInfo::from(lock_settings(&settings).get()))
+pub async fn settings(
+    settings: State<'_, SharedSettings>,
+    hotkey: State<'_, ActiveHotkey>,
+) -> Result<SettingsInfo, String> {
+    let status = hotkey.status();
+    Ok(SettingsInfo::new(lock_settings(&settings).get(), status))
 }
 
 /// Replaces the groups given (Interface, Hotkeys), saves the settings,
-/// applies them (the tray icon appears or goes) and returns them. Rejects
-/// an invalid combination, changing nothing.
+/// applies them (the tray icon appears or goes, the hotkey is caught anew)
+/// and returns them. Rejects an invalid combination, changing nothing. A
+/// hotkey the system refuses stays saved, its status saying why.
 #[tauri::command]
 pub async fn update_settings<R: Runtime>(
     app: AppHandle<R>,
     settings: State<'_, SharedSettings>,
+    active: State<'_, ActiveHotkey>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
 ) -> Result<SettingsInfo, String> {
+    let hotkey_changed = hotkey.is_some();
     let updated = lock_settings(&settings)
         .update(|s| {
             if let Some(interface) = interface {
@@ -267,12 +275,18 @@ pub async fn update_settings<R: Runtime>(
                 s.hotkey = hotkey;
             }
         })
-        .map(SettingsInfo::from)
-        .map_err(|e| e.to_string())?;
-    // Unlocked: the tray is built on the main thread, which may want the settings.
+        .map_err(|e| e.to_string())?
+        .clone();
+    // Unlocked: the tray is built on the main thread, and a global shortcut
+    // registered there, which may want the settings.
+    let status = if hotkey_changed {
+        crate::apply_hotkey(&app, &updated.hotkey)
+    } else {
+        active.status()
+    };
     crate::tray::apply(&app, updated.interface.tray_icon)
         .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(updated)
+    Ok(SettingsInfo::new(&updated, status))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -564,10 +578,12 @@ impl From<library::Article> for Article {
 pub struct SettingsInfo {
     pub interface: InterfaceSettings,
     pub hotkey: HotkeySettings,
+    /// Whether `hotkey` is being caught.
+    pub hotkey_status: HotkeyStatus,
 }
 
-impl From<&Settings> for SettingsInfo {
-    fn from(settings: &Settings) -> Self {
-        Self { interface: settings.interface, hotkey: settings.hotkey.clone() }
+impl SettingsInfo {
+    fn new(settings: &Settings, hotkey_status: HotkeyStatus) -> Self {
+        Self { interface: settings.interface, hotkey: settings.hotkey.clone(), hotkey_status }
     }
 }

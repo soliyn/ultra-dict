@@ -44,8 +44,10 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Strips Unicode punctuation from clipboard text (src/lookup.rs). Already in the tree through tauri-utils.
 regex = "1"
 
-# The clipboard hotkey's keyboard hook and clipboard reader (src/hotkey/windows.rs).
 [target.'cfg(windows)'.dependencies]
+# The clipboard hotkey as a single chord, which it consumes (src/hotkey/shortcut.rs).
+tauri-plugin-global-shortcut = "2"
+# The clipboard hotkey's keyboard hook and clipboard reader (src/hotkey/windows.rs).
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",

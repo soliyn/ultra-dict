@@ -3,7 +3,7 @@
 //! result JSON and error strings included.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -15,7 +15,8 @@ use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
-use ultra_dict_lib::settings::SettingsStore;
+use ultra_dict_lib::hotkey::{ActiveHotkey, HotkeyError, Watcher};
+use ultra_dict_lib::settings::{HotkeySettings, SettingsStore};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -56,12 +57,27 @@ impl TestApp {
         Self::with_context_in(context, tempfile::tempdir().unwrap())
     }
 
+    /// An app whose hotkey is caught by `catch` instead of the system.
+    fn with_hotkey(
+        catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch))
+    }
+
     fn with_context_in(context: Context<MockRuntime>, dir: TempDir) -> Self {
+        // Never the system's hotkey: that would install a real keyboard hook.
+        Self::build(context, dir, ActiveHotkey::new(|_| Ok(Watcher::new(()))))
+    }
+
+    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey) -> Self {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
         let settings = SettingsStore::load(dir.path().join("settings.json"));
+        // As `setup` does: catch the saved hotkey.
+        hotkey.apply(&settings.get().hotkey);
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
             .manage(Mutex::new(settings))
+            .manage(hotkey)
             .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
@@ -489,7 +505,93 @@ fn default_settings() -> Value {
             "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
             "pressTwice": true,
         },
+        "hotkeyStatus": status("active"),
     })
+}
+
+/// The hotkey status reported on this platform for one that is `state` on
+/// Windows (the only platform with a hotkey yet).
+fn status(state: &str) -> Value {
+    if cfg!(windows) { json!({ "state": state }) } else { json!({ "state": "unsupported" }) }
+}
+
+/// The default hotkey with `change` applied.
+fn hotkey_with(change: impl FnOnce(&mut Value)) -> Value {
+    let mut hotkey = default_settings()["hotkey"].clone();
+    change(&mut hotkey);
+    hotkey
+}
+
+/// Ctrl+Alt+D, pressed once.
+fn ctrl_alt_d() -> Value {
+    hotkey_with(|h| {
+        h["shortcut"] = json!({ "ctrl": true, "alt": true, "shift": false, "win": false, "key": "KeyD" });
+        h["pressTwice"] = json!(false);
+    })
+}
+
+#[test]
+fn the_settings_report_whether_the_hotkey_is_caught() {
+    let app = TestApp::new();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("active"));
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    let updated = app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(updated["hotkeyStatus"], status("off"));
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("off"));
+}
+
+#[test]
+fn a_hotkey_that_cant_be_caught_is_saved_and_reported_with_the_reason() {
+    let app = TestApp::with_hotkey(|_| {
+        Err(HotkeyError::Failed("Another app already uses this shortcut.".into()))
+    });
+    let updated = app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(updated["hotkey"], ctrl_alt_d());
+    let failed = if cfg!(windows) {
+        json!({ "state": "failed", "reason": "Another app already uses this shortcut." })
+    } else {
+        json!({ "state": "unsupported" })
+    };
+    assert_eq!(updated["hotkeyStatus"], failed);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkey"], ctrl_alt_d());
+}
+
+#[test]
+fn a_changed_hotkey_is_caught_at_once_and_the_old_one_let_go() {
+    /// Logs being let go, as dropping a real watcher stops catching.
+    struct Caught(String, Arc<Mutex<Vec<String>>>);
+    impl Drop for Caught {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("let go {}", self.0));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let catches = log.clone();
+    let app = TestApp::with_hotkey(move |hotkey| {
+        let twice = if hotkey.press_twice { " twice" } else { "" };
+        let name = format!("{}{twice}", hotkey.shortcut.key);
+        catches.lock().unwrap().push(format!("catch {name}"));
+        Ok(Watcher::new(Caught(name, catches.clone())))
+    });
+    let taken = || std::mem::take(&mut *log.lock().unwrap());
+    let expected = |events: &[&str]| -> Vec<String> {
+        // Nothing is caught where hotkeys aren't supported.
+        if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+    };
+    assert_eq!(taken(), expected(&["catch KeyC twice"]));
+
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(taken(), expected(&["let go KeyC twice", "catch KeyD"]));
+
+    app.invoke("update_settings", json!({ "interface": default_settings()["interface"] })).unwrap();
+    assert_eq!(taken(), expected(&[]), "an Interface change leaves the hotkey alone");
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(taken(), expected(&["let go KeyD"]));
 }
 
 #[test]
@@ -511,7 +613,7 @@ fn updated_settings_are_read_back_after_a_restart() {
     assert_eq!(updated["interface"], interface);
     assert_eq!(updated["hotkey"], default_settings()["hotkey"]);
     let updated = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap();
-    let expected = json!({ "interface": interface, "hotkey": hotkey });
+    let expected = json!({ "interface": interface, "hotkey": hotkey, "hotkeyStatus": status("off") });
     assert_eq!(updated, expected);
 
     let app = app.restart();
@@ -591,6 +693,21 @@ fn incoherent_settings_are_rejected_with_a_message() {
     assert_eq!(error, "A shortcut needs Ctrl, Alt or Win.");
 
     // Nothing was changed by the rejected updates.
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn a_shortcut_on_a_key_a_hotkey_cant_use_is_rejected() {
+    let app = TestApp::new();
+    for key in ["ControlLeft", "Fn", "KeyCC", ""] {
+        let hotkey = json!({
+            "enabled": true,
+            "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": key },
+            "pressTwice": true,
+        });
+        let error = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap_err();
+        assert_eq!(error, "A shortcut can't use that key.", "{key}");
+    }
     assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
 }
 

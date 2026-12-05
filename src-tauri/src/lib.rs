@@ -14,7 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
-use crate::hotkey::{ActiveHotkey, Hotkey, HotkeyError};
+use crate::hotkey::{ActiveHotkey, HotkeyStatus};
+use crate::settings::HotkeySettings;
 use crate::library::{Library, LibraryError};
 use crate::settings::SettingsStore;
 
@@ -57,9 +58,13 @@ fn library_override() -> Option<PathBuf> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    protocol::register(with_commands(Builder::default()))
+    let builder = protocol::register(with_commands(Builder::default()))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    // Single-chord hotkeys.
+    #[cfg(windows)]
+    let builder = builder.plugin(hotkey::plugin());
+    builder
         // Pop-outs and the lookup window go with the main window: the app
         // quits when it closes.
         .on_window_event(|window, event| {
@@ -86,16 +91,25 @@ pub fn run() {
                 .map_err(|e| format!("cannot check the dictionary files: {e}"))?;
             app.manage(Mutex::new(library));
             start_indexer(app.handle()).map_err(|e| format!("cannot start indexing: {e}"))?;
-            // The app runs without the hotkey if it can't be caught.
-            app.manage(ActiveHotkey::default());
-            match app.state::<ActiveHotkey>().apply(app.handle(), &Hotkey::default()) {
-                Ok(()) | Err(HotkeyError::Unsupported) => {}
-                Err(e) => eprintln!("cannot catch the clipboard hotkey: {e}"),
-            }
+            // The app runs without the hotkey if it can't be caught; the
+            // Hotkeys page shows why.
+            let hotkey = ActiveHotkey::system(app.handle());
+            hotkey.apply(&lock_settings(&app.state::<SharedSettings>()).get().hotkey);
+            app.manage(hotkey);
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Catches the saved `hotkey` (the app's [`ActiveHotkey`] lets go of the
+/// old one) and ticks the tray menu's "Look up clipboard text" to match.
+/// Call with the settings unlocked: a global shortcut is registered on the
+/// main thread, which may be waiting for them.
+pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>, hotkey: &HotkeySettings) -> HotkeyStatus {
+    let status = app.state::<ActiveHotkey>().apply(hotkey);
+    tray::set_hotkey_checked(app, hotkey.enabled);
+    status
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
@@ -113,8 +127,8 @@ pub fn start_indexer<R: Runtime>(app: &AppHandle<R>) -> Result<(), LibraryError>
 }
 
 /// Registers every frontend-callable command. The app's state must include
-/// a [`SharedLibrary`], its indexer (see [`start_indexer`]) and the
-/// [`SharedSettings`].
+/// a [`SharedLibrary`], its indexer (see [`start_indexer`]), the
+/// [`SharedSettings`] and an [`ActiveHotkey`].
 ///
 /// Adding a command: write it in [`commands`] and list it here.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {

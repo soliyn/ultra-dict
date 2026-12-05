@@ -149,7 +149,7 @@ fn run_worker(fired: Receiver<Fired>, on_text: impl Fn(String)) {
 }
 
 /// The clipboard's text, if it has any.
-fn clipboard_text() -> Option<String> {
+pub(super) fn clipboard_text() -> Option<String> {
     struct Opened;
     impl Drop for Opened {
         fn drop(&mut self) {
