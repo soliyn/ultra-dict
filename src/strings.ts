@@ -181,4 +181,22 @@ export const strings = {
   loadDictionariesFailed: (message: string) => `Couldn't list the dictionaries: ${message}`,
   soundNotFound: (path: string) => `Sound not found: ${path}`,
   soundUnsupported: (path: string) => `Can't play this format: ${path}`,
+  // Settings > Interface (InterfacePage.tsx).
+  interfaceNode: "Interface",
+  interfaceKeywords: [
+    "system tray",
+    "tray icon",
+    "notification area",
+    "start to system tray",
+    "start minimized",
+    "close to system tray",
+    "background",
+  ],
+  trayIconSection: "System tray icon",
+  enableTrayIcon: "Enable system tray icon",
+  startToTray: "Start to system tray",
+  startToTrayHint: "Start with the main window hidden; open it from the tray icon.",
+  closeToTray: "Close to system tray",
+  closeToTrayHint: "Closing the main window keeps Ultra Dict running in the tray. Exit quits it.",
+  loadSettingsFailed: (message: string) => `Couldn't read the settings: ${message}`,
 } as const;

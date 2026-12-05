@@ -248,16 +248,17 @@ pub async fn settings(settings: State<'_, SharedSettings>) -> Result<SettingsInf
     Ok(SettingsInfo::from(lock_settings(&settings).get()))
 }
 
-/// Replaces the groups given (Interface, Hotkeys), saves the settings and
-/// returns them. Rejects an invalid combination, changing nothing.
+/// Replaces the groups given (Interface, Hotkeys), saves the settings,
+/// applies them (the tray icon appears or goes) and returns them. Rejects
+/// an invalid combination, changing nothing.
 #[tauri::command]
-pub async fn update_settings(
+pub async fn update_settings<R: Runtime>(
+    app: AppHandle<R>,
     settings: State<'_, SharedSettings>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
 ) -> Result<SettingsInfo, String> {
-    let mut store = lock_settings(&settings);
-    let updated = store
+    let updated = lock_settings(&settings)
         .update(|s| {
             if let Some(interface) = interface {
                 s.interface = interface;
@@ -266,8 +267,12 @@ pub async fn update_settings(
                 s.hotkey = hotkey;
             }
         })
+        .map(SettingsInfo::from)
         .map_err(|e| e.to_string())?;
-    Ok(SettingsInfo::from(updated))
+    // Unlocked: the tray is built on the main thread, which may want the settings.
+    crate::tray::apply(&app, updated.interface.tray_icon)
+        .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
+    Ok(updated)
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {

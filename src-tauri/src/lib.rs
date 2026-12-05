@@ -4,6 +4,7 @@ pub mod library;
 pub mod popout;
 pub mod protocol;
 pub mod settings;
+pub mod tray;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -65,7 +66,9 @@ pub fn run() {
         .setup(|app| {
             // The app data folder itself, even with `ULTRA_DICT_LIBRARY` set.
             let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
+            let tray_icon = settings.get().interface.tray_icon;
             app.manage(Mutex::new(settings));
+            tray::install(app.handle(), tray_icon)?;
             let path = match library_override() {
                 Some(path) => path,
                 None => app.path().app_data_dir()?.join(LIBRARY_FILE),

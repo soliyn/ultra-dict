@@ -229,3 +229,55 @@ export function cancelIndexing(dictionaryId: number): Promise<DictionaryInfo> {
 export function removeDictionary(dictionaryId: number): Promise<DictionaryInfo[]> {
   return invoke("remove_dictionary", { dictionaryId });
 }
+
+// --- app settings (`settings.json`, src-tauri/src/settings.rs) ---
+
+/** Settings > Interface, "System tray icon". */
+export interface InterfaceSettings {
+  trayIcon: boolean;
+  /** Only while `trayIcon` is on. */
+  startToTray: boolean;
+  /** Only while `trayIcon` is on. */
+  closeToTray: boolean;
+}
+
+/** A chord: modifiers and one key. */
+export interface Shortcut {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** The Windows key. */
+  win: boolean;
+  /** A `KeyboardEvent.code`, such as "KeyC". */
+  key: string;
+}
+
+/** Settings > Hotkeys: the clipboard lookup hotkey. */
+export interface HotkeySettings {
+  enabled: boolean;
+  /** Needs Ctrl, Alt or Win. */
+  shortcut: Shortcut;
+  pressTwice: boolean;
+}
+
+export interface AppSettings {
+  interface: InterfaceSettings;
+  hotkey: HotkeySettings;
+}
+
+export function settings(): Promise<AppSettings> {
+  return invoke("settings");
+}
+
+/**
+ * Replaces the groups given, saves and applies them (the tray icon appears
+ * or goes). Rejects an invalid combination with a readable message.
+ */
+export function updateSettings(change: { interface?: InterfaceSettings; hotkey?: HotkeySettings }): Promise<AppSettings> {
+  return invoke("update_settings", change);
+}
+
+/** Calls `handler` when the tray's "Settings…" asks the main window to open Settings. */
+export function onOpenSettings(handler: () => void): Promise<UnlistenFn> {
+  return listen("open-settings", () => handler());
+}

@@ -7,6 +7,7 @@
 //   Sources
 //     Files          add files and folders; rescan or forget folders
 //   Dictionaries     the dictionaries and their settings
+//   Interface        the system tray icon
 //
 // The search keeps the pages whose title or controls (`strings.*Keywords`)
 // match, with their parents. It matches what the settings are called, never
@@ -15,11 +16,13 @@
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { DictionariesPage } from "./DictionariesPage";
+import { InterfacePage } from "./InterfacePage";
 import { FilesPage, useLibrary } from "./LibraryPages";
 import { strings } from "./strings";
 import { TreeNode, TreeView, focusTree } from "./TreeView";
+import { useAppSettings } from "./useAppSettings";
 
-export type SettingsPageId = "files" | "dictionaries";
+export type SettingsPageId = "files" | "dictionaries" | "interface";
 
 /** A request to show the dialog, on a page or the one it is on. */
 export interface SettingsRequest {
@@ -44,11 +47,13 @@ const PAGE_OF: Record<string, SettingsPageId> = {
   sources: "files",
   files: "files",
   dictionaries: "dictionaries",
+  interface: "interface",
 };
 
 const PAGE_TITLE: Record<SettingsPageId, string> = {
   files: strings.filesNode,
   dictionaries: strings.dictionariesNode,
+  interface: strings.interfaceNode,
 };
 
 const GROUPS = ["sources"];
@@ -152,6 +157,7 @@ function SettingsPanel({
   autoFocus = false,
 }: PanelProps & { autoFocus?: boolean }) {
   const library = useLibrary(libraryVersion, onChanged);
+  const appSettings = useAppSettings();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string>(page);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set(GROUPS));
@@ -171,12 +177,14 @@ function SettingsPanel({
   const has = (text: string) => text.toLowerCase().includes(q);
   const filesMatch = q === "" || has(strings.sourcesNode) || has(strings.filesNode) || strings.filesKeywords.some(has);
   const dictionariesMatch = q === "" || has(strings.dictionariesNode) || strings.dictionariesKeywords.some(has);
+  const interfaceMatch = q === "" || has(strings.interfaceNode) || strings.interfaceKeywords.some(has);
 
   const nodes: TreeNode[] = [];
   if (filesMatch) {
     nodes.push({ id: "sources", label: strings.sourcesNode, children: [{ id: "files", label: strings.filesNode }] });
   }
   if (dictionariesMatch) nodes.push({ id: "dictionaries", label: strings.dictionariesNode });
+  if (interfaceMatch) nodes.push({ id: "interface", label: strings.interfaceNode });
 
   // While searching, every match is shown.
   const shownExpanded = q ? new Set([...expanded, ...GROUPS]) : expanded;
@@ -219,6 +227,7 @@ function SettingsPanel({
   let content = null;
   if (currentPage === "files") content = <FilesPage library={library} />;
   else if (currentPage === "dictionaries") content = <DictionariesPage library={library} />;
+  else if (currentPage === "interface") content = <InterfacePage appSettings={appSettings} />;
 
   return (
     <div className="settings-layout">

@@ -215,6 +215,11 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [aboutOpen, openSettings]);
+  // The tray menu's "Settings…" (Rust has already shown the window).
+  useEffect(() => {
+    const unlisten = api.onOpenSettings(() => openSettings());
+    return () => void unlisten.then((f) => f());
+  }, [openSettings]);
 
   // Opens row `index`. Each opened row is a new history entry, except that
   // stepping through the rows with the arrow keys (`replace`) updates the

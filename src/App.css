@@ -1325,6 +1325,31 @@ svg.dictionary-icon {
   cursor: pointer;
 }
 
+.checkbox-label:has(input:disabled) {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+/* Settings pages made of plain controls (InterfacePage.tsx). */
+.settings-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.settings-fieldset > legend {
+  padding: 0;
+  margin-top: 0;
+}
+
+/* A setting that needs the one above it. */
+.settings-dependent {
+  margin-left: 22px;
+}
+
 .dictionary-information-title {
   margin: 0 0 8px;
   font-size: 0.95rem;
