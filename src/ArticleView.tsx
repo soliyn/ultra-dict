@@ -447,6 +447,12 @@ const FRAME_SCRIPT = `<script>(() => {
         (event.altKey && (k === "ArrowLeft" || k === "ArrowRight")) ||
         (event.metaKey && (k === "[" || k === "]"))) forward(event);
   }, true);
+  // So is Esc (it hides the lookup window), unless the article used it:
+  // bubble phase, after the dictionary's own handlers.
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.altKey && !event.ctrlKey &&
+        !event.metaKey && !event.shiftKey) forward(event);
+  });
   for (const type of ["mousedown", "mouseup"]) {
     addEventListener(type, (event) => {
       if (event.button === 3 || event.button === 4) forward(event);
