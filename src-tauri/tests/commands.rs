@@ -808,8 +808,61 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
         .filter(|label| label != "main")
         .collect();
     assert_eq!(lookups, ["lookup"], "one lookup window, reused");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["hello", "went"]), "sent while the page loaded");
+
+    look_up_clipboard(&app, "bank");
     let received: Vec<Value> = words.try_iter().collect();
-    assert_eq!(received, [json!("hello"), json!("went")]);
+    assert_eq!(received, [json!("bank")], "sent once it is ready");
+}
+
+#[test]
+fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    let (send, words) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+
+    // Still loading: its listener isn't up yet.
+    look_up_clipboard(&app, "went");
+    look_up_clipboard(&app, "bank");
+    assert_eq!(words.try_iter().count(), 0, "nothing sent before the page is ready");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["went", "bank"]), "the page takes them once it listens");
+
+    look_up_clipboard(&app, "Polish");
+    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!("Polish")]);
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!([]), "each word is given once");
+}
+
+#[test]
+fn the_lookup_window_opens_its_word_in_the_main_window() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    let (send, opened) = mpsc::channel();
+    app.webview.listen(ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+    // Hidden, as in the tray.
+    app.webview.hide().unwrap();
+    look_up_clipboard(&app, "hello");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!("hello")]);
+
+    // A pop-out has no such button.
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let popout = app.app.webview_windows().into_values().find(|w| w.label().starts_with("popout-")).unwrap();
+    for cmd in ["open_in_main_window", "lookup_ready"] {
+        let denied = invoke_in(&popout, cmd, json!({ "headword": "hello" })).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
 }
 
 #[test]

@@ -9,9 +9,10 @@
 //
 // The clipboard lookup window (`lookup`, src-tauri/src/lookup.rs) is the
 // same view: each word the hotkey sends adds a history entry, Esc hides the
-// window, and when nothing matches it offers the "did you mean"
-// suggestions, a chosen one being recorded as a lookup
-// (capabilities/lookup.json adds search, record_lookup and hide).
+// window, "Open in main window" shows the word there, and when nothing
+// matches it offers the "did you mean" suggestions, a chosen one being
+// recorded as a lookup (capabilities/lookup.json adds search,
+// record_lookup, hide, lookup_ready and open_in_main_window).
 
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -52,10 +53,19 @@ export default function PopoutApp({ word, lookup = false }: Props) {
 
   useHistoryKeys(back, forward);
 
-  // The lookup window: the hotkey's next words, and Esc to hide it.
+  // "Open in main window" that failed, until dismissed or tried again.
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  // The lookup window: the hotkey's next words, and Esc to hide it. Words
+  // sent while the page was loading wait in Rust until it listens.
   useEffect(() => {
     if (!lookup) return;
+    let active = true;
     const unlisten = api.onLookup((next) => open(next));
+    void unlisten
+      .then(() => (active ? api.lookupReady() : []))
+      .then((waiting) => waiting.forEach((next) => open(next)))
+      .catch(() => {});
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -65,6 +75,7 @@ export default function PopoutApp({ word, lookup = false }: Props) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      active = false;
       window.removeEventListener("keydown", onKeyDown);
       void unlisten.then((stop) => stop());
     };
@@ -94,7 +105,30 @@ export default function PopoutApp({ word, lookup = false }: Props) {
             onBack={back}
             onForward={forward}
           />
+          {lookup && (
+            <>
+              <span className="article-nav-spacer" />
+              <button
+                className="button"
+                title={strings.openInMainHint}
+                onClick={() => {
+                  setOpenError(null);
+                  api.openInMainWindow(current).catch((e) => setOpenError(strings.openInMainFailed(String(e))));
+                }}
+              >
+                {strings.openInMain}
+              </button>
+            </>
+          )}
         </nav>
+        {openError !== null && (
+          <div className="notice" role="alert">
+            <span>{openError}</span>
+            <button className="notice-dismiss" onClick={() => setOpenError(null)} aria-label={strings.dismiss}>
+              ×
+            </button>
+          </div>
+        )}
         <ArticleView
           headword={current}
           libraryVersion={libraryVersion}

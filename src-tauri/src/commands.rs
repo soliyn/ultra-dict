@@ -185,6 +185,20 @@ pub async fn exit<R: Runtime>(app: AppHandle<R>) {
     crate::tray::quit(&app);
 }
 
+/// Called by the lookup window's page once it listens for words: returns
+/// the words sent while it was still loading, oldest first.
+#[tauri::command]
+pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
+    crate::lookup::page_ready(&app)
+}
+
+/// Shows the main window (from the tray too) and opens `headword` in its
+/// active tab, as the lookup window's "Open in main window" does.
+#[tauri::command]
+pub async fn open_in_main_window<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
+    crate::lookup::open_in_main_window(&app, &headword).map_err(|e| format!("cannot open the main window: {e}"))
+}
+
 /// Every dictionary, in library order.
 #[tauri::command]
 pub async fn dictionaries(library: State<'_, SharedLibrary>) -> Result<Vec<DictionaryInfo>, String> {

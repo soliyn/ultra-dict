@@ -55,6 +55,25 @@ export function onLookup(handler: (word: string) => void): Promise<UnlistenFn> {
   return listen<string>("lookup", (e) => handler(e.payload));
 }
 
+/**
+ * Tells Rust the lookup window listens for words (call once `onLookup`'s
+ * listener is up). Resolves to the words sent while the page was loading,
+ * oldest first.
+ */
+export function lookupReady(): Promise<string[]> {
+  return invoke("lookup_ready");
+}
+
+/** Shows the main window (from the tray too) and opens `headword` in its active tab. */
+export function openInMainWindow(headword: string): Promise<void> {
+  return invoke("open_in_main_window", { headword });
+}
+
+/** Calls `handler` with each word "Open in main window" sends the main window. */
+export function onOpenInMain(handler: (word: string) => void): Promise<UnlistenFn> {
+  return listen<string>("open-in-main", (e) => handler(e.payload));
+}
+
 export interface FolderInfo {
   id: number;
   path: string;
