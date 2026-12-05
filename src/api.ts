@@ -285,7 +285,7 @@ export interface Shortcut {
 /** Settings > Hotkeys: the clipboard lookup hotkey. */
 export interface HotkeySettings {
   enabled: boolean;
-  /** Needs Ctrl, Alt or Win. */
+  /** Needs Ctrl, Alt or Win; Ctrl+C alone only with `pressTwice`. */
   shortcut: Shortcut;
   pressTwice: boolean;
 }
@@ -303,6 +303,8 @@ export interface AppSettings {
   interface: InterfaceSettings;
   hotkey: HotkeySettings;
   hotkeyStatus: HotkeyStatus;
+  /** The hotkey "Reset to default" restores (Ctrl+C, Ctrl+C). */
+  defaultHotkey: HotkeySettings;
 }
 
 export function settings(): Promise<AppSettings> {

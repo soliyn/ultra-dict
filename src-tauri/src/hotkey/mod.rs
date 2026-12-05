@@ -23,7 +23,7 @@ mod shortcut;
 mod windows;
 
 pub use detector::{DOUBLE_PRESS_WINDOW, Detector, KeyEvent};
-pub use keys::virtual_key;
+pub use keys::{UNUSABLE_KEY, virtual_key};
 #[cfg(windows)]
 pub use shortcut::plugin;
 
@@ -182,7 +182,7 @@ impl Watcher {
 /// clipboard text in `app` each time it is pressed.
 fn watch<R: Runtime>(app: &AppHandle<R>, hotkey: &HotkeySettings) -> Result<Watcher, HotkeyError> {
     let chord = Chord::from_shortcut(&hotkey.shortcut)
-        .ok_or_else(|| HotkeyError::Failed("A shortcut can't use that key.".into()))?;
+        .ok_or_else(|| HotkeyError::Failed(UNUSABLE_KEY.into()))?;
     #[cfg(windows)]
     {
         if !hotkey.press_twice {

@@ -500,14 +500,17 @@ fn a_pop_out_may_not_quit_the_app_or_close_itself() {
 
 /// The settings a fresh app data folder gives.
 fn default_settings() -> Value {
+    let hotkey = json!({
+        "enabled": true,
+        "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
+        "pressTwice": true,
+    });
     json!({
         "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
-        "hotkey": {
-            "enabled": true,
-            "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
-            "pressTwice": true,
-        },
+        "hotkey": hotkey,
         "hotkeyStatus": status("active"),
+        // For "Reset to default".
+        "defaultHotkey": hotkey,
     })
 }
 
@@ -615,7 +618,12 @@ fn updated_settings_are_read_back_after_a_restart() {
     assert_eq!(updated["interface"], interface);
     assert_eq!(updated["hotkey"], default_settings()["hotkey"]);
     let updated = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap();
-    let expected = json!({ "interface": interface, "hotkey": hotkey, "hotkeyStatus": status("off") });
+    let expected = json!({
+        "interface": interface,
+        "hotkey": hotkey,
+        "hotkeyStatus": status("off"),
+        "defaultHotkey": default_settings()["hotkey"],
+    });
     assert_eq!(updated, expected);
 
     let app = app.restart();
@@ -642,6 +650,8 @@ fn an_incoherent_settings_file_is_made_coherent() {
         "interface": { "trayIcon": false, "closeToTray": true },
         "hotkey": {
             "shortcut": { "ctrl": false, "alt": false, "shift": true, "win": false, "key": "KeyX" },
+            // Ctrl+C once, once the shortcut falls back to the default.
+            "pressTwice": false,
         },
     });
     std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
@@ -711,6 +721,22 @@ fn a_shortcut_on_a_key_a_hotkey_cant_use_is_rejected() {
         assert_eq!(error, "A shortcut can't use that key.", "{key}");
     }
     assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn ctrl_c_pressed_once_is_rejected_since_it_would_take_copy_away() {
+    let app = TestApp::new();
+    let once = hotkey_with(|h| h["pressTwice"] = json!(false));
+    let error = app.invoke("update_settings", json!({ "hotkey": once })).unwrap_err();
+    assert_eq!(error, "Ctrl+C can't be pressed once: that would stop copying everywhere. Turn on Press twice.");
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+
+    // With another modifier, it is an ordinary chord.
+    let ctrl_alt_c = hotkey_with(|h| {
+        h["pressTwice"] = json!(false);
+        h["shortcut"]["alt"] = json!(true);
+    });
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_c })).unwrap();
 }
 
 /// The lookup window, if it has been opened.

@@ -2,7 +2,8 @@
 // hotkey, lookup window and tray"). "Look up clipboard text" turns it on and
 // off (as the tray menu's checkbox does); the shortcut field records a chord
 // when clicked (Esc cancels); "Press twice" chooses between a double press
-// (Ctrl+C, Ctrl+C) and a single chord (Ctrl+Alt+D). Changes apply at once. A
+// (Ctrl+C, Ctrl+C) and a single chord (Ctrl+Alt+D); Ctrl+C itself is refused
+// once, as it would swallow copy everywhere. Changes apply at once. A
 // shortcut the system refuses stays saved, with the reason shown inline.
 
 import { KeyboardEvent, useState } from "react";
@@ -10,13 +11,6 @@ import type { HotkeySettings, Shortcut } from "./api";
 import { NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
 import type { AppSettingsState } from "./useAppSettings";
-
-/** Ctrl+C, Ctrl+C: the hotkey a fresh app has. */
-const DEFAULT_HOTKEY: HotkeySettings = {
-  enabled: true,
-  shortcut: { ctrl: true, alt: false, shift: false, win: false, key: "KeyC" },
-  pressTwice: true,
-};
 
 const MODIFIER_KEYS = ["Control", "Alt", "Shift", "Meta", "OS", "AltGraph"];
 
@@ -26,7 +20,7 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
   const [recordError, setRecordError] = useState<string | null>(null);
 
   if (settings === null) return <NoticeBox notice={notice} onDismiss={dismissNotice} />;
-  const hotkey = settings.hotkey;
+  const { hotkey, defaultHotkey } = settings;
   const status = settings.hotkeyStatus;
   const unsupported = status.state === "unsupported";
   const set = (change: Partial<HotkeySettings>) => void update({ hotkey: { ...hotkey, ...change } });
@@ -58,6 +52,10 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
       setRecordError(strings.shortcutNeedsModifier);
       return;
     }
+    if (takesCopy({ ...hotkey, shortcut })) {
+      setRecordError(strings.copyPressedOnce);
+      return;
+    }
     stopRecording();
     set({ shortcut });
   };
@@ -71,9 +69,9 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
   };
 
   const isDefault =
-    hotkey.enabled === DEFAULT_HOTKEY.enabled &&
-    hotkey.pressTwice === DEFAULT_HOTKEY.pressTwice &&
-    sameShortcut(hotkey.shortcut, DEFAULT_HOTKEY.shortcut);
+    hotkey.enabled === defaultHotkey.enabled &&
+    hotkey.pressTwice === defaultHotkey.pressTwice &&
+    sameShortcut(hotkey.shortcut, defaultHotkey.shortcut);
   const off = unsupported || !hotkey.enabled;
 
   return (
@@ -118,7 +116,12 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
             type="checkbox"
             checked={hotkey.pressTwice}
             disabled={busy || off}
-            onChange={(e) => set({ pressTwice: e.target.checked })}
+            onChange={(e) => {
+              const pressTwice = e.target.checked;
+              const refused = takesCopy({ ...hotkey, pressTwice });
+              setRecordError(refused ? strings.copyPressedOnce : null);
+              if (!refused) set({ pressTwice });
+            }}
           />
           {strings.pressTwice}
         </label>
@@ -132,7 +135,10 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
             type="button"
             className="button"
             disabled={busy || isDefault}
-            onClick={() => update({ hotkey: DEFAULT_HOTKEY })}
+            onClick={() => {
+              setRecordError(null);
+              void update({ hotkey: defaultHotkey });
+            }}
           >
             {strings.resetHotkey}
           </button>
@@ -152,6 +158,15 @@ function keyOf(e: KeyboardEvent): string {
   if (/^[a-z]$/i.test(e.key)) return "Key" + e.key.toUpperCase();
   if (/^[0-9]$/.test(e.key) && e.code.startsWith("Digit")) return "Digit" + e.key;
   return e.code;
+}
+
+/**
+ * Whether it is Ctrl+C pressed once, which would take copy away from every
+ * app (the backend refuses it too: `HotkeySettings::takes_copy`).
+ */
+function takesCopy(hotkey: HotkeySettings): boolean {
+  const { ctrl, alt, shift, win, key } = hotkey.shortcut;
+  return !hotkey.pressTwice && ctrl && !alt && !shift && !win && key === "KeyC";
 }
 
 function sameShortcut(a: Shortcut, b: Shortcut): boolean {

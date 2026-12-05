@@ -600,10 +600,17 @@ pub struct SettingsInfo {
     pub hotkey: HotkeySettings,
     /// Whether `hotkey` is being caught.
     pub hotkey_status: HotkeyStatus,
+    /// The hotkey "Reset to default" restores.
+    pub default_hotkey: HotkeySettings,
 }
 
 impl SettingsInfo {
     fn new(settings: &Settings, hotkey_status: HotkeyStatus) -> Self {
-        Self { interface: settings.interface, hotkey: settings.hotkey.clone(), hotkey_status }
+        Self {
+            interface: settings.interface,
+            hotkey: settings.hotkey.clone(),
+            hotkey_status,
+            default_hotkey: HotkeySettings::default(),
+        }
     }
 }

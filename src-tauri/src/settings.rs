@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::hotkey::virtual_key;
+use crate::hotkey::{UNUSABLE_KEY, virtual_key};
 
 /// Everything in `settings.json`. Each group defaults field by field, so a
 /// file from an older version gains the new fields' defaults.
@@ -157,6 +157,9 @@ impl Settings {
         if !self.hotkey.shortcut.has_usable_key() {
             return Err(SettingsError::UnusableKey);
         }
+        if self.hotkey.takes_copy() {
+            return Err(SettingsError::CopyPressedOnce);
+        }
         Ok(())
     }
 
@@ -171,7 +174,18 @@ impl Settings {
         if !shortcut.has_modifier() || !shortcut.has_usable_key() {
             self.hotkey.shortcut = Shortcut::default();
         }
+        if self.hotkey.takes_copy() {
+            self.hotkey.press_twice = true;
+        }
         self
+    }
+}
+
+impl HotkeySettings {
+    /// Whether it is Ctrl+C pressed once, which as a global shortcut would
+    /// swallow copy in every app.
+    pub fn takes_copy(&self) -> bool {
+        !self.press_twice && self.shortcut == Shortcut::default()
     }
 }
 
@@ -196,6 +210,8 @@ pub enum SettingsError {
     NoModifier,
     /// A shortcut on a key a hotkey can't use.
     UnusableKey,
+    /// Ctrl+C pressed once (see [`HotkeySettings::takes_copy`]).
+    CopyPressedOnce,
     /// The file couldn't be written.
     Save(std::io::Error),
 }
@@ -207,7 +223,10 @@ impl std::fmt::Display for SettingsError {
                 f.write_str("Start to system tray and Close to system tray need the system tray icon.")
             }
             Self::NoModifier => f.write_str("A shortcut needs Ctrl, Alt or Win."),
-            Self::UnusableKey => f.write_str("A shortcut can't use that key."),
+            Self::UnusableKey => f.write_str(UNUSABLE_KEY),
+            Self::CopyPressedOnce => f.write_str(
+                "Ctrl+C can't be pressed once: that would stop copying everywhere. Turn on Press twice.",
+            ),
             Self::Save(e) => write!(f, "Couldn't save the settings: {e}"),
         }
     }

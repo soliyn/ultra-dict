@@ -224,6 +224,7 @@ export const strings = {
   pressTwiceHint: "On: press the shortcut twice quickly, as in Ctrl+C, Ctrl+C. Off: press it once.",
   resetHotkey: "Reset to default",
   shortcutNeedsModifier: "A shortcut needs Ctrl, Alt or Win.",
+  copyPressedOnce: "Ctrl+C can't be pressed once: that would stop copying everywhere. Turn on Press twice.",
   hotkeyFailed: (reason: string) => `This shortcut doesn't work: ${reason} It stays saved.`,
   hotkeysUnsupported: "Not supported on this platform yet.",
   /** "Ctrl+C", or "Ctrl+C, Ctrl+C" for a double press. */

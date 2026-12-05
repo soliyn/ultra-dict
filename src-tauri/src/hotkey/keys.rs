@@ -9,6 +9,9 @@
 //! position. The global-shortcut plugin maps the same names to the same
 //! virtual keys.
 
+/// Why a shortcut's key was refused, shown as it is.
+pub const UNUSABLE_KEY: &str = "A shortcut can't use that key.";
+
 /// The Windows virtual-key code of the key `code` names, or `None` if a
 /// hotkey can't use it (unknown, or a modifier key).
 pub fn virtual_key(code: &str) -> Option<u32> {

@@ -37,7 +37,7 @@ pub fn register<R: Runtime>(
     shortcut: &Shortcut,
 ) -> Result<Registered<R>, HotkeyError> {
     let code = Code::from_str(&shortcut.key)
-        .map_err(|_| HotkeyError::Failed("A shortcut can't use that key.".into()))?;
+        .map_err(|_| HotkeyError::Failed(super::UNUSABLE_KEY.into()))?;
     let mut modifiers = Modifiers::empty();
     for (on, modifier) in [
         (shortcut.ctrl, Modifiers::CONTROL),
