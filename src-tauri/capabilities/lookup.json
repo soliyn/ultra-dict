@@ -1,0 +1,16 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "lookup",
+	"description": "Capability for the clipboard lookup window: articles, search (for \"did you mean\"), recording a chosen suggestion, the scripts toggle, events (the next word, indexing), its title, and hiding itself (Esc)",
+	"windows": ["lookup"],
+	"permissions": [
+		"core:event:allow-listen",
+		"core:event:allow-unlisten",
+		"core:window:allow-set-title",
+		"core:window:allow-hide",
+		"allow-article",
+		"allow-search",
+		"allow-record-lookup",
+		"allow-set-allow-scripts"
+	]
+}

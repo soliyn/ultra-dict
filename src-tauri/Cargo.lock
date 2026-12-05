@@ -4315,6 +4315,7 @@ dependencies = [
  "lsa",
  "mdictlib",
  "percent-encoding",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4325,6 +4326,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "unicode-normalization",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
