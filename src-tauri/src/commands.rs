@@ -16,7 +16,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
-use crate::{SharedLibrary, lock_library};
+use crate::settings::{HotkeySettings, InterfaceSettings, Settings};
+use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Name of the event the background indexer emits, with an
 /// [`IndexingEvent`] payload.
@@ -239,6 +240,34 @@ pub async fn remove_dictionary(
 ) -> Result<Vec<DictionaryInfo>, String> {
     let id = DictionaryId::from_raw(dictionary_id);
     with_library(&library, |lib| lib.remove(id)).map(list)
+}
+
+/// The Interface and Hotkeys settings.
+#[tauri::command]
+pub async fn settings(settings: State<'_, SharedSettings>) -> Result<SettingsInfo, String> {
+    Ok(SettingsInfo::from(lock_settings(&settings).get()))
+}
+
+/// Replaces the groups given (Interface, Hotkeys), saves the settings and
+/// returns them. Rejects an invalid combination, changing nothing.
+#[tauri::command]
+pub async fn update_settings(
+    settings: State<'_, SharedSettings>,
+    interface: Option<InterfaceSettings>,
+    hotkey: Option<HotkeySettings>,
+) -> Result<SettingsInfo, String> {
+    let mut store = lock_settings(&settings);
+    let updated = store
+        .update(|s| {
+            if let Some(interface) = interface {
+                s.interface = interface;
+            }
+            if let Some(hotkey) = hotkey {
+                s.hotkey = hotkey;
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(SettingsInfo::from(updated))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -521,5 +550,19 @@ impl From<library::Article> for Article {
             })
             .collect();
         Self { sections, see_also: article.see_also }
+    }
+}
+
+/// The settings the Settings pages show and change.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInfo {
+    pub interface: InterfaceSettings,
+    pub hotkey: HotkeySettings,
+}
+
+impl From<&Settings> for SettingsInfo {
+    fn from(settings: &Settings) -> Self {
+        Self { interface: settings.interface, hotkey: settings.hotkey.clone() }
     }
 }

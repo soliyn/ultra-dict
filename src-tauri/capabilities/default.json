@@ -31,6 +31,8 @@
 		"allow-set-enabled",
 		"allow-rename-dictionary",
 		"allow-move-dictionary",
-		"allow-remove-dictionary"
+		"allow-remove-dictionary",
+		"allow-settings",
+		"allow-update-settings"
 	]
 }

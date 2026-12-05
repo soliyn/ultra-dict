@@ -3,6 +3,7 @@ pub mod format;
 pub mod library;
 pub mod popout;
 pub mod protocol;
+pub mod settings;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::library::{Library, LibraryError};
+use crate::settings::SettingsStore;
 
 /// The library as Tauri state, shared by the commands and the `dict` scheme.
 pub type SharedLibrary = Mutex<Library>;
@@ -20,6 +22,18 @@ pub type SharedLibrary = Mutex<Library>;
 pub(crate) fn lock_library(library: &SharedLibrary) -> MutexGuard<'_, Library> {
     library.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The app's preferences as Tauri state.
+pub type SharedSettings = Mutex<SettingsStore>;
+
+/// Locks the shared settings, recovering from a panic mid-call as
+/// [`lock_library`] does: a save replaces the file whole, or not at all.
+pub(crate) fn lock_settings(settings: &SharedSettings) -> MutexGuard<'_, SettingsStore> {
+    settings.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// File name of the settings inside the app data directory.
+const SETTINGS_FILE: &str = "settings.json";
 
 /// File name of the library database inside the app data directory.
 const LIBRARY_FILE: &str = "library.sqlite3";
@@ -49,6 +63,9 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // The app data folder itself, even with `ULTRA_DICT_LIBRARY` set.
+            let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
+            app.manage(Mutex::new(settings));
             let path = match library_override() {
                 Some(path) => path,
                 None => app.path().app_data_dir()?.join(LIBRARY_FILE),
@@ -82,7 +99,8 @@ pub fn start_indexer<R: Runtime>(app: &AppHandle<R>) -> Result<(), LibraryError>
 }
 
 /// Registers every frontend-callable command. The app's state must include
-/// a [`SharedLibrary`] and its indexer (see [`start_indexer`]).
+/// a [`SharedLibrary`], its indexer (see [`start_indexer`]) and the
+/// [`SharedSettings`].
 ///
 /// Adding a command: write it in [`commands`] and list it here.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -108,5 +126,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::rename_dictionary,
         commands::move_dictionary,
         commands::remove_dictionary,
+        commands::settings,
+        commands::update_settings,
     ])
 }

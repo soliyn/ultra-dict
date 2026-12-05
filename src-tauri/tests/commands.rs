@@ -15,6 +15,7 @@ use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
+use ultra_dict_lib::settings::SettingsStore;
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -39,11 +40,28 @@ impl TestApp {
         Self::with_context(tauri::generate_context!(test = true))
     }
 
+    /// An app on the app data folder `dir`, as a restart would open it.
+    fn in_dir(dir: TempDir) -> Self {
+        Self::with_context_in(mock_context(noop_assets()), dir)
+    }
+
+    /// Quits this app and starts a new one on the same app data folder.
+    fn restart(self) -> Self {
+        let Self { _dir: dir, app, .. } = self;
+        drop(app);
+        Self::in_dir(dir)
+    }
+
     fn with_context(context: Context<MockRuntime>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::with_context_in(context, tempfile::tempdir().unwrap())
+    }
+
+    fn with_context_in(context: Context<MockRuntime>, dir: TempDir) -> Self {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+        let settings = SettingsStore::load(dir.path().join("settings.json"));
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
+            .manage(Mutex::new(settings))
             .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
@@ -460,4 +478,118 @@ fn only_the_main_window_may_close_itself() {
     assert!(denied.to_string().contains("not allowed"), "{denied}");
     app.invoke("plugin:window|close", json!({ "label": "main" }))
         .expect("the main window may close itself");
+}
+
+/// The settings a fresh app data folder gives.
+fn default_settings() -> Value {
+    json!({
+        "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
+        "hotkey": {
+            "enabled": true,
+            "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
+            "pressTwice": true,
+        },
+    })
+}
+
+#[test]
+fn a_fresh_app_data_folder_gives_the_default_settings() {
+    let app = TestApp::new();
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn updated_settings_are_read_back_after_a_restart() {
+    let app = TestApp::new();
+    let interface = json!({ "trayIcon": false, "startToTray": false, "closeToTray": false });
+    let hotkey = json!({
+        "enabled": false,
+        "shortcut": { "ctrl": true, "alt": true, "shift": false, "win": false, "key": "KeyD" },
+        "pressTwice": false,
+    });
+    let updated = app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+    assert_eq!(updated["interface"], interface);
+    assert_eq!(updated["hotkey"], default_settings()["hotkey"]);
+    let updated = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap();
+    let expected = json!({ "interface": interface, "hotkey": hotkey });
+    assert_eq!(updated, expected);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), expected);
+}
+
+#[test]
+fn a_malformed_settings_file_gives_the_defaults_and_is_replaced_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("settings.json"), "{ not json").unwrap();
+    let app = TestApp::in_dir(dir);
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+
+    let interface = json!({ "trayIcon": true, "startToTray": true, "closeToTray": true });
+    app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["interface"], interface);
+}
+
+#[test]
+fn an_incoherent_settings_file_is_made_coherent() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = json!({
+        "interface": { "trayIcon": false, "closeToTray": true },
+        "hotkey": {
+            "shortcut": { "ctrl": false, "alt": false, "shift": true, "win": false, "key": "KeyX" },
+        },
+    });
+    std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
+    let app = TestApp::in_dir(dir);
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(
+        settings["interface"],
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": false })
+    );
+    assert_eq!(settings["hotkey"], default_settings()["hotkey"]);
+}
+
+#[test]
+fn only_the_main_window_may_read_and_change_settings() {
+    let app = TestApp::with_app_capabilities();
+    app.invoke("settings", json!({})).expect("the main window may read the settings");
+    let interface = default_settings()["interface"].clone();
+    app.invoke("update_settings", json!({ "interface": interface }))
+        .expect("the main window may change the settings");
+
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let (_, popout) = app
+        .app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.starts_with("popout-"))
+        .expect("pop-out window");
+    for (cmd, args) in [("settings", json!({})), ("update_settings", json!({ "interface": interface }))] {
+        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+}
+
+#[test]
+fn incoherent_settings_are_rejected_with_a_message() {
+    let app = TestApp::new();
+    for interface in [
+        json!({ "trayIcon": false, "startToTray": true, "closeToTray": false }),
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": true }),
+    ] {
+        let error = app.invoke("update_settings", json!({ "interface": interface })).unwrap_err();
+        assert_eq!(error, "Start to system tray and Close to system tray need the system tray icon.");
+    }
+
+    let no_modifier = json!({
+        "enabled": true,
+        "shortcut": { "ctrl": false, "alt": false, "shift": true, "win": false, "key": "KeyC" },
+        "pressTwice": true,
+    });
+    let error = app.invoke("update_settings", json!({ "hotkey": no_modifier })).unwrap_err();
+    assert_eq!(error, "A shortcut needs Ctrl, Alt or Win.");
+
+    // Nothing was changed by the rejected updates.
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
 }

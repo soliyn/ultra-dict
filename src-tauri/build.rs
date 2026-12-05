@@ -24,6 +24,8 @@ const COMMANDS: &[&str] = &[
     "rename_dictionary",
     "move_dictionary",
     "remove_dictionary",
+    "settings",
+    "update_settings",
 ];
 
 fn main() {
