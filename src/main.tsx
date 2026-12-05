@@ -4,11 +4,20 @@ import App from "./App";
 import PopoutApp from "./PopoutApp";
 
 // A pop-out window carries its word in the query string
-// (src-tauri/src/popout.rs); the main window has none.
-const popoutWord = new URLSearchParams(window.location.search).get("popout");
+// (src-tauri/src/popout.rs), and so does the clipboard lookup window
+// (src-tauri/src/lookup.rs); the main window has neither.
+const params = new URLSearchParams(window.location.search);
+const popoutWord = params.get("popout");
+const lookupWord = params.get("lookup");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {popoutWord === null ? <App /> : <PopoutApp word={popoutWord} />}
+    {lookupWord !== null ? (
+      <PopoutApp word={lookupWord} lookup />
+    ) : popoutWord !== null ? (
+      <PopoutApp word={popoutWord} />
+    ) : (
+      <App />
+    )}
   </React.StrictMode>,
 );

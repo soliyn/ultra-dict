@@ -39,6 +39,7 @@ export const strings = {
   addFailed: (message: string) => `Couldn't add the dictionary: ${message}`,
   dismiss: "Dismiss",
   noArticle: "No dictionary has this word.",
+  noArticleFor: (word: string) => `No article for “${word}”`,
   seeAlso: "See also:",
   expandAll: "Expand all",
   collapseAll: "Collapse all",

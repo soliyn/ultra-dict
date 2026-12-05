@@ -6,21 +6,30 @@
 // articles, the scripts toggle, the indexing event and its own title; so
 // links followed here move through this window's own session history, and
 // aren't recorded as recent lookups.
+//
+// The clipboard lookup window (`lookup`, src-tauri/src/lookup.rs) is the
+// same view: each word the hotkey sends adds a history entry, Esc hides the
+// window, and when nothing matches it offers the "did you mean"
+// suggestions, a chosen one being recorded as a lookup
+// (capabilities/lookup.json adds search, record_lookup and hide).
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
 import { BackForward, useHistoryKeys } from "./HistoryNav";
+import { strings } from "./strings";
 import { useHistory } from "./useHistory";
 import "./App.css";
 
 interface Props {
   /** The word the window was opened on. */
   word: string;
+  /** Whether this is the clipboard lookup window. */
+  lookup?: boolean;
 }
 
-export default function PopoutApp({ word }: Props) {
+export default function PopoutApp({ word, lookup = false }: Props) {
   const history = useHistory();
   const { open, back, forward } = history;
   useEffect(() => open(word), [open, word]);
@@ -43,6 +52,38 @@ export default function PopoutApp({ word }: Props) {
 
   useHistoryKeys(back, forward);
 
+  // The lookup window: the hotkey's next words, and Esc to hide it.
+  useEffect(() => {
+    if (!lookup) return;
+    const unlisten = api.onLookup((next) => open(next));
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      getCurrentWindow()
+        .hide()
+        .catch(() => {});
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      void unlisten.then((stop) => stop());
+    };
+  }, [lookup, open]);
+
+  const chooseSuggestion = useCallback(
+    (suggestion: string) => {
+      open(suggestion);
+      api.recordLookup(suggestion).catch(() => {});
+    },
+    [open],
+  );
+  const noArticle = useCallback(
+    (headword: string) => (
+      <NoArticle headword={headword} libraryVersion={libraryVersion} onChoose={chooseSuggestion} />
+    ),
+    [libraryVersion, chooseSuggestion],
+  );
+
   return (
     <div className="app">
       <main className="article-pane">
@@ -54,8 +95,57 @@ export default function PopoutApp({ word }: Props) {
             onForward={forward}
           />
         </nav>
-        <ArticleView headword={current} libraryVersion={libraryVersion} onOpenEntry={open} />
+        <ArticleView
+          headword={current}
+          libraryVersion={libraryVersion}
+          onOpenEntry={open}
+          noArticle={lookup ? noArticle : undefined}
+        />
       </main>
+    </div>
+  );
+}
+
+/** The lookup window's "No article for …", with "did you mean" suggestions. */
+function NoArticle({
+  headword,
+  libraryVersion,
+  onChoose,
+}: {
+  headword: string;
+  libraryVersion: number;
+  onChoose: (word: string) => void;
+}) {
+  const [suggestions, setSuggestions] = useState<{ headword: string; words: string[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    api
+      .search(headword, 0, 1)
+      .then((page) => current && setSuggestions({ headword, words: page.suggestions }))
+      .catch(() => current && setSuggestions({ headword, words: [] }));
+    return () => {
+      current = false;
+    };
+  }, [headword, libraryVersion]);
+  const words = suggestions?.headword === headword ? suggestions.words : [];
+
+  return (
+    <div className="suggestions">
+      <p className="placeholder">{strings.noArticleFor(headword)}</p>
+      {words.length > 0 && (
+        <>
+          <p className="placeholder">{strings.didYouMean}</p>
+          <ul className="word-links">
+            {words.map((word) => (
+              <li key={word}>
+                <button className="word-link" onClick={() => onChoose(word)}>
+                  {word}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
