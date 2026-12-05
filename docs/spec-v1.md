@@ -6,7 +6,7 @@ A desktop dictionary app: the user adds dictionary files of various formats and 
 
 **In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict and DSL formats and Lingvo sound archives, everything below.
 
-**Out of v1** (design must not preclude them): mobile; system-wide hotkey / clipboard / tray lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
+**Out of v1** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't), and hotkeys other than the clipboard lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
 
 License: AGPL-3.0-only (`LICENSE`). Chosen so the app can ship `mdictlib`, which appears to contain AGPL-3.0-only `mdict-rs` code (see MDict below). AGPL-3.0-only matches `mdict-rs`'s licence. Switching back to a permissive licence would mean replacing `mdictlib` first.
 
@@ -129,7 +129,30 @@ Indexing:
 ## History
 
 - Session back/forward (above).
-- Persistent recent-lookups list in SQLite, capped at ~1,000 entries, user-clearable.
+- Persistent recent-lookups list in SQLite, capped at ~1,000 entries, user-clearable. The main window records every lookup; the clipboard hotkey only words it found (see below).
+
+## Clipboard hotkey, lookup window and tray
+
+A system-wide hotkey looks up the text just copied in another app and shows it in a lookup window; a tray icon keeps the app, and so the hotkey, running when the main window is closed (#67).
+
+- **Settings file:** the app's preferences live in `settings.json` in the app data folder, owned by a Rust `settings` module, not in the library database (so `ULTRA_DICT_LIBRARY` doesn't touch it). Rust reads it in `setup`, before any page loads. It holds the Interface and Hotkeys settings below, the lookup window's last size and position (each absent until set; the position only once the user has moved the window), and whether the tray notice was shown. A missing or malformed file gives the defaults (a malformed one is replaced on the next save); writes are atomic (temp file, then rename). Changes apply at once: the tray icon appears or goes, the hotkey is re-registered.
+- **Interface page** (Settings), section "System tray icon": "Enable system tray icon" (on), "Start to system tray" (off), "Close to system tray" (on). The last two need the first: the page disables them while it is off, and the settings module keeps them off.
+  - With the tray icon off, × on the main window quits the app, as before. With close to tray on, × hides the main window instead; the first time ever, a notification says the app is still running in the system tray.
+  - Started to the tray, the main window never flashes on screen: it is created hidden and shown by `setup` unless start to tray applies.
+  - The tray icon's left click shows and focuses the main window. Its menu: Show Ultra Dict, Settings… (shows the main window and opens Settings), a "Look up clipboard text" checkbox kept in step with the setting, and Exit. Exit and File > Exit always quit, closing the pop-outs and the lookup window.
+- **Single instance:** launching the app again shows, unminimises and focuses the running app's main window, and the second copy exits.
+- **Hotkeys page** (Settings): "Look up clipboard text" (on); the shortcut, recorded by clicking the field and pressing a chord (Esc cancels); "Press twice" (on); "Reset to default" (Ctrl+C, Ctrl+C). A shortcut needs Ctrl, Alt or Win, so it can't take over ordinary typing. If a shortcut can't be registered (another app owns it), the page shows the reason inline, and the setting stays saved but inactive. Off Windows the page says "Not supported on this platform yet".
+- **How the hotkey is caught (Windows only in v1):**
+  - A double press (the default, Ctrl+C twice within 500 ms; the interval is fixed) goes through a low-level keyboard hook (`WH_KEYBOARD_LL`) that only watches and passes every key on, so a single Ctrl+C still copies everywhere. `RegisterHotKey` can't be used for it, as it would swallow copy system-wide. Another key in between, a missing modifier, or auto-repeat from holding the chord doesn't count. After the second press the app waits briefly for the copy to reach the clipboard, then reads its plain text. The hook can't see keys typed into elevated (admin) windows.
+  - A single chord (e.g. Ctrl+Alt+D) is registered as a global shortcut, which consumes it: the app in front never sees it.
+  - It works the same inside Ultra Dict, and while the main window is minimised or in the tray.
+- **Clipboard text to query:** trimmed, leading and trailing punctuation and quotes (Unicode punctuation) stripped (`"word,"` → `word`), inner whitespace collapsed, so short phrases ("take off") are looked up as phrases. Empty text, text with a line break or over about 80 characters, and a clipboard without text are ignored: no window, nothing recorded.
+- **Lookup:** the same search as the main window, opening the first result (case- and diacritic-insensitive, redirects followed). A found word is recorded in the recent lookups; text that finds nothing is not. A "did you mean" suggestion chosen in the lookup window counts as found and is recorded; links followed inside it are not, as in pop-outs.
+- **Lookup window:** one reusable window, created on first use, then hidden and shown again until the app quits. It is the pop-out view (its own back/forward through its lookups and followed links, entry links staying in it, sounds playing as in the main window), with "Open in main window" in place of Pop out. When nothing matches it says "No article for "…"" and offers the "did you mean" suggestions.
+  - It takes focus when shown, isn't always-on-top, and stays open when focus goes back to the other app. Esc hides it.
+  - A lookup while it is open adds a history entry, brings it to the front and leaves it where it is.
+  - **Placement:** the first time, 500×600 centred on the monitor under the mouse pointer; then its remembered size (saved on resize) and position (saved on move). A remembered position on no monitor any more falls back to centring, and a size larger than the monitor is clamped to it.
+- **"Open in main window":** shows, unminimises and focuses the main window (from the tray too) and opens the lookup window's word in the active tab as a new history entry.
 
 ## Frontend
 
@@ -158,3 +181,4 @@ Plain React with hooks and plain CSS; no router or state library until a concret
 
    This slice also runs the script-isolation check, and it replaces the prototype's mock data and window-per-entry flow.
 2. **Widen:** add folder, enable/disable and ordering, redirects, multiple dictionaries per article, "see also", "did you mean", sound, scripts toggle, history (session + persistent), pop-out, startup change detection and reindex, missing/re-locate, renaming.
+3. **Clipboard hotkey and tray** (#67): this spec section; the settings file and Interface page, with the tray, single instance and the notice; the lookup window, with its placement and "Open in main window"; the hotkey and Hotkeys page, with the clipboard lookup.
