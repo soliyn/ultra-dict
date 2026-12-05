@@ -19,6 +19,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
 import { BackForward, useHistoryKeys } from "./HistoryNav";
+import { NoticeBox } from "./LibraryPages";
+import { Suggestions } from "./ResultsList";
 import { strings } from "./strings";
 import { useHistory } from "./useHistory";
 import "./App.css";
@@ -121,14 +123,10 @@ export default function PopoutApp({ word, lookup = false }: Props) {
             </>
           )}
         </nav>
-        {openError !== null && (
-          <div className="notice" role="alert">
-            <span>{openError}</span>
-            <button className="notice-dismiss" onClick={() => setOpenError(null)} aria-label={strings.dismiss}>
-              ×
-            </button>
-          </div>
-        )}
+        <NoticeBox
+          notice={openError === null ? null : { message: openError, error: true }}
+          onDismiss={() => setOpenError(null)}
+        />
         <ArticleView
           headword={current}
           libraryVersion={libraryVersion}
@@ -164,22 +162,9 @@ function NoArticle({
   const words = suggestions?.headword === headword ? suggestions.words : [];
 
   return (
-    <div className="suggestions">
+    <div>
       <p className="placeholder">{strings.noArticleFor(headword)}</p>
-      {words.length > 0 && (
-        <>
-          <p className="placeholder">{strings.didYouMean}</p>
-          <ul className="word-links">
-            {words.map((word) => (
-              <li key={word}>
-                <button className="word-link" onClick={() => onChoose(word)}>
-                  {word}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <Suggestions words={words} onChoose={onChoose} />
     </div>
   );
 }
