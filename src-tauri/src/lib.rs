@@ -11,7 +11,7 @@ pub mod tray;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
+use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::hotkey::{ActiveHotkey, Hotkey, HotkeyError};
@@ -57,23 +57,50 @@ fn library_override() -> Option<PathBuf> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    protocol::register(with_commands(Builder::default()))
+    // Registered first, so a second copy of the app exits before anything
+    // else starts: it shows the running copy's main window instead.
+    let builder = Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    protocol::register(with_commands(builder))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        // Pop-outs and the lookup window go with the main window: the app
-        // quits when it closes.
         .on_window_event(|window, event| {
-            if window.label() == popout::MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
-                popout::close_all(window.app_handle());
-                lookup::close(window.app_handle());
+            if window.label() != popout::MAIN_LABEL {
+                return;
+            }
+            match event {
+                // × hides the main window instead with "Close to system tray" on.
+                WindowEvent::CloseRequested { api, .. } => {
+                    if let tray::MainClose::Hide { first_time } = tray::close_main(window.app_handle()) {
+                        api.prevent_close();
+                        if first_time {
+                            tray::show_tray_notice(window.app_handle());
+                        }
+                    }
+                }
+                // Pop-outs and the lookup window go with the main window: the
+                // app quits when it closes.
+                WindowEvent::Destroyed => {
+                    popout::close_all(window.app_handle());
+                    lookup::close(window.app_handle());
+                }
+                _ => {}
             }
         })
         .setup(|app| {
             // The app data folder itself, even with `ULTRA_DICT_LIBRARY` set.
             let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
-            let tray_icon = settings.get().interface.tray_icon;
+            let interface = settings.get().interface;
             app.manage(Mutex::new(settings));
-            tray::install(app.handle(), tray_icon)?;
+            tray::install(app.handle(), interface.tray_icon)?;
+            // The main window is created hidden (tauri.conf.json), so starting
+            // to the tray never flashes it on screen.
+            if !interface.starts_in_tray()
+                && let Some(main) = app.get_webview_window(popout::MAIN_LABEL)
+            {
+                main.show()?;
+            }
             let path = match library_override() {
                 Some(path) => path,
                 None => app.path().app_data_dir()?.join(LIBRARY_FILE),
@@ -94,14 +121,8 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            // However the app quits, the lookup window's last move is kept.
-            if let RunEvent::Exit = event {
-                lookup::save_placement(app);
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
@@ -148,6 +169,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::remove_dictionary,
         commands::settings,
         commands::update_settings,
+        commands::exit,
         commands::lookup_ready,
         commands::open_in_main_window,
     ])

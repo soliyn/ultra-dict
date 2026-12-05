@@ -178,6 +178,12 @@ pub async fn pop_out<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<
         .map_err(|e| format!("cannot open a window: {e}"))
 }
 
+/// Quits the app (File > Exit), even with "Close to system tray" on.
+#[tauri::command]
+pub async fn exit<R: Runtime>(app: AppHandle<R>) {
+    crate::tray::quit(&app);
+}
+
 /// Called by the lookup window's page once it listens for words: returns
 /// the words sent while it was still loading, oldest first.
 #[tauri::command]

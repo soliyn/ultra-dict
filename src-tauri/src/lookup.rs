@@ -10,7 +10,11 @@
 //! The lookup window (label [`LABEL`]) is created on first use, then hidden
 //! (by Esc or ×) and shown again until the app quits. It loads the app's
 //! page as `index.html?lookup=<word>`, which renders the pop-out article
-//! view; later words reach it as [`LOOKUP_EVENT`]s.
+//! view; later words reach it as [`LOOKUP_EVENT`]s, or wait for
+//! [`page_ready`] while the page is still loading. It opens where
+//! [`placement`] says, and remembers where the user moves and resizes it
+//! (saved to the settings file by [`save_placement`]). Its "Open in main
+//! window" is [`open_in_main_window`].
 //! `capabilities/lookup.json` grants it only what that view needs.
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};

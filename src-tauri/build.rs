@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "remove_dictionary",
     "settings",
     "update_settings",
+    "exit",
     "lookup_ready",
     "open_in_main_window",
 ];

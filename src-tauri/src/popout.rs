@@ -32,15 +32,18 @@ const HEIGHT: f64 = 700.0;
 /// `tauri.conf.json`).
 pub fn open<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWindow<R>> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let mut config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == MAIN_LABEL)
-        .cloned()
-        .unwrap_or_else(WindowConfig::default);
-    config.label = format!("{LABEL_PREFIX}{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let main = app.config().app.windows.iter().find(|w| w.label == MAIN_LABEL).cloned();
+    let label = format!("{LABEL_PREFIX}{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let config = window_config(&main.unwrap_or_default(), &label, word);
+    WebviewWindowBuilder::from_config(app, &config)?.build()
+}
+
+/// The configuration of pop-out `label` on `word`: the main window's
+/// `main`, retitled and resized. Shown at once, though the main window is
+/// created hidden (see `setup`).
+fn window_config(main: &WindowConfig, label: &str, word: &str) -> WindowConfig {
+    let mut config = main.clone();
+    config.label = label.to_owned();
     config.title = word.to_owned();
     config.url = WebviewUrl::App(page_path(word).into());
     config.width = WIDTH;
@@ -48,9 +51,10 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<Webview
     config.x = None;
     config.y = None;
     config.center = false;
+    config.visible = true;
     config.focus = true;
     config.create = true;
-    WebviewWindowBuilder::from_config(app, &config)?.build()
+    config
 }
 
 /// The app page that shows `word` alone.
@@ -76,5 +80,18 @@ mod tests {
     fn page_path_encodes_the_word() {
         assert_eq!(page_path("go"), "index.html?popout=go");
         assert_eq!(page_path("a b&c=d+é"), "index.html?popout=a%20b%26c%3Dd%2B%C3%A9");
+    }
+
+    #[test]
+    fn a_pop_out_shows_though_the_main_window_starts_hidden() {
+        let main = WindowConfig {
+            visible: false,
+            additional_browser_args: Some("--args".into()),
+            ..WindowConfig::default()
+        };
+        let config = window_config(&main, "popout-1", "go");
+        assert!(config.visible);
+        assert_eq!(config.label, "popout-1");
+        assert_eq!(config.additional_browser_args.as_deref(), Some("--args"));
     }
 }
