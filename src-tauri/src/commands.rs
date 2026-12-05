@@ -193,10 +193,11 @@ pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
 }
 
 /// Shows the main window (from the tray too) and opens `headword` in its
-/// active tab, as the lookup window's "Open in main window" does.
+/// active tab, as the lookup window's "Open in main window" does; recorded
+/// as a lookup only if it has an article.
 #[tauri::command]
 pub async fn open_in_main_window<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
-    crate::lookup::open_in_main_window(&app, &headword).map_err(|e| format!("cannot open the main window: {e}"))
+    crate::lookup::open_in_main_window(&app, &headword)
 }
 
 /// Every dictionary, in library order.

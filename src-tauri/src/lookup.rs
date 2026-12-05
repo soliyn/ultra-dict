@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
+use serde::Serialize;
 use tauri::utils::config::WindowConfig;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Runtime, WebviewUrl,
@@ -39,8 +40,8 @@ pub const LABEL: &str = "lookup";
 /// Event sent to the lookup window with the next word to show (a string).
 pub const LOOKUP_EVENT: &str = "lookup";
 
-/// Event asking the main window to open a word (a string) in its active
-/// tab, sent by "Open in main window".
+/// Event asking the main window to open a word in its active tab, sent by
+/// "Open in main window" (`{ headword, record }`, see [`open_in_main_window`]).
 pub const OPEN_IN_MAIN_EVENT: &str = "open-in-main";
 
 /// Query parameter carrying the first word to show.
@@ -392,11 +393,26 @@ pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
     std::mem::take(&mut page.waiting)
 }
 
+/// The [`OPEN_IN_MAIN_EVENT`] payload.
+#[derive(Clone, Serialize)]
+struct OpenInMain<'a> {
+    headword: &'a str,
+    /// Whether to record it as a lookup: not when it has no article, as
+    /// copied text that found nothing stays out of the recent lookups.
+    record: bool,
+}
+
 /// Shows, unminimises and focuses the main window, even from the tray, and
 /// asks it to open `word` in its active tab (as [`OPEN_IN_MAIN_EVENT`]).
-pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
+pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
+    let found = {
+        let state = app.state::<SharedLibrary>();
+        let library = lock_library(&state);
+        !library.article(word).map_err(|e| e.to_string())?.sections.is_empty()
+    };
     crate::tray::show_main(app);
-    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, word)
+    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, OpenInMain { headword: word, record: found })
+        .map_err(|e| format!("cannot open the main window: {e}"))
 }
 
 /// Tracks the user's moves and resizes of `window` and saves them: once it

@@ -880,7 +880,12 @@ fn the_lookup_window_opens_its_word_in_the_main_window() {
     let lookup = lookup_window(&app).expect("the lookup window opens");
 
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
-    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!("hello")]);
+    // A word without an article opens unrecorded, as the lookup left it.
+    invoke_in(&lookup, "open_in_main_window", json!({ "headword": "zzzz" })).unwrap();
+    assert_eq!(
+        opened.try_iter().collect::<Vec<_>>(),
+        [json!({ "headword": "hello", "record": true }), json!({ "headword": "zzzz", "record": false })]
+    );
 
     // A pop-out has no such button.
     app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();

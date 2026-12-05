@@ -215,10 +215,12 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [aboutOpen, openSettings]);
   // The tray menu's "Settings…" (Rust has already shown the window).
+  const openSettingsRef = useRef(openSettings);
+  openSettingsRef.current = openSettings;
   useEffect(() => {
-    const unlisten = api.onOpenSettings(() => openSettings());
+    const unlisten = api.onOpenSettings(() => openSettingsRef.current());
     return () => void unlisten.then((f) => f());
-  }, [openSettings]);
+  }, []);
 
   // Opens row `index`. Each opened row is a new history entry, except that
   // stepping through the rows with the arrow keys (`replace`) updates the
@@ -248,17 +250,18 @@ export default function App() {
     setSelectedIndex(null);
     setOpening(null);
   };
-  const openEntry = (word: string) => {
+  const openEntry = (word: string, recorded = true) => {
     leaveResults();
     dispatchTabs({ type: "open", word, replace: false });
-    record(word);
+    if (recorded) record(word);
   };
   // The lookup window's "Open in main window" (Rust has already shown this
-  // window): the word opens in the active tab as a new history entry.
+  // window): the word opens in the active tab as a new history entry,
+  // recorded unless it has no article.
   const openEntryRef = useRef(openEntry);
   openEntryRef.current = openEntry;
   useEffect(() => {
-    const unlisten = api.onOpenInMain((word) => openEntryRef.current(word));
+    const unlisten = api.onOpenInMain((word, recorded) => openEntryRef.current(word, recorded));
     return () => void unlisten.then((f) => f());
   }, []);
   const tabAction = (action: TabsAction) => {

@@ -69,9 +69,14 @@ export function openInMainWindow(headword: string): Promise<void> {
   return invoke("open_in_main_window", { headword });
 }
 
-/** Calls `handler` with each word "Open in main window" sends the main window. */
-export function onOpenInMain(handler: (word: string) => void): Promise<UnlistenFn> {
-  return listen<string>("open-in-main", (e) => handler(e.payload));
+/**
+ * Calls `handler` with each word "Open in main window" sends the main window,
+ * and whether to record it as a lookup (not when it has no article).
+ */
+export function onOpenInMain(handler: (word: string, record: boolean) => void): Promise<UnlistenFn> {
+  return listen<{ headword: string; record: boolean }>("open-in-main", (e) =>
+    handler(e.payload.headword, e.payload.record),
+  );
 }
 
 export interface FolderInfo {
