@@ -5,7 +5,6 @@
 	"windows": ["main"],
 	"permissions": [
 		"core:default",
-		"core:window:allow-close",
 		"dialog:allow-open",
 		{
 			"identifier": "opener:allow-open-url",
@@ -33,6 +32,7 @@
 		"allow-move-dictionary",
 		"allow-remove-dictionary",
 		"allow-settings",
-		"allow-update-settings"
+		"allow-update-settings",
+		"allow-exit"
 	]
 }

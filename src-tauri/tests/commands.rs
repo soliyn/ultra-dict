@@ -16,6 +16,7 @@ use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
 use ultra_dict_lib::settings::SettingsStore;
+use ultra_dict_lib::tray::{MainClose, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -463,7 +464,9 @@ fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
 }
 
 #[test]
-fn only_the_main_window_may_close_itself() {
+fn a_pop_out_may_not_quit_the_app_or_close_itself() {
+    // File > Exit is the `exit` command, which only the main window has.
+    // (The mock runtime can't quit, so the main window's call isn't made.)
     let app = TestApp::with_app_capabilities();
     app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
     let (label, popout) = app
@@ -473,11 +476,10 @@ fn only_the_main_window_may_close_itself() {
         .find(|(label, _)| label.starts_with("popout-"))
         .expect("pop-out window");
 
-    // File > Exit: `getCurrentWindow().close()`.
-    let denied = invoke_in(&popout, "plugin:window|close", json!({ "label": label })).unwrap_err();
-    assert!(denied.to_string().contains("not allowed"), "{denied}");
-    app.invoke("plugin:window|close", json!({ "label": "main" }))
-        .expect("the main window may close itself");
+    for (cmd, args) in [("exit", json!({})), ("plugin:window|close", json!({ "label": label }))] {
+        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
 }
 
 /// The settings a fresh app data folder gives.
@@ -717,9 +719,33 @@ fn the_lookup_window_may_only_read_articles_and_record_lookups() {
         ("clear_history", json!({})),
         ("pop_out", json!({ "headword": "hello" })),
         ("plugin:window|close", json!({ "label": "lookup" })),
+        ("exit", json!({})),
     ] {
         let denied = invoke_in(&lookup, cmd, args).expect_err(cmd);
         assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
     }
     assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
+}
+
+#[test]
+fn closing_the_main_window_hides_it_to_the_tray_with_a_notice_the_first_time_only() {
+    let app = TestApp::new(); // the defaults: tray icon and close to tray on
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: true });
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: false });
+
+    // The notice is never shown again, after a restart either.
+    let app = app.restart();
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: false });
+}
+
+#[test]
+fn closing_the_main_window_quits_without_close_to_tray() {
+    let app = TestApp::new();
+    for interface in [
+        json!({ "trayIcon": true, "startToTray": false, "closeToTray": false }),
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": false }),
+    ] {
+        app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+        assert_eq!(close_main(app.app.handle()), MainClose::Quit, "{interface}");
+    }
 }
