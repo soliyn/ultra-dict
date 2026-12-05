@@ -68,7 +68,6 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 pub struct Hook {
     thread_id: u32,
     hook_thread: Option<JoinHandle<()>>,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl Hook {
@@ -89,11 +88,12 @@ impl Hook {
             Ok(Err(e)) => return Err(HotkeyError::Failed(e)),
             Err(_) => return Err(HotkeyError::Failed("the hook thread stopped".into())),
         };
-        let worker = thread::Builder::new()
+        let hook = Self { thread_id, hook_thread: Some(hook_thread) };
+        thread::Builder::new()
             .name("hotkey-clipboard".into())
             .spawn(move || run_worker(fired, on_text))
             .map_err(|e| HotkeyError::Failed(e.to_string()))?;
-        Ok(Self { thread_id, hook_thread: Some(hook_thread), worker: Some(worker) })
+        Ok(hook)
     }
 }
 
@@ -101,13 +101,14 @@ impl Drop for Hook {
     fn drop(&mut self) {
         // SAFETY: posting to a thread id; fails harmlessly if it has gone.
         unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+        // The hook thread only pumps messages, so it ends at once.
         if let Some(thread) = self.hook_thread.take() {
             let _ = thread.join();
         }
-        // The hook thread's end drops the sender, which ends the worker.
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        // Its end drops the sender, which ends the worker after any lookup
+        // under way. Not joined: that lookup may be waiting for the main
+        // thread, which may be waiting for this drop.
+
     }
 }
 

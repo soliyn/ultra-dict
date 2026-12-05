@@ -27,7 +27,7 @@ pub use keys::{UNUSABLE_KEY, virtual_key};
 #[cfg(windows)]
 pub use shortcut::plugin;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
@@ -111,9 +111,17 @@ pub enum HotkeyStatus {
 type Catch = dyn Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync;
 
 /// The hotkey the app catches now, as Tauri state.
+///
+/// Catching and letting go may wait for the main thread (a global shortcut
+/// is registered there), so [`apply`](Self::apply) must not run on it once
+/// the app runs, and holds no lock that the main thread takes: the status
+/// has a lock of its own, never held while catching.
 pub struct ActiveHotkey {
     catch: Box<Catch>,
-    current: Mutex<(Option<Watcher>, HotkeyStatus)>,
+    /// What keeps the hotkey caught. Locked for a whole apply, so applies
+    /// run one at a time.
+    watcher: Mutex<Option<Watcher>>,
+    status: Mutex<HotkeyStatus>,
 }
 
 impl ActiveHotkey {
@@ -124,7 +132,7 @@ impl ActiveHotkey {
         catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
     ) -> Self {
         let status = if SUPPORTED { HotkeyStatus::Off } else { HotkeyStatus::Unsupported };
-        Self { catch: Box::new(catch), current: Mutex::new((None, status)) }
+        Self { catch: Box::new(catch), watcher: Mutex::new(None), status: Mutex::new(status) }
     }
 
     /// Catches hotkeys system-wide, looking up the clipboard text in `app`
@@ -134,35 +142,43 @@ impl ActiveHotkey {
         Self::new(move |hotkey| watch(&app, hotkey))
     }
 
-    /// Lets go of the hotkey caught now, then catches `hotkey` if it is on.
-    /// Returns, and keeps, its status; a hotkey that can't be caught stays
-    /// saved but inactive.
-    pub fn apply(&self, hotkey: &HotkeySettings) -> HotkeyStatus {
-        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Lets go of the hotkey caught now, then catches the one `saved`
+    /// returns if it is on. `saved` is read once this apply's turn comes, so
+    /// applies racing each other end on the latest settings. Returns, and
+    /// keeps, its status; a hotkey that can't be caught stays saved but
+    /// inactive. Not on the main thread once the app runs (see above).
+    pub fn apply(&self, saved: impl FnOnce() -> HotkeySettings) -> HotkeyStatus {
+        let mut watcher = lock(&self.watcher);
+        let hotkey = saved();
         // Let go first: catching the same chord again would fail otherwise.
-        current.0 = None;
+        *watcher = None;
         let status = if !SUPPORTED {
             HotkeyStatus::Unsupported
         } else if !hotkey.enabled {
             HotkeyStatus::Off
         } else {
-            match (self.catch)(hotkey) {
-                Ok(watcher) => {
-                    current.0 = Some(watcher);
+            match (self.catch)(&hotkey) {
+                Ok(caught) => {
+                    *watcher = Some(caught);
                     HotkeyStatus::Active
                 }
                 Err(HotkeyError::Unsupported) => HotkeyStatus::Unsupported,
                 Err(HotkeyError::Failed(reason)) => HotkeyStatus::Failed { reason },
             }
         };
-        current.1 = status.clone();
+        *lock(&self.status) = status.clone();
         status
     }
 
-    /// The status the last [`apply`](Self::apply) reported.
+    /// The status the last [`apply`](Self::apply) reported. Answers at
+    /// once, even while an apply is catching.
     pub fn status(&self) -> HotkeyStatus {
-        self.current.lock().unwrap_or_else(PoisonError::into_inner).1.clone()
+        lock(&self.status).clone()
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whether this platform has a hotkey.

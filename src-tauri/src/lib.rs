@@ -15,7 +15,6 @@ use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::hotkey::{ActiveHotkey, HotkeyStatus};
-use crate::settings::HotkeySettings;
 use crate::library::{Library, LibraryError};
 use crate::settings::SettingsStore;
 
@@ -98,10 +97,17 @@ pub fn run() {
             let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
             let interface = settings.get().interface;
             app.manage(Mutex::new(settings));
-            tray::install(app.handle(), interface.tray_icon)?;
+            // The app runs without a tray if it can't have one.
+            let has_tray = match tray::install(app.handle(), interface.tray_icon) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("cannot create the tray icon: {e}");
+                    false
+                }
+            };
             // The main window is created hidden (tauri.conf.json), so starting
-            // to the tray never flashes it on screen.
-            if !interface.starts_in_tray()
+            // to the tray never flashes it on screen. Without a tray it shows.
+            if !(interface.starts_in_tray() && has_tray)
                 && let Some(main) = app.get_webview_window(popout::MAIN_LABEL)
             {
                 main.show()?;
@@ -120,23 +126,29 @@ pub fn run() {
             start_indexer(app.handle()).map_err(|e| format!("cannot start indexing: {e}"))?;
             // The app runs without the hotkey if it can't be caught; the
             // Hotkeys page shows why.
-            let hotkey = ActiveHotkey::system(app.handle());
-            hotkey.apply(&lock_settings(&app.state::<SharedSettings>()).get().hotkey);
-            app.manage(hotkey);
+            // On the main thread, but before the event loop runs, so nothing
+            // else can be waiting for the hotkey yet.
+            app.manage(ActiveHotkey::system(app.handle()));
+            apply_hotkey(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
 
-/// Catches the saved `hotkey` (the app's [`ActiveHotkey`] lets go of the
-/// old one) and ticks the tray menu's "Look up clipboard text" to match.
-/// Call with the settings unlocked: a global shortcut is registered on the
-/// main thread, which may be waiting for them.
-pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>, hotkey: &HotkeySettings) -> HotkeyStatus {
-    let status = app.state::<ActiveHotkey>().apply(hotkey);
-    tray::set_hotkey_checked(app, hotkey.enabled);
-    status
+/// Catches the saved hotkey (the app's [`ActiveHotkey`] lets go of the old
+/// one) and ticks the tray menu's "Look up clipboard text" to match.
+///
+/// Call with the settings unlocked, and not on the main thread once the app
+/// runs: a global shortcut is registered on the main thread, and the tray
+/// menu changed there, so the call waits for it.
+pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
+    app.state::<ActiveHotkey>().apply(|| {
+        let hotkey = lock_settings(&app.state::<SharedSettings>()).get().hotkey.clone();
+        // In the apply's turn, so racing applies tick it in order too.
+        tray::set_hotkey_checked(app, hotkey.enabled);
+        hotkey
+    })
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which

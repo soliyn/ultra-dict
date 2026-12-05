@@ -74,7 +74,7 @@ impl TestApp {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
         let settings = SettingsStore::load(dir.path().join("settings.json"));
         // As `setup` does: catch the saved hotkey.
-        hotkey.apply(&settings.get().hotkey);
+        hotkey.apply(|| settings.get().hotkey.clone());
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
             .manage(Mutex::new(settings))
@@ -597,6 +597,39 @@ fn a_changed_hotkey_is_caught_at_once_and_the_old_one_let_go() {
     let off = hotkey_with(|h| h["enabled"] = json!(false));
     app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
     assert_eq!(taken(), expected(&["let go KeyD"]));
+}
+
+#[test]
+fn the_settings_answer_while_a_hotkey_is_being_caught() {
+    // Registering a global shortcut waits for the main thread, which may
+    // itself be reading the hotkey's status: catching must not lock it.
+    let (started, catching) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    let finished = Mutex::new(finished);
+    let app = TestApp::with_hotkey(move |hotkey| {
+        if hotkey.shortcut.key == "KeyD" {
+            let _ = started.send(());
+            let _ = finished.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        }
+        Ok(Watcher::new(()))
+    });
+    let webview = app.webview.clone();
+    let update = std::thread::spawn(move || {
+        invoke_in(&webview, "update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    });
+    if cfg!(windows) {
+        catching.recv_timeout(Duration::from_secs(10)).expect("catching starts");
+    }
+
+    let (send, answered) = mpsc::channel();
+    let webview = app.webview.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(invoke_in(&webview, "settings", json!({})).unwrap());
+    });
+    let settings = answered.recv_timeout(Duration::from_secs(5)).expect("settings answer at once");
+    finish.send(()).unwrap();
+    update.join().unwrap();
+    assert_eq!(settings["hotkey"], ctrl_alt_d(), "the new hotkey is already saved");
 }
 
 #[test]

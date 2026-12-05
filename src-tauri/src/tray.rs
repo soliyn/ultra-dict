@@ -31,8 +31,9 @@ const SETTINGS_ID: &str = "tray-settings";
 const HOTKEY_ID: &str = "tray-hotkey";
 const EXIT_ID: &str = "tray-exit";
 
-/// Tauri state that marks an app with a tray.
-struct HasTray;
+/// Tauri state that marks an app with a tray. Locked by [`apply`], so two
+/// calls can't both find the icon missing and build one each.
+struct HasTray(Mutex<()>);
 
 /// The menu's "Look up clipboard text" while the icon is there, as Tauri
 /// state, so it can be kept in step with the Hotkeys page.
@@ -41,7 +42,7 @@ struct HotkeyItem<R: Runtime>(Mutex<Option<CheckMenuItem<R>>>);
 /// Gives the app a tray, showing the icon if `enabled`. Call once, with
 /// the settings managed.
 pub fn install<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()> {
-    app.manage(HasTray);
+    app.manage(HasTray(Mutex::new(())));
     app.manage(HotkeyItem::<R>(Mutex::new(None)));
     // Registered once for the app, so rebuilding the icon adds no listener.
     app.on_menu_event(on_menu_event);
@@ -49,10 +50,13 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<(
 }
 
 /// Shows or removes the tray icon. Does nothing in an app without a tray.
+/// Not on the main thread once the app runs: building the icon waits for
+/// it, while holding the lock that keeps calls one at a time.
 pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()> {
-    if app.try_state::<HasTray>().is_none() {
+    let Some(has_tray) = app.try_state::<HasTray>() else {
         return Ok(());
-    }
+    };
+    let _one_at_a_time = has_tray.0.lock().unwrap_or_else(PoisonError::into_inner);
     if !enabled {
         // The icon goes when its last handle is dropped.
         drop(app.remove_tray_by_id(TRAY_ID));
@@ -118,12 +122,16 @@ fn hotkey_item<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Opti
 fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
     let saved = lock_settings(&app.state::<SharedSettings>())
         .update(|s| s.hotkey.enabled = !s.hotkey.enabled)
-        .map(|s| s.hotkey.clone());
+        .map(|_| ());
     match saved {
-        // Unlocked: see `crate::apply_hotkey`.
-        Ok(hotkey) => {
-            crate::apply_hotkey(app, &hotkey);
-            let _ = app.emit_to(MAIN_LABEL, SETTINGS_CHANGED_EVENT, ());
+        // Unlocked, and off the main thread this handler runs on: see
+        // `crate::apply_hotkey`.
+        Ok(()) => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                crate::apply_hotkey(&app);
+                let _ = app.emit_to(MAIN_LABEL, SETTINGS_CHANGED_EVENT, ());
+            });
         }
         Err(e) => {
             eprintln!("cannot change the clipboard hotkey: {e}");

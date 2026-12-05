@@ -301,7 +301,7 @@ pub async fn update_settings<R: Runtime>(
     // Unlocked: the tray is built on the main thread, and a global shortcut
     // registered there, which may want the settings.
     let status = if hotkey_changed {
-        crate::apply_hotkey(&app, &updated.hotkey)
+        crate::apply_hotkey(&app)
     } else {
         active.status()
     };
