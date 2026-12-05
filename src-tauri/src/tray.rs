@@ -2,6 +2,8 @@
 //! and tray"): there while "Enable system tray icon" is on. A left click
 //! shows the main window; its menu has Show Ultra Dict, Settings…, a "Look
 //! up clipboard text" checkbox kept in step with the hotkey setting, and Exit.
+//! With "Close to system tray" on, × hides the main window here instead of
+//! quitting ([`close_main`]).
 //!
 //! Only the real app has a tray: [`install`] (called by `setup`) turns it
 //! on, and until then [`apply`] does nothing, so the tests, which never run
@@ -140,8 +142,66 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             let _ = app.emit_to(MAIN_LABEL, OPEN_SETTINGS_EVENT, ());
         }
         HOTKEY_ID => toggle_hotkey(app),
-        EXIT_ID => app.exit(0),
+        EXIT_ID => quit(app),
         _ => {}
+    }
+}
+
+/// Quits the app (the tray's Exit and File > Exit), whether the main window
+/// is shown or hidden in the tray, closing the pop-outs and the lookup window.
+pub fn quit<R: Runtime>(app: &AppHandle<R>) {
+    crate::popout::close_all(app);
+    crate::lookup::close(app);
+    app.exit(0);
+}
+
+/// What × on the main window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainClose {
+    /// The window closes and the app quits.
+    Quit,
+    /// The window was hidden to the tray; `first_time` if it never was before,
+    /// so the "still running" notice is due.
+    Hide { first_time: bool },
+}
+
+/// Handles × on the main window: with "Close to system tray" on, hides the
+/// window (the caller must then prevent the close) and records that the
+/// notice is shown; otherwise the window may close.
+pub fn close_main<R: Runtime>(app: &AppHandle<R>) -> MainClose {
+    let first_time = {
+        let state = app.state::<SharedSettings>();
+        let mut settings = lock_settings(&state);
+        let current = settings.get();
+        if !current.interface.closes_to_tray() {
+            return MainClose::Quit;
+        }
+        let first_time = !current.tray_notice_shown;
+        if first_time {
+            // Not saved: the notice shows again next time, which is harmless.
+            if let Err(e) = settings.update(|s| s.tray_notice_shown = true) {
+                eprintln!("cannot save the settings: {e}");
+            }
+        }
+        first_time
+    };
+    if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+        let _ = window.hide();
+    }
+    MainClose::Hide { first_time }
+}
+
+/// Tells the user, once, that × left the app running in the tray.
+pub fn show_tray_notice<R: Runtime>(app: &AppHandle<R>) {
+    use tauri_plugin_notification::NotificationExt;
+    let shown = app
+        .notification()
+        .builder()
+        .title("Ultra Dict")
+        .body("Ultra Dict is still running in the system tray.")
+        .show();
+    if let Err(e) = shown {
+        eprintln!("cannot show the tray notice: {e}");
     }
 }
 

@@ -5,7 +5,6 @@
 // dialogs; Settings may instead be docked as the last tab.
 
 import { KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
 import { ArticleView } from "./ArticleView";
@@ -343,8 +342,8 @@ export default function App() {
       items: [
         { label: strings.menuSettings, shortcut: SETTINGS_SHORTCUT, onSelect: () => openSettings() },
         SEPARATOR,
-        // Closing the main window closes the pop-outs too (lib.rs).
-        { label: strings.menuExit, onSelect: () => void getCurrentWindow().close() },
+        // Quits, closing the pop-outs and the lookup window, even with close to tray on.
+        { label: strings.menuExit, onSelect: () => void api.exit() },
       ],
     },
     { label: strings.menuHelp, items: [{ label: strings.menuAbout, onSelect: () => setDialog("about") }] },

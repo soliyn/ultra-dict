@@ -29,6 +29,10 @@ mdictlib = { version = "=0.2.8", features = ["lzo"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 unicode-normalization = "0.1.26"
 tauri-plugin-dialog = "2"
+# The one-time "still running in the system tray" notice (src/tray.rs).
+tauri-plugin-notification = "2"
+# A second launch shows the running app instead (src/lib.rs).
+tauri-plugin-single-instance = "2"
 # Decodes `dict://` resource URLs (src/protocol.rs).
 percent-encoding = "2"
 # Canonical paths without the `\\?\` prefix on Windows (src/library/mod.rs).

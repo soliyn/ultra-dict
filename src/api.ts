@@ -305,6 +305,11 @@ export function onSettingsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("settings-changed", () => handler());
 }
 
+/** Quits the app (File > Exit), closing the pop-outs and the lookup window. */
+export function exit(): Promise<void> {
+  return invoke("exit");
+}
+
 /** Calls `handler` when the tray's "Settings…" asks the main window to open Settings. */
 export function onOpenSettings(handler: () => void): Promise<UnlistenFn> {
   return listen("open-settings", () => handler());

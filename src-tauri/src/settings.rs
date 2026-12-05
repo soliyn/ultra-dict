@@ -42,6 +42,18 @@ impl Default for InterfaceSettings {
     }
 }
 
+impl InterfaceSettings {
+    /// Whether the app starts with the main window hidden in the tray.
+    pub fn starts_in_tray(&self) -> bool {
+        self.tray_icon && self.start_to_tray
+    }
+
+    /// Whether × on the main window hides it in the tray instead of quitting.
+    pub fn closes_to_tray(&self) -> bool {
+        self.tray_icon && self.close_to_tray
+    }
+}
+
 /// Settings > Hotkeys: the clipboard lookup hotkey.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -224,4 +236,24 @@ fn write(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
         std::fs::rename(&temp, path)
     };
     save().map_err(SettingsError::Save)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_options_apply_only_with_the_tray_icon() {
+        let with = |tray_icon, start_to_tray, close_to_tray| InterfaceSettings {
+            tray_icon,
+            start_to_tray,
+            close_to_tray,
+        };
+        assert!(with(true, true, false).starts_in_tray());
+        assert!(!with(true, false, true).starts_in_tray());
+        assert!(!with(false, true, true).starts_in_tray());
+        assert!(with(true, false, true).closes_to_tray());
+        assert!(!with(true, true, false).closes_to_tray());
+        assert!(!with(false, true, true).closes_to_tray());
+    }
 }
