@@ -35,6 +35,10 @@ pub const LABEL: &str = "lookup";
 /// Event sent to the lookup window with the next word to show (a string).
 pub const LOOKUP_EVENT: &str = "lookup";
 
+/// Event asking the main window to open a word (a string) in its active
+/// tab, sent by "Open in main window".
+pub const OPEN_IN_MAIN_EVENT: &str = "open-in-main";
+
 /// Query parameter carrying the first word to show.
 const WORD_PARAM: &str = "lookup";
 
@@ -89,7 +93,7 @@ fn query_from(text: &str) -> Option<String> {
 fn show<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
     let window = match app.get_webview_window(LABEL) {
         Some(window) => {
-            app.emit_to(LABEL, LOOKUP_EVENT, word)?;
+            send_word(app, word)?;
             // A lookup while it is open leaves it where it is.
             if !window.is_visible()? {
                 place(app, &window)?;
@@ -349,6 +353,46 @@ struct LookupState {
     tracker: Mutex<Tracker>,
     /// Wakes the thread that saves the placement once the window is still.
     saver: Mutex<Option<Sender<()>>>,
+    page: Mutex<Page>,
+}
+
+/// Whether the window's page listens for words yet, and the words sent
+/// before it did. The first word travels in the page's URL.
+#[derive(Default)]
+struct Page {
+    ready: bool,
+    waiting: Vec<String>,
+}
+
+/// Sends `word` to the lookup window's page, or keeps it for the page to
+/// take with [`page_ready`] if it is still loading.
+fn send_word<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
+    let state = app.state::<LookupState>();
+    let mut page = lock(&state.page);
+    if page.ready {
+        app.emit_to(LABEL, LOOKUP_EVENT, word)
+    } else {
+        page.waiting.push(word.to_owned());
+        Ok(())
+    }
+}
+
+/// Marks the lookup window's page as listening for words, and returns
+/// those sent while it was loading, oldest first.
+pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    let Some(state) = app.try_state::<LookupState>() else {
+        return Vec::new();
+    };
+    let mut page = lock(&state.page);
+    page.ready = true;
+    std::mem::take(&mut page.waiting)
+}
+
+/// Shows, unminimises and focuses the main window, even from the tray, and
+/// asks it to open `word` in its active tab (as [`OPEN_IN_MAIN_EVENT`]).
+pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
+    crate::tray::show_main(app);
+    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, word)
 }
 
 /// Tracks the user's moves and resizes of `window` and saves them: once it

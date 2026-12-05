@@ -26,6 +26,8 @@ const COMMANDS: &[&str] = &[
     "remove_dictionary",
     "settings",
     "update_settings",
+    "lookup_ready",
+    "open_in_main_window",
 ];
 
 fn main() {

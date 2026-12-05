@@ -254,6 +254,14 @@ export default function App() {
     dispatchTabs({ type: "open", word, replace: false });
     record(word);
   };
+  // The lookup window's "Open in main window" (Rust has already shown this
+  // window): the word opens in the active tab as a new history entry.
+  const openEntryRef = useRef(openEntry);
+  openEntryRef.current = openEntry;
+  useEffect(() => {
+    const unlisten = api.onOpenInMain((word) => openEntryRef.current(word));
+    return () => void unlisten.then((f) => f());
+  }, []);
   const tabAction = (action: TabsAction) => {
     leaveResults();
     dispatchTabs(action);
