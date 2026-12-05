@@ -47,6 +47,14 @@ export function onIndexing(handler: (event: IndexingEvent) => void): Promise<Unl
   return listen<IndexingEvent>("indexing", (e) => handler(e.payload));
 }
 
+/**
+ * Calls `handler` with each word the clipboard hotkey sends the lookup
+ * window (src-tauri/src/lookup.rs). Resolves to the unsubscribe function.
+ */
+export function onLookup(handler: (word: string) => void): Promise<UnlistenFn> {
+  return listen<string>("lookup", (e) => handler(e.payload));
+}
+
 export interface FolderInfo {
   id: number;
   path: string;

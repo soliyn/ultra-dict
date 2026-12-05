@@ -1,6 +1,8 @@
 pub mod commands;
 pub mod format;
+pub mod hotkey;
 pub mod library;
+pub mod lookup;
 pub mod popout;
 pub mod protocol;
 pub mod settings;
@@ -12,6 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
+use crate::hotkey::{ActiveHotkey, Hotkey, HotkeyError};
 use crate::library::{Library, LibraryError};
 use crate::settings::SettingsStore;
 
@@ -57,10 +60,12 @@ pub fn run() {
     protocol::register(with_commands(Builder::default()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        // Pop-outs go with the main window: the app quits when it closes.
+        // Pop-outs and the lookup window go with the main window: the app
+        // quits when it closes.
         .on_window_event(|window, event| {
             if window.label() == popout::MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
                 popout::close_all(window.app_handle());
+                lookup::close(window.app_handle());
             }
         })
         .setup(|app| {
@@ -81,6 +86,12 @@ pub fn run() {
                 .map_err(|e| format!("cannot check the dictionary files: {e}"))?;
             app.manage(Mutex::new(library));
             start_indexer(app.handle()).map_err(|e| format!("cannot start indexing: {e}"))?;
+            // The app runs without the hotkey if it can't be caught.
+            app.manage(ActiveHotkey::default());
+            match app.state::<ActiveHotkey>().apply(app.handle(), &Hotkey::default()) {
+                Ok(()) | Err(HotkeyError::Unsupported) => {}
+                Err(e) => eprintln!("cannot catch the clipboard hotkey: {e}"),
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

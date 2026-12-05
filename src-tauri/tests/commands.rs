@@ -593,3 +593,133 @@ fn incoherent_settings_are_rejected_with_a_message() {
     // Nothing was changed by the rejected updates.
     assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
 }
+
+/// The lookup window, if it has been opened.
+fn lookup_window(app: &TestApp) -> Option<WebviewWindow<MockRuntime>> {
+    app.app.get_webview_window(ultra_dict_lib::lookup::LABEL)
+}
+
+/// Looks up `text` as if it had been copied and the hotkey pressed;
+/// returns the word the lookup window was given.
+fn look_up_clipboard(app: &TestApp, text: &str) -> Option<String> {
+    ultra_dict_lib::lookup::look_up_text(app.app.handle(), text).unwrap()
+}
+
+#[test]
+fn clipboard_text_is_trimmed_of_punctuation_and_spaces() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    for (text, word) in [
+        ("bank", "bank"),
+        ("  bank\t", "bank"),
+        ("\"bank,\"", "bank"),
+        ("«Bank»!", "bank"),
+        ("(hello)...", "hello"),
+        ("\u{201C}hello\u{201D}", "hello"),
+        ("¿hello?", "hello"),
+        ("\u{a0}take \t  off\u{a0}", "take off"),
+        ("rock 'n' roll", "rock 'n' roll"),
+    ] {
+        assert_eq!(look_up_clipboard(&app, text).as_deref(), Some(word), "{text:?}");
+    }
+}
+
+#[test]
+fn unusable_clipboard_text_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let long = "word ".repeat(17); // 84 characters once trimmed
+    for text in ["", "   ", "\"...\"", "!?", "hello\nworld", "hello\r\nworld", long.as_str()] {
+        assert_eq!(look_up_clipboard(&app, text), None, "{text:?}");
+    }
+    let eighty = "a".repeat(80);
+    assert_eq!(look_up_clipboard(&app, &eighty), Some(eighty.clone()), "80 characters are fine");
+    assert_eq!(look_up_clipboard(&app, &"a".repeat(81)), None, "81 aren't");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+}
+
+#[test]
+fn ignored_clipboard_text_opens_no_window() {
+    let app = TestApp::new();
+    assert_eq!(look_up_clipboard(&app, "a\nb"), None);
+    assert!(lookup_window(&app).is_none());
+}
+
+#[test]
+fn a_clipboard_lookup_opens_the_first_result_and_records_it() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert_eq!(look_up_clipboard(&app, "BANK").as_deref(), Some("bank"));
+    assert_eq!(look_up_clipboard(&app, "pol").as_deref(), Some("Polish"));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["Polish", "bank"]));
+}
+
+#[test]
+fn a_clipboard_lookup_that_finds_nothing_shows_the_text_unrecorded() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert_eq!(look_up_clipboard(&app, "helo,").as_deref(), Some("helo"));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=helo"));
+}
+
+#[test]
+fn the_lookup_window_is_opened_once_and_then_given_each_word() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "a b&c");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(
+        window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"),
+        "{}",
+        window.url().unwrap()
+    );
+    let (send, words) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+
+    look_up_clipboard(&app, "hello");
+    look_up_clipboard(&app, "\"went\"");
+    let lookups: Vec<_> = app
+        .app
+        .webview_windows()
+        .into_keys()
+        .filter(|label| label != "main")
+        .collect();
+    assert_eq!(lookups, ["lookup"], "one lookup window, reused");
+    let received: Vec<Value> = words.try_iter().collect();
+    assert_eq!(received, [json!("hello"), json!("went")]);
+}
+
+#[test]
+fn the_lookup_window_may_only_read_articles_and_record_lookups() {
+    let app = TestApp::with_app_capabilities();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    look_up_clipboard(&app, "hello");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    let article = invoke_in(&lookup, "article", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(article["sections"].as_array().unwrap().len(), 1);
+    let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
+    assert_eq!(page["suggestions"], json!(["hello"]));
+    invoke_in(&lookup, "record_lookup", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
+    invoke_in(&lookup, "plugin:window|hide", json!({ "label": "lookup" })).expect("Esc hides it");
+
+    for (cmd, args) in [
+        ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
+        ("remove_dictionary", json!({ "dictionaryId": id })),
+        ("set_enabled", json!({ "dictionaryId": id, "enabled": false })),
+        ("dictionary_details", json!({ "dictionaryId": id })),
+        ("recent_lookups", json!({})),
+        ("clear_history", json!({})),
+        ("pop_out", json!({ "headword": "hello" })),
+        ("plugin:window|close", json!({ "label": "lookup" })),
+    ] {
+        let denied = invoke_in(&lookup, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+    assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
+}
