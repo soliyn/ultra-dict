@@ -11,7 +11,7 @@ pub mod tray;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
+use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::hotkey::{ActiveHotkey, Hotkey, HotkeyError};
@@ -94,8 +94,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // However the app quits, the lookup window's last move is kept.
+            if let RunEvent::Exit = event {
+                lookup::save_placement(app);
+            }
+        });
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
