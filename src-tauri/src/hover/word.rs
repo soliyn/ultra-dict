@@ -17,9 +17,19 @@ use crate::lookup::trim_edges;
 pub fn word_at(before: &str, after: &str) -> Option<String> {
     let text = format!("{before}{after}");
     let point = before.len();
-    let segments: Vec<(usize, &str)> = text.split_word_bound_indices().collect();
+    let words = words(&text);
+    let word = words
+        .iter()
+        .find(|word| word.contains(&point))
+        .or_else(|| words.iter().find(|word| word.end == point))?;
+    let word = trim_edges(&text[word.clone()]);
+    (!word.is_empty()).then(|| word.to_owned())
+}
 
-    // Words, each joined with the next across a hyphen between them.
+/// The byte ranges of the words in `text`, each joined with the next across
+/// a hyphen between them.
+fn words(text: &str) -> Vec<Range<usize>> {
+    let segments: Vec<(usize, &str)> = text.split_word_bound_indices().collect();
     let mut words: Vec<Range<usize>> = Vec::new();
     let mut i = 0;
     while i < segments.len() {
@@ -38,13 +48,7 @@ pub fn word_at(before: &str, after: &str) -> Option<String> {
         }
         words.push(start..end);
     }
-
-    let word = words
-        .iter()
-        .find(|word| word.contains(&point))
-        .or_else(|| words.iter().find(|word| word.end == point))?;
-    let word = trim_edges(&text[word.clone()]);
-    (!word.is_empty()).then(|| word.to_owned())
+    words
 }
 
 /// Whether a word-boundary segment is a word rather than spaces or
@@ -79,6 +83,58 @@ pub fn reading(at: Point, word: &[Rect], caret: &[Rect], before: &str, after: &s
     match word_at(before, after) {
         Some(word) => Reading::Word { word, rect: *rect },
         None => Reading::Nothing,
+    }
+}
+
+/// The word in a text element without the text pattern, which UI Automation
+/// knows only by its whole text (`name`) and rectangle, as Qt WebEngine
+/// (Anki's cards) exposes text: with no way to tell which character is
+/// under the point, it counts only if the element covers the point and
+/// holds exactly one word by our rules.
+pub fn named_reading(at: Point, name: &str, rect: Rect) -> Reading {
+    if !rect.contains(at) {
+        return Reading::Nothing;
+    }
+    match words(name)[..] {
+        [ref word] => match trim_edges(&name[word.clone()]) {
+            "" => Reading::Nothing,
+            word => Reading::Word { word: word.to_owned(), rect },
+        },
+        _ => Reading::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use super::named_reading;
+    use crate::hover::{Point, Reading, Rect};
+
+    const AT: Point = Point { x: 1900, y: 640 };
+    const RECT: Rect = Rect { left: 1837, top: 617, width: 166, height: 54 };
+
+    #[test]
+    fn a_text_element_holding_one_word() {
+        assert_eq!(named_reading(AT, "abound", RECT), Reading::Word { word: "abound".into(), rect: RECT });
+        assert_eq!(named_reading(AT, "Speculation ", RECT), Reading::Word { word: "Speculation".into(), rect: RECT });
+        assert_eq!(named_reading(AT, "чем-л.", RECT), Reading::Word { word: "чем-л".into(), rect: RECT });
+        assert_eq!(named_reading(AT, "“well-known”", RECT), Reading::Word { word: "well-known".into(), rect: RECT });
+    }
+
+    #[test]
+    fn nothing_if_it_holds_more_than_one_word() {
+        assert_eq!(named_reading(AT, "fish abound in the lake", RECT), Reading::Nothing);
+        assert_eq!(named_reading(AT, "abound\nabounded", RECT), Reading::Nothing);
+    }
+
+    #[test]
+    fn nothing_without_a_word() {
+        assert_eq!(named_reading(AT, "", RECT), Reading::Nothing);
+        assert_eq!(named_reading(AT, " — ", RECT), Reading::Nothing);
+    }
+
+    #[test]
+    fn nothing_if_the_element_misses_the_point() {
+        assert_eq!(named_reading(Point { x: 1800, y: 640 }, "abound", RECT), Reading::Nothing);
     }
 }
 

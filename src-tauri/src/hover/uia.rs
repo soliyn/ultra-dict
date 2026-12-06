@@ -18,11 +18,11 @@ use windows::Win32::System::Ole::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
     IUIAutomationTextRange, IUIAutomationTreeWalker, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Word, UIA_E_TIMEOUT, UIA_TextPatternId,
+    TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Word, UIA_E_TIMEOUT, UIA_TextControlTypeId, UIA_TextPatternId,
 };
 use windows::core::{Error, HRESULT, Interface};
 
-use super::{Point, Reading, Rect, reading};
+use super::{Point, Reading, Rect, named_reading, reading};
 
 /// How long UI Automation waits for an app to answer, in milliseconds
 /// (defaults 2 s to connect and 20 s per call), so a hung app costs half a
@@ -102,8 +102,8 @@ impl Reader {
             if let Some(unread) = Reading::password_check(is_password(&element)) {
                 return Ok(unread);
             }
-            let Some((holder, pattern)) = self.text_pattern(element) else {
-                return Ok(Reading::Nothing);
+            let Some((holder, pattern)) = self.text_pattern(element.clone()) else {
+                return named(&element, at);
             };
             if let Some(unread) = Reading::password_check(is_password(&holder)) {
                 return Ok(unread);
@@ -149,6 +149,23 @@ impl Reader {
             }
         }
         None
+    }
+}
+
+/// The word in a text element under the point that has no text pattern
+/// anywhere above it, judged by its whole text (Qt WebEngine, as in Anki's
+/// cards, exposes text only so).
+unsafe fn named(element: &IUIAutomationElement, at: Point) -> windows::core::Result<Reading> {
+    // SAFETY: COM calls on an object owned by this thread's apartment.
+    unsafe {
+        if element.CurrentControlType()? != UIA_TextControlTypeId {
+            return Ok(Reading::Nothing);
+        }
+        let name = element.CurrentName()?.to_string();
+        let r = element.CurrentBoundingRectangle()?;
+        let rect = Rect { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top };
+        tracing::trace!("hover lookup: text element {rect:?}");
+        Ok(named_reading(at, &name, rect))
     }
 }
 

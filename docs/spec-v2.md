@@ -31,6 +31,7 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 ### Reading the word under the pointer
 
 - **Every window, ours included: UI Automation.** `ElementFromPoint`, then the element or nearest ancestor with `TextPattern` (raw view walker), `RangeFromPoint`, and our word rules. `RangeFromPoint` returns a degenerate range at the point, so two clones with an endpoint moved 30 characters back and forward give the text around the point and the caret offset in it. That range is the range *nearest* the point, so a word counts only if one of the bounding rectangles (`GetBoundingRectangles`) of UI Automation's word range there contains the point, and so does one of the characters either side of the range at the point (when the app gives their rectangles); otherwise whitespace, margins and line ends would show articles, and so would a Chromium warm-up that answers with a range at the start of the text whose word range spans the whole element, point included. Our own windows need no special path: UI Automation reaches the main window, its results list and inputs, and article frames with scripts on and off, also from the hover worker inside our process. Text in `<input>` fields counts, as in other apps.
+- **Text without the text pattern.** Qt WebEngine (Anki's cards) exposes web text only as text elements carrying their whole text as the name, with no `TextPattern` anywhere, so nothing tells which character is under the point. When no element above the point has the pattern and the one at the point is a text element, it counts only if its rectangle contains the point and its name holds exactly one word by our rules (a headword, or a word set apart by formatting); anything longer is left to the OCR fallback, since a guess would show the wrong article.
 - **Chromium's first answers** are empty or wrong while it builds its accessibility tree for a newly detected UI Automation client: on a small page the first query finds no `TextPattern` and the second returns a word elsewhere on the page (the rectangle test rejects it), however close together they are; on a large page (300 KB) answers stay empty for about 2 s. So a query that finds nothing while the chord is still held and the pointer hasn't moved is retried at once, then every 100 ms for up to 3 s, silently. A query costs about 5 ms in Notepad and 10 ms in Chromium.
 
 ### Popup
@@ -70,7 +71,7 @@ The spike (#78) settled the two risky assumptions; the sections above already re
 
 - Elevated (admin) windows can't be read, and the hook can't see keys typed into them.
 - Firefox (its UI Automation text support is still behind a pref) and Adobe Reader probably won't work until the OCR fallback.
-- Apps that draw their own text (some PDF readers, games, custom controls) won't work.
+- Apps that draw their own text (some PDF readers, games, custom controls) won't work. In Qt WebEngine apps such as Anki, only text elements holding a single word do (see "Text without the text pattern").
 - The first lookup in a Chromium app (Chrome, Edge, Electron, our own windows) takes a few retries, and up to about 2 s on a large page.
 
 ### Testing
