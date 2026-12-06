@@ -338,8 +338,15 @@ function DictionaryList({ sections, icons, active, onChoose }: DictionaryListPro
 }
 
 // Dictionary CSS assumes a white page; these come first so it can override them.
+// Except the root's and body's box: the frame is as tall as its root, so a
+// dictionary sizing them from the frame (`html, body { height: 100% }`) would
+// keep the frame at its first height, 0, and the article unseen, scrolled
+// inside the body. They size to the content instead, and never scroll.
 const FRAME_STYLE = `<style>
-html { background: #fff; color: #000; color-scheme: light; overflow: hidden; }
+html { background: #fff; color: #000; color-scheme: light; }
+html, body { height: auto !important; min-height: 0 !important; max-height: none !important; }
+html { overflow: hidden !important; }
+body { overflow: visible !important; }
 body { margin: 8px; font-family: system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
 .ultra-dict-entry + .ultra-dict-entry { border-top: 1px solid #ddd; margin-top: 12px; padding-top: 12px; }
 </style>`;
