@@ -62,7 +62,13 @@ pub fn run() {
     // Registered first, so a second copy of the app exits before anything
     // else starts: it shows the running copy's main window instead.
     let builder = Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
+        // No raw input. By default tao registers the keyboard for raw input
+        // while one of our windows has focus, and then our own low-level
+        // keyboard hook misses (at least injected) keys while our window is
+        // in front, so the hover chord never fired over our own windows.
+        // Nothing here uses device events.
+        .device_event_filter(tauri::DeviceEventFilter::Always);
     let builder = protocol::register(with_commands(builder))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
