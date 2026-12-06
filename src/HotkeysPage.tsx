@@ -3,11 +3,13 @@
 // off (as the tray menu's checkbox does); the shortcut field records a chord
 // when clicked (Esc cancels); "Press twice" chooses between a double press
 // (Ctrl+C, Ctrl+C) and a single chord (Ctrl+Alt+D); Ctrl+C itself is refused
-// once, as it would swallow copy everywhere. Changes apply at once. A
-// shortcut the system refuses stays saved, with the reason shown inline.
+// once, as it would swallow copy everywhere. Below it, hover lookup
+// (docs/spec-v2.md, "Hover lookup"). Changes apply at once. A shortcut or
+// chord the system refuses stays saved, with the reason shown inline.
 
 import { KeyboardEvent, useState } from "react";
-import type { HotkeySettings, Shortcut } from "./api";
+import { HOVER_CHORDS } from "./api";
+import type { HotkeySettings, HoverChord, HoverLookupSettings, Shortcut } from "./api";
 import { NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
 import type { AppSettingsState } from "./useAppSettings";
@@ -77,8 +79,9 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
   return (
     <section className="settings-form">
       <NoticeBox notice={notice} onDismiss={dismissNotice} />
-      {unsupported && <p className="settings-unsupported">{strings.hotkeysUnsupported}</p>}
       <fieldset className="settings-fieldset" disabled={unsupported}>
+        <legend className="library-subtitle">{strings.clipboardSection}</legend>
+        {unsupported && <p className="settings-unsupported">{strings.hotkeysUnsupported}</p>}
         <label className="checkbox-label" title={strings.lookUpClipboardHint}>
           <input
             type="checkbox"
@@ -144,7 +147,69 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
           </button>
         </div>
       </fieldset>
+      <HoverSection appSettings={appSettings} />
     </section>
+  );
+}
+
+/**
+ * "Look up word under pointer" (docs/spec-v2.md, "Hover lookup"): on or off
+ * (as the tray menu's checkbox), and the modifier chord, chosen from a list
+ * since a modifier-only chord can't be recorded like a shortcut.
+ */
+function HoverSection({ appSettings }: { appSettings: AppSettingsState }) {
+  const { settings, busy, update } = appSettings;
+  if (settings === null) return null;
+  const { hoverLookup: hover, defaultHoverLookup, hoverStatus: status } = settings;
+  const unsupported = status.state === "unsupported";
+  const off = unsupported || !hover.enabled;
+  const set = (change: Partial<HoverLookupSettings>) => void update({ hoverLookup: { ...hover, ...change } });
+  const isDefault = hover.enabled === defaultHoverLookup.enabled && hover.chord === defaultHoverLookup.chord;
+
+  return (
+    <fieldset className="settings-fieldset" disabled={unsupported}>
+      <legend className="library-subtitle">{strings.hoverSection}</legend>
+      {unsupported && <p className="settings-unsupported">{strings.hotkeysUnsupported}</p>}
+      <label className="checkbox-label" title={strings.lookUpHoverHint}>
+        <input
+          type="checkbox"
+          checked={hover.enabled}
+          disabled={busy}
+          onChange={(e) => set({ enabled: e.target.checked })}
+        />
+        {strings.lookUpHover}
+      </label>
+      <label className="settings-dependent shortcut-row">
+        {strings.chordLabel}
+        <select
+          className="input chord-select"
+          value={hover.chord}
+          disabled={busy || off}
+          onChange={(e) => set({ chord: e.target.value as HoverChord })}
+        >
+          {HOVER_CHORDS.map((chord) => (
+            <option key={chord} value={chord}>
+              {strings.chordNames[chord]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {status.state === "failed" && (
+        <p className="notice settings-dependent" role="alert">
+          {strings.hoverFailed(status.reason)}
+        </p>
+      )}
+      <div>
+        <button
+          type="button"
+          className="button"
+          disabled={busy || isDefault}
+          onClick={() => void update({ hoverLookup: defaultHoverLookup })}
+        >
+          {strings.resetHover}
+        </button>
+      </div>
+    </fieldset>
   );
 }
 

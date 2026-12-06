@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod format;
 pub mod hotkey;
+pub mod hover;
 pub mod library;
 pub mod logging;
 pub mod lookup;
@@ -15,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
-use crate::hotkey::{ActiveHotkey, HotkeyStatus};
+use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
 use crate::library::{Library, LibraryError};
 use crate::settings::SettingsStore;
 
@@ -130,6 +131,9 @@ pub fn run() {
             // else can be waiting for the hotkey yet.
             app.manage(ActiveHotkey::system(app.handle()));
             apply_hotkey(app.handle());
+            // Likewise the hover chord.
+            app.manage(ActiveHover::system(app.handle()));
+            apply_hover(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -158,6 +162,17 @@ pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
     })
 }
 
+/// Catches the saved hover chord (the app's [`ActiveHover`] lets go of the
+/// old one) and ticks the tray menu's "Look up word under pointer" to
+/// match. Called as [`apply_hotkey`] is.
+pub(crate) fn apply_hover<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
+    app.state::<ActiveHover>().apply(|| {
+        let hover = lock_settings(&app.state::<SharedSettings>()).get().hover_lookup;
+        tray::set_hover_checked(app, hover.enabled);
+        hover
+    })
+}
+
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
 /// must be managed already) and manages its handle, which the commands use
 /// to wake it. Its events go to every window as [`INDEXING_EVENT`].
@@ -174,7 +189,7 @@ pub fn start_indexer<R: Runtime>(app: &AppHandle<R>) -> Result<(), LibraryError>
 
 /// Registers every frontend-callable command. The app's state must include
 /// a [`SharedLibrary`], its indexer (see [`start_indexer`]), the
-/// [`SharedSettings`] and an [`ActiveHotkey`].
+/// [`SharedSettings`], an [`ActiveHotkey`] and an [`ActiveHover`].
 ///
 /// Adding a command: write it in [`commands`] and list it here.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {

@@ -1384,6 +1384,11 @@ svg.dictionary-icon {
   cursor: default;
 }
 
+/* The hover lookup's chord (HotkeysPage.tsx), sized like the shortcut field. */
+.chord-select {
+  flex: 0 1 220px;
+}
+
 .shortcut-recorder.recording {
   border-color: var(--focus);
   font-style: italic;

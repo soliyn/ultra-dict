@@ -301,14 +301,26 @@ export interface HotkeySettings {
   pressTwice: boolean;
 }
 
-/** Whether the hotkey in the settings is being caught. */
+/** Whether the hotkey (or hover lookup) in the settings is being caught. */
 export type HotkeyStatus =
   | { state: "off" }
   | { state: "active" }
   /** Saved, but the system refused it. */
   | { state: "failed"; reason: string }
-  /** No hotkey on this platform yet, on or off. */
+  /** Not on this platform yet, on or off. */
   | { state: "unsupported" };
+
+/** The modifier chord held over a word to look it up. Alt means left Alt. */
+export type HoverChord = "ctrlAlt" | "ctrlShift" | "altShift" | "ctrlWin";
+
+/** Every chord, in the order the Hotkeys page lists them. */
+export const HOVER_CHORDS: HoverChord[] = ["ctrlAlt", "ctrlShift", "altShift", "ctrlWin"];
+
+/** Settings > Hotkeys, "Look up word under pointer". */
+export interface HoverLookupSettings {
+  enabled: boolean;
+  chord: HoverChord;
+}
 
 export interface AppSettings {
   interface: InterfaceSettings;
@@ -316,6 +328,10 @@ export interface AppSettings {
   hotkeyStatus: HotkeyStatus;
   /** The hotkey "Reset to default" restores (Ctrl+C, Ctrl+C). */
   defaultHotkey: HotkeySettings;
+  hoverLookup: HoverLookupSettings;
+  hoverStatus: HotkeyStatus;
+  /** What the hover section's "Reset to default" restores (off, Ctrl+Alt). */
+  defaultHoverLookup: HoverLookupSettings;
 }
 
 export function settings(): Promise<AppSettings> {
@@ -324,11 +340,15 @@ export function settings(): Promise<AppSettings> {
 
 /**
  * Replaces the groups given, saves and applies them (the tray icon appears
- * or goes, the hotkey is caught anew). Rejects an invalid combination with a
- * readable message; a hotkey the system refuses is saved, `hotkeyStatus`
- * saying why.
+ * or goes, the hotkey or hover chord is caught anew). Rejects an invalid
+ * combination with a readable message; a hotkey or chord the system refuses
+ * is saved, `hotkeyStatus` or `hoverStatus` saying why.
  */
-export function updateSettings(change: { interface?: InterfaceSettings; hotkey?: HotkeySettings }): Promise<AppSettings> {
+export function updateSettings(change: {
+  interface?: InterfaceSettings;
+  hotkey?: HotkeySettings;
+  hoverLookup?: HoverLookupSettings;
+}): Promise<AppSettings> {
   return invoke("update_settings", change);
 }
 

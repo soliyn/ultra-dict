@@ -1,20 +1,25 @@
-//! The clipboard hotkey (docs/spec-v1.md, "Clipboard hotkey, lookup window
-//! and tray"): pressing it in any app looks up the text on the clipboard.
+//! The keyboard triggers: the clipboard hotkey (docs/spec-v1.md, "Clipboard
+//! hotkey, lookup window and tray"), pressed in any app to look up the text
+//! on the clipboard, and the hover lookup's chord (docs/spec-v2.md, "Hover
+//! lookup"), held over a word in any app.
 //!
-//! The app keeps an [`ActiveHotkey`] as Tauri state; its `apply` lets go
-//! of the hotkey caught now and catches the one in the settings, and
-//! reports the [`HotkeyStatus`] the Hotkeys page shows. What catching
-//! means is given to [`ActiveHotkey::new`]: [`ActiveHotkey::system`]
-//! catches it for real, tests give a stand-in, since the real one would
-//! install a system-wide keyboard hook.
+//! The app keeps an [`ActiveHotkey`] and an [`ActiveHover`] as Tauri state;
+//! each one's `apply` lets go of what it catches now and catches what its
+//! settings say, and reports the [`HotkeyStatus`] the Hotkeys page shows.
+//! What catching means is given to [`Active::new`]: `system` catches it for
+//! real, tests give a stand-in, since the real one would install a
+//! system-wide keyboard hook.
 //!
-//! On Windows a double press goes through a passive low-level keyboard
-//! hook (`windows.rs`) feeding the pure [`Detector`]; when it fires, a
-//! worker thread waits for the copy to reach the clipboard, reads its text
-//! and hands it to [`lookup::look_up_text`](crate::lookup::look_up_text).
+//! On Windows one passive low-level keyboard hook (`windows.rs`) runs while
+//! either needs it. A double press feeds the pure [`Detector`]; when it
+//! fires, a worker thread waits for the copy to reach the clipboard, reads
+//! its text and hands it to [`lookup::look_up_text`](crate::lookup::look_up_text).
 //! A single chord is a global shortcut (`shortcut.rs`), which the app in
-//! front never sees. Other platforms aren't supported yet.
+//! front never sees. The hover chord feeds the pure [`ChordDetector`], whose
+//! presses and releases go to the hover worker ([`crate::hover`]). Other
+//! platforms aren't supported yet.
 
+mod chord;
 mod detector;
 mod keys;
 #[cfg(windows)]
@@ -22,6 +27,7 @@ mod shortcut;
 #[cfg(windows)]
 mod windows;
 
+pub use chord::{ChordDetector, ChordEvent};
 pub use detector::{DOUBLE_PRESS_WINDOW, Detector, KeyEvent};
 pub use keys::{UNUSABLE_KEY, virtual_key};
 #[cfg(windows)]
@@ -33,7 +39,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
 pub use crate::settings::Modifiers;
-use crate::settings::{HotkeySettings, Shortcut};
+use crate::settings::{HotkeySettings, HoverLookupSettings, Shortcut};
 
 /// A key with its modifiers, e.g. Ctrl+C, as the keyboard hook sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +64,7 @@ impl Chord {
     }
 }
 
-/// Why a hotkey can't be caught.
+/// Why a hotkey (or the hover chord) can't be caught.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyError {
     /// Not on this platform (yet).
@@ -78,9 +84,9 @@ impl std::fmt::Display for HotkeyError {
 
 impl std::error::Error for HotkeyError {}
 
-/// Whether the hotkey in the settings is being caught. Serialised for the
-/// Hotkeys page as `{ "state": "active" }`, `{ "state": "failed", "reason":
-/// "…" }` and so on.
+/// Whether the hotkey (or hover lookup) in the settings is being caught.
+/// Serialised for the Hotkeys page as `{ "state": "active" }`, `{ "state":
+/// "failed", "reason": "…" }` and so on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum HotkeyStatus {
@@ -89,61 +95,75 @@ pub enum HotkeyStatus {
     Active,
     /// Saved, but the system refused it.
     Failed { reason: String },
-    /// No hotkey on this platform, on or off.
+    /// Not on this platform, on or off.
     Unsupported,
 }
 
-/// Catches a hotkey, returning what keeps it caught.
-type Catch = dyn Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync;
+/// A settings group that turns a trigger on and off.
+pub trait Switch {
+    fn enabled(&self) -> bool;
+}
 
-/// The hotkey the app catches now, as Tauri state.
+impl Switch for HotkeySettings {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+}
+
+impl Switch for HoverLookupSettings {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+}
+
+/// Catches a trigger, returning what keeps it caught.
+type Catch<S> = dyn Fn(&S) -> Result<Watcher, HotkeyError> + Send + Sync;
+
+/// The trigger the app catches now for settings `S`, as Tauri state.
 ///
 /// Catching and letting go may wait for the main thread (a global shortcut
 /// is registered there), so [`apply`](Self::apply) must not run on it once
 /// the app runs, and holds no lock that the main thread takes: the status
 /// has a lock of its own, never held while catching.
-pub struct ActiveHotkey {
-    catch: Box<Catch>,
-    /// What keeps the hotkey caught. Locked for a whole apply, so applies
+pub struct Active<S> {
+    catch: Box<Catch<S>>,
+    /// What keeps the trigger caught. Locked for a whole apply, so applies
     /// run one at a time.
     watcher: Mutex<Option<Watcher>>,
     status: Mutex<HotkeyStatus>,
 }
 
-impl ActiveHotkey {
-    /// Catches hotkeys with `catch`, which is called only for a hotkey
-    /// that is on, and only where hotkeys are supported. Nothing is caught
-    /// until [`apply`](Self::apply).
-    pub fn new(
-        catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
-    ) -> Self {
+/// The clipboard hotkey.
+pub type ActiveHotkey = Active<HotkeySettings>;
+
+/// The hover lookup's chord.
+pub type ActiveHover = Active<HoverLookupSettings>;
+
+impl<S: Switch> Active<S> {
+    /// Catches with `catch`, which is called only for settings that are on,
+    /// and only where they are supported. Nothing is caught until
+    /// [`apply`](Self::apply).
+    pub fn new(catch: impl Fn(&S) -> Result<Watcher, HotkeyError> + Send + Sync + 'static) -> Self {
         let status = if SUPPORTED { HotkeyStatus::Off } else { HotkeyStatus::Unsupported };
         Self { catch: Box::new(catch), watcher: Mutex::new(None), status: Mutex::new(status) }
     }
 
-    /// Catches hotkeys system-wide, looking up the clipboard text in `app`
-    /// when one is pressed.
-    pub fn system<R: Runtime>(app: &AppHandle<R>) -> Self {
-        let app = app.clone();
-        Self::new(move |hotkey| watch(&app, hotkey))
-    }
-
-    /// Lets go of the hotkey caught now, then catches the one `saved`
-    /// returns if it is on. `saved` is read once this apply's turn comes, so
-    /// applies racing each other end on the latest settings. Returns, and
-    /// keeps, its status; a hotkey that can't be caught stays saved but
-    /// inactive. Not on the main thread once the app runs (see above).
-    pub fn apply(&self, saved: impl FnOnce() -> HotkeySettings) -> HotkeyStatus {
+    /// Lets go of what is caught now, then catches what `saved` returns if
+    /// it is on. `saved` is read once this apply's turn comes, so applies
+    /// racing each other end on the latest settings. Returns, and keeps, its
+    /// status; settings that can't be caught stay saved but inactive. Not
+    /// on the main thread once the app runs (see above).
+    pub fn apply(&self, saved: impl FnOnce() -> S) -> HotkeyStatus {
         let mut watcher = lock(&self.watcher);
-        let hotkey = saved();
+        let settings = saved();
         // Let go first: catching the same chord again would fail otherwise.
         *watcher = None;
         let status = if !SUPPORTED {
             HotkeyStatus::Unsupported
-        } else if !hotkey.enabled {
+        } else if !settings.enabled() {
             HotkeyStatus::Off
         } else {
-            match (self.catch)(&hotkey) {
+            match (self.catch)(&settings) {
                 Ok(caught) => {
                     *watcher = Some(caught);
                     HotkeyStatus::Active
@@ -163,14 +183,32 @@ impl ActiveHotkey {
     }
 }
 
+impl ActiveHotkey {
+    /// Catches hotkeys system-wide, looking up the clipboard text in `app`
+    /// when one is pressed.
+    pub fn system<R: Runtime>(app: &AppHandle<R>) -> Self {
+        let app = app.clone();
+        Self::new(move |hotkey| watch(&app, hotkey))
+    }
+}
+
+impl ActiveHover {
+    /// Catches the hover chord system-wide, handing its presses and
+    /// releases to the hover worker in `app`.
+    pub fn system<R: Runtime>(app: &AppHandle<R>) -> Self {
+        let app = app.clone();
+        Self::new(move |hover| watch_hover(&app, hover))
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether this platform has a hotkey.
+/// Whether this platform has the hotkey and the hover lookup.
 const SUPPORTED: bool = cfg!(windows);
 
-/// A hotkey being caught; dropping it lets go.
+/// A trigger being caught; dropping it lets go.
 pub struct Watcher(#[allow(dead_code)] Box<dyn Send>);
 
 impl Watcher {
@@ -191,12 +229,30 @@ fn watch<R: Runtime>(app: &AppHandle<R>, hotkey: &HotkeySettings) -> Result<Watc
             return shortcut::register(app, &hotkey.shortcut).map(Watcher::new);
         }
         let app = app.clone();
-        let hook = windows::Hook::start(Detector::new(chord), move |text| look_up(&app, &text))?;
-        Ok(Watcher::new(hook))
+        let listening = windows::watch_double_press(Detector::new(chord), move |text| look_up(&app, &text))?;
+        Ok(Watcher::new(listening))
     }
     #[cfg(not(windows))]
     {
         let _ = (app, chord);
+        Err(HotkeyError::Unsupported)
+    }
+}
+
+/// Starts catching the hover chord of `hover` (which is on) system-wide,
+/// sending its presses and releases to a new hover worker in `app`.
+fn watch_hover<R: Runtime>(app: &AppHandle<R>, hover: &HoverLookupSettings) -> Result<Watcher, HotkeyError> {
+    #[cfg(windows)]
+    {
+        let (send, events) = std::sync::mpsc::channel();
+        crate::hover::start_worker(app, events)?;
+        // Dropping it drops the sender, which ends the worker.
+        let listening = windows::watch_chord(ChordDetector::new(hover.chord), send)?;
+        Ok(Watcher::new(listening))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, hover);
         Err(HotkeyError::Unsupported)
     }
 }
