@@ -22,7 +22,7 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::core::{Error, HRESULT, Interface};
 
-use super::{Point, Reading, Rect, word_at};
+use super::{Point, Reading, Rect, reading};
 
 /// How long UI Automation waits for an app to answer, in milliseconds
 /// (defaults 2 s to connect and 20 s per call), so a hung app costs half a
@@ -112,18 +112,22 @@ impl Reader {
             let range = pattern.RangeFromPoint(point)?;
             let word_range = range.Clone()?;
             word_range.ExpandToEnclosingUnit(TextUnit_Word)?;
-            let Some(rect) = bounding_rectangles(&word_range).into_iter().find(|r| r.contains(at)) else {
+            let word = bounding_rectangles(&word_range);
+            if !word.iter().any(|r| r.contains(at)) {
                 return Ok(Reading::Nothing);
-            };
+            }
+            // The characters either side of the range at the point.
+            let caret = range.Clone()?;
+            caret.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)?;
+            caret.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)?;
+            let caret = bounding_rectangles(&caret);
             let before = range.Clone()?;
             before.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -CONTEXT_CHARS)?;
             let after = range.Clone()?;
             after.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, CONTEXT_CHARS)?;
             let (before, after) = (before.GetText(-1)?.to_string(), after.GetText(-1)?.to_string());
-            Ok(match word_at(&before, &after) {
-                Some(word) => Reading::Word { word, rect },
-                None => Reading::Nothing,
-            })
+            tracing::trace!("hover lookup: word {word:?}, caret {caret:?}");
+            Ok(reading(at, &word, &caret, &before, &after))
         }
     }
 

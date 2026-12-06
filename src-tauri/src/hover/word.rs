@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::{Point, Reading, Rect};
 use crate::lookup::trim_edges;
 
 /// The word at the point between `before` and `after`, the text on either
@@ -56,6 +57,77 @@ fn is_word(segment: &str) -> bool {
 /// (`well-known`): hyphen-minus, hyphen or non-breaking hyphen.
 fn is_hyphen(segment: &str) -> bool {
     matches!(segment, "-" | "\u{2010}" | "\u{2011}")
+}
+
+/// What UI Automation's answer at `at` comes to: the rectangles of its word
+/// range there (`word`) and of the characters either side of its range at
+/// the point (`caret`), and the text before and after that range.
+///
+/// UI Automation answers with the text *nearest* the point, so it counts
+/// only if both its word and the characters at its range cover the point.
+/// The word alone isn't enough: while Chromium warms up, the range at the
+/// point may sit at the start of the text with a word range spanning the
+/// whole element, point and all. An app that gives no rectangles for the
+/// characters is judged by the word alone.
+pub fn reading(at: Point, word: &[Rect], caret: &[Rect], before: &str, after: &str) -> Reading {
+    let Some(rect) = word.iter().find(|r| r.contains(at)) else {
+        return Reading::Nothing;
+    };
+    if !caret.is_empty() && !caret.iter().any(|r| r.contains(at)) {
+        return Reading::Nothing;
+    }
+    match word_at(before, after) {
+        Some(word) => Reading::Word { word, rect: *rect },
+        None => Reading::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::reading;
+    use crate::hover::{Point, Reading, Rect};
+
+    const AT: Point = Point { x: 1329, y: 768 };
+
+    fn rect(left: i32, top: i32, width: i32, height: i32) -> Rect {
+        Rect { left, top, width, height }
+    }
+
+    #[test]
+    fn the_word_under_the_point() {
+        // "See also go." with the pointer on "go".
+        let go = rect(1311, 753, 29, 32);
+        let caret = [rect(1311, 753, 29, 32)];
+        assert_eq!(
+            reading(AT, &[go], &caret, "greeting. See also g", "o."),
+            Reading::Word { word: "go".into(), rect: go }
+        );
+    }
+
+    #[test]
+    fn nothing_if_the_word_range_misses_the_point() {
+        // The end of a line, answered with the line's last word.
+        let dog = rect(900, 753, 60, 32);
+        assert_eq!(reading(AT, &[dog], &[dog], "the lazy dog.", "\r\n"), Reading::Nothing);
+    }
+
+    #[test]
+    fn nothing_if_the_range_at_the_point_is_elsewhere() {
+        // Chromium warming up: the range "at the point" is at the start of
+        // the text, and its word range covers the whole entry, point and all.
+        let entry = rect(888, 734, 756, 66);
+        let start = [rect(896, 753, 34, 32)];
+        assert_eq!(reading(AT, &[entry], &start, "", "hello ▶ interj. a greeting."), Reading::Nothing);
+    }
+
+    #[test]
+    fn without_rectangles_for_the_characters_the_word_decides() {
+        let go = rect(1311, 753, 29, 32);
+        assert_eq!(
+            reading(AT, &[go], &[], "See also g", "o."),
+            Reading::Word { word: "go".into(), rect: go }
+        );
+    }
 }
 
 #[cfg(test)]

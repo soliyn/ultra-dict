@@ -31,7 +31,7 @@ mod word;
 
 pub use dismiss::Dismissal;
 pub use tracker::{Point, Reading, Rect, Tracker};
-pub use word::word_at;
+pub use word::{reading, word_at};
 
 use tauri::{AppHandle, Manager, Runtime};
 
