@@ -24,6 +24,10 @@ pub struct KeyEvent {
     /// Windows virtual-key code.
     pub vk: u32,
     pub down: bool,
+    /// A key-down of a key already held: auto-repeat.
+    pub repeat: bool,
+    /// The modifiers held as the event happened.
+    pub modifiers: Modifiers,
     pub at: Instant,
 }
 
@@ -32,36 +36,29 @@ pub struct KeyEvent {
 /// A press counts only with exactly the chord's modifiers held. Any other
 /// key pressed in between, or the chord key with other modifiers, starts
 /// over; modifiers alone don't, so Ctrl may stay held or be pressed again
-/// between the two presses. A key held down repeats key-down events
-/// without a key-up: those are ignored, so holding the chord is one press.
+/// between the two presses. A key held down repeats key-down events: those
+/// are ignored, so holding the chord is one press.
+///
+/// Which keys are held comes with each event (Windows' own key state), not
+/// from the events seen so far: a low-level hook misses some of them.
 #[derive(Debug)]
 pub struct Detector {
     chord: Chord,
-    /// Keys down now (so a repeat can be told from a new press).
-    down: Vec<u32>,
     /// When the first press of a possible double press happened.
     first: Option<Instant>,
 }
 
 impl Detector {
     pub fn new(chord: Chord) -> Self {
-        Self { chord, down: Vec::new(), first: None }
+        Self { chord, first: None }
     }
 
     /// Feeds one key event; returns whether it completes a double press.
     pub fn feed(&mut self, event: KeyEvent) -> bool {
-        if !event.down {
-            self.down.retain(|&k| k != event.vk);
+        if !event.down || event.repeat || is_modifier(event.vk) {
             return false;
         }
-        if self.down.contains(&event.vk) {
-            return false; // auto-repeat
-        }
-        self.down.push(event.vk);
-        if modifier(event.vk).is_some() {
-            return false;
-        }
-        if event.vk != self.chord.key || self.modifiers() != self.chord.modifiers {
+        if event.vk != self.chord.key || event.modifiers != self.chord.modifiers {
             self.first = None;
             return false;
         }
@@ -73,42 +70,11 @@ impl Detector {
             }
         }
     }
-
-    /// The modifiers held now.
-    fn modifiers(&self) -> Modifiers {
-        let mut held = Modifiers::default();
-        for &key in &self.down {
-            match modifier(key) {
-                Some(Modifier::Ctrl) => held.ctrl = true,
-                Some(Modifier::Alt) => held.alt = true,
-                Some(Modifier::Shift) => held.shift = true,
-                Some(Modifier::Win) => held.win = true,
-                None => {}
-            }
-        }
-        held
-    }
 }
 
-enum Modifier {
-    Ctrl,
-    Alt,
-    Shift,
-    Win,
-}
-
-fn modifier(key: u32) -> Option<Modifier> {
-    if vk::CONTROL.contains(&key) {
-        Some(Modifier::Ctrl)
-    } else if vk::ALT.contains(&key) {
-        Some(Modifier::Alt)
-    } else if vk::SHIFT.contains(&key) {
-        Some(Modifier::Shift)
-    } else if vk::WIN.contains(&key) {
-        Some(Modifier::Win)
-    } else {
-        None
-    }
+/// Whether `key` is a modifier key.
+fn is_modifier(key: u32) -> bool {
+    [&vk::CONTROL[..], &vk::ALT, &vk::SHIFT, &vk::WIN].iter().any(|keys| keys.contains(&key))
 }
 
 #[cfg(test)]
@@ -121,18 +87,50 @@ mod tests {
     const C: u32 = 0x43;
     const V: u32 = 0x56;
 
-    /// Plays key events at millisecond offsets; returns the offsets at
-    /// which the detector fired.
+    /// Plays key events at millisecond offsets, as the hook reports them:
+    /// with the keys held just before each event (Windows' own key state,
+    /// simulated here from the events played). Returns the offsets at which
+    /// the detector fired.
     fn play(events: &[(u64, u32, bool)]) -> Vec<u64> {
+        let mut held = Vec::new();
+        let events: Vec<_> = events
+            .iter()
+            .map(|&(ms, vk, down)| {
+                let event = (ms, vk, down, held.contains(&vk), modifiers_of(&held));
+                held.retain(|&k| k != vk);
+                if down {
+                    held.push(vk);
+                }
+                event
+            })
+            .collect();
+        play_reported(&events)
+    }
+
+    /// Plays events exactly as given: (ms, vk, down, repeat, modifiers).
+    fn play_reported(events: &[(u64, u32, bool, bool, Modifiers)]) -> Vec<u64> {
         let start = Instant::now();
         let mut detector = Detector::new(Chord::default());
         events
             .iter()
-            .filter(|&&(ms, vk, down)| {
-                detector.feed(KeyEvent { vk, down, at: start + Duration::from_millis(ms) })
+            .filter(|&&(ms, vk, down, repeat, modifiers)| {
+                let at = start + Duration::from_millis(ms);
+                detector.feed(KeyEvent { vk, down, repeat, modifiers, at })
             })
-            .map(|&(ms, _, _)| ms)
+            .map(|&(ms, ..)| ms)
             .collect()
+    }
+
+    fn modifiers_of(held: &[u32]) -> Modifiers {
+        let mut modifiers = Modifiers::default();
+        for &key in held {
+            match key {
+                LCTRL | RCTRL => modifiers.ctrl = true,
+                LSHIFT => modifiers.shift = true,
+                _ => {}
+            }
+        }
+        modifiers
     }
 
     /// Ctrl held, C tapped at each offset, Ctrl released after.
@@ -211,6 +209,28 @@ mod tests {
             (430, C, true),
         ];
         assert_eq!(play(&events), [100]);
+    }
+
+    #[test]
+    fn key_ups_the_hook_never_saw_dont_swallow_the_next_presses() {
+        // Windows doesn't always pass every event to a low-level hook (seen
+        // when the lookup window is shown): here the key-ups of C and Ctrl
+        // after a double press go missing, yet Windows' key state says both
+        // are up when the next double press starts.
+        let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+        let none = Modifiers::default();
+        let events = [
+            (0, LCTRL, true, false, none),
+            (10, C, true, false, ctrl),
+            (40, C, false, true, ctrl),
+            (200, C, true, false, ctrl),
+            // C and Ctrl released, unseen.
+            (3000, LCTRL, true, false, none),
+            (3010, C, true, false, ctrl),
+            (3040, C, false, true, ctrl),
+            (3200, C, true, false, ctrl),
+        ];
+        assert_eq!(play_reported(&events), [200, 3200]);
     }
 
     #[test]

@@ -21,13 +21,16 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
     PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT,
     WM_SYSKEYDOWN, WM_USER,
 };
 
-use super::{Detector, HotkeyError, KeyEvent};
+use super::{Detector, HotkeyError, KeyEvent, Modifiers};
 
 /// How long to wait, after the second press, for its copy to change the
 /// clipboard before reading it anyway (the first press copied the same).
@@ -49,9 +52,26 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let key = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        // Windows' key state, not one rebuilt from the events: a low-level
+        // hook doesn't see every event (some key-ups go missing when the
+        // lookup window is shown), and a key-up never seen would leave a key
+        // held for good. The hook is called before the state takes in its
+        // event, so a key already down at its key-down is auto-repeat.
+        let event = KeyEvent {
+            vk: key.vkCode,
+            down,
+            repeat: down && is_held(key.vkCode as i32),
+            modifiers: Modifiers {
+                ctrl: is_held(VK_CONTROL.into()),
+                alt: is_held(VK_MENU.into()),
+                shift: is_held(VK_SHIFT.into()),
+                win: is_held(VK_LWIN.into()) || is_held(VK_RWIN.into()),
+            },
+            at: Instant::now(),
+        };
         STATE.with_borrow_mut(|state| {
             if let Some((detector, fired)) = state
-                && detector.feed(KeyEvent { vk: key.vkCode, down, at: Instant::now() })
+                && detector.feed(event)
             {
                 // SAFETY: no preconditions.
                 let clipboard_sequence = unsafe { GetClipboardSequenceNumber() };
@@ -62,6 +82,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     // Always pass the key on.
     // SAFETY: forwards the arguments Windows gave us.
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// Whether the key with virtual-key code `vk` is down.
+fn is_held(vk: i32) -> bool {
+    // SAFETY: no preconditions. The high bit says whether the key is down.
+    (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
 }
 
 /// The running hook and its worker; dropping it removes the hook.
