@@ -49,6 +49,20 @@ pub enum Reading {
     Refused,
 }
 
+impl Reading {
+    /// What an element's `IsPassword` check (`None` if it failed) means for
+    /// the reading: a password field is refused, and an element we can't
+    /// check is read as nothing yet, so its text is never read but the
+    /// retries still apply. `None` if the element may be read.
+    pub fn password_check(is_password: Option<bool>) -> Option<Reading> {
+        match is_password {
+            Some(false) => None,
+            Some(true) => Some(Reading::Refused),
+            None => Some(Reading::Nothing),
+        }
+    }
+}
+
 /// How far the pointer may drift and still count as resting, in pixels.
 pub const REST_RADIUS: i32 = 3;
 
@@ -194,6 +208,13 @@ mod tests {
 
     fn word(word: &str, rect: Rect) -> Reading {
         Reading::Word { word: word.into(), rect }
+    }
+
+    #[test]
+    fn a_password_field_is_refused_and_a_failed_check_retried() {
+        assert_eq!(Reading::password_check(Some(true)), Some(Reading::Refused));
+        assert_eq!(Reading::password_check(None), Some(Reading::Nothing));
+        assert_eq!(Reading::password_check(Some(false)), None);
     }
 
     fn ms(n: u64) -> Duration {

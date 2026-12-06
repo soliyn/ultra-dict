@@ -15,21 +15,15 @@ pub const WIDTH: f64 = 420.0;
 pub const HEIGHT: f64 = 300.0;
 
 /// Where the popup opens for the word at `word` (physical screen pixels),
-/// at its remembered `size` (physical pixels) or else 420x300 logical
-/// pixels at the scale of the word's monitor (the one under the word's
-/// centre, or the nearest). A size larger than the work area is clamped
-/// to it. With no monitors at all, it goes just below the word.
+/// at its remembered `size` or else 420x300, both in logical pixels at the
+/// scale of the word's monitor (see [`word_screen`]). A size larger than
+/// the work area is clamped to it. With no monitors at all, it goes just
+/// below the word.
 pub fn placement(word: WordRect, size: Option<Size>, screens: &[Screen]) -> Rect {
-    let size_at = |scale: f64| match size {
-        Some(size) => PhysicalSize::new(size.width, size.height),
-        None => PhysicalSize::new((WIDTH * scale).round() as u32, (HEIGHT * scale).round() as u32),
-    };
+    let (width, height) = size.map_or((WIDTH, HEIGHT), |size| (f64::from(size.width), f64::from(size.height)));
+    let size_at = |scale: f64| PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32);
     let (top, bottom) = (i64::from(word.top), i64::from(word.top) + i64::from(word.height));
-    let centre = PhysicalPosition::new(
-        f64::from(word.left) + f64::from(word.width) / 2.0,
-        f64::from(word.top) + f64::from(word.height) / 2.0,
-    );
-    let Some(screen) = screen_near(screens, centre) else {
+    let Some(screen) = word_screen(word, screens) else {
         return Rect { position: PhysicalPosition::new(word.left, bottom as i32), size: size_at(1.0) };
     };
     let area = &screen.work_area;
@@ -50,6 +44,16 @@ pub fn placement(word: WordRect, size: Option<Size>, screens: &[Screen]) -> Rect
     let x = i64::from(word.left).clamp(area_left, area_right - width);
     let y = y.clamp(area_top, area_bottom - height);
     Rect { position: PhysicalPosition::new(x as i32, y as i32), size }
+}
+
+/// The monitor of the word at `word` (physical screen pixels): the one
+/// under its centre, or the nearest.
+pub fn word_screen(word: WordRect, screens: &[Screen]) -> Option<&Screen> {
+    let centre = PhysicalPosition::new(
+        f64::from(word.left) + f64::from(word.width) / 2.0,
+        f64::from(word.top) + f64::from(word.height) / 2.0,
+    );
+    screen_near(screens, centre)
 }
 
 #[cfg(test)]
@@ -120,6 +124,8 @@ mod tests {
     fn a_remembered_size_is_used_and_clamped_to_the_work_area() {
         let size = Some(Size { width: 500, height: 350 });
         assert_eq!(placement(word(100, 200, 60, 20), size, &two_monitors()), rect(100, 220, 500, 350));
+        // In logical pixels: the same size looks the same at 150 %.
+        assert_eq!(placement(word(-1000, 200, 60, 20), size, &two_monitors()), rect(-1000, 220, 750, 525));
         let huge = Some(Size { width: 3000, height: 2000 });
         assert_eq!(placement(word(100, 200, 60, 20), huge, &two_monitors()), rect(0, 40, 1920, 1000));
     }

@@ -139,7 +139,8 @@ impl HoverChord {
     }
 }
 
-/// The hover popup's last size, in physical pixels; absent until resized.
+/// The hover popup's last size, in logical pixels (so it looks the same at
+/// every monitor scale); absent until resized.
 /// Its position always follows the word, so it isn't kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

@@ -21,7 +21,9 @@
 //! window" do. Calls for a word older than the latest are ignored.
 //!
 //! The size the user gives it by its corner grip is saved to
-//! `hoverPopup.size`; its position always follows the word.
+//! `hoverPopup.size`, in logical pixels at the scale of the monitor it was
+//! placed on, so it looks the same on every monitor; its position always
+//! follows the word.
 
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -32,7 +34,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-use super::placement::{HEIGHT, WIDTH, placement};
+use super::placement::{HEIGHT, WIDTH, placement, word_screen};
 use super::{Point, Rect};
 use crate::commands::HoverArticle;
 use crate::library;
@@ -104,6 +106,8 @@ struct Inner {
     shown: Option<Shown>,
     /// The size the app last gave it, to tell the user's resizes from it.
     placed_size: Option<PhysicalSize<u32>>,
+    /// The scale of the monitor the app last placed it on.
+    placed_scale: Option<f64>,
     /// A size the user gave it, not saved yet.
     unsaved_size: Option<Size>,
 }
@@ -114,6 +118,8 @@ struct Pending {
     word: Rect,
     /// Where it goes.
     at: WindowRect,
+    /// The scale of the monitor it goes on.
+    scale: f64,
     /// Whether it stays where it is instead, if it is still shown.
     stay: bool,
 }
@@ -147,7 +153,8 @@ pub(super) fn show<R: Runtime>(app: &AppHandle<R>, found: &library::HoverArticle
     let centre = Point { x: word.left + word.width / 2, y: word.top + word.height / 2 };
     let in_place = inner.shown.is_some_and(|shown| shown.popup.contains(centre));
     let at = placement(word, size, &screens);
-    inner.pending = Some(Pending { seq, word, at, stay: in_place });
+    let scale = word_screen(word, &screens).map_or(1.0, |screen| screen.scale);
+    inner.pending = Some(Pending { seq, word, at, scale, stay: in_place });
     let payload = PopupWord { seq, fresh: !in_place, article: found.clone().into() };
     if inner.ready {
         app.emit_to(LABEL, SHOW_EVENT, payload)?;
@@ -183,6 +190,7 @@ pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) {
         _ => {
             let at = pending.at;
             inner.placed_size = Some(at.size);
+            inner.placed_scale = Some(pending.scale);
             // Position first: moving to a monitor with another scale may
             // resize it. Neither waits for the main thread.
             let _ = window.set_position(at.position);
@@ -297,7 +305,9 @@ fn resized<R: Runtime>(app: &AppHandle<R>, size: PhysicalSize<u32>) {
         shown.popup.height = size.height as i32;
         let by_user = size.width > 0 && size.height > 0 && inner.placed_size != Some(size);
         if by_user {
-            inner.unsaved_size = Some(Size { width: size.width, height: size.height });
+            let logical = size.to_logical::<f64>(inner.placed_scale.unwrap_or(1.0));
+            inner.unsaved_size =
+                Some(Size { width: logical.width.round() as u32, height: logical.height.round() as u32 });
         }
         by_user
     };

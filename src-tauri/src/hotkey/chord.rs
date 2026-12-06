@@ -28,7 +28,8 @@ pub enum ChordEvent {
 /// its modifiers held (Alt meaning left Alt with right Alt up), and released
 /// when they no longer are. Any other key going down, right Alt included,
 /// releases it until one of its modifiers is pressed again, so Ctrl+Alt+Del
-/// and Ctrl+Alt+D end it. AltGr's synthetic Left Ctrl is ignored. A key held
+/// and Ctrl+Alt+D end it. AltGr's synthetic Left Ctrl is ignored, and no
+/// chord counts while right Alt is held, so AltGr+Shift isn't Ctrl+Shift. A key held
 /// down repeats key-down events: those change nothing.
 ///
 /// As with [`Detector`](super::Detector), which keys are held comes with
@@ -83,14 +84,18 @@ impl ChordDetector {
     }
 
     /// Whether exactly the chord's modifiers are held once `event`, one of
-    /// them going down, has taken effect.
+    /// them going down, has taken effect. Never while right Alt is held:
+    /// it may be AltGr, whose synthetic Left Ctrl Windows reports as held.
     fn exactly_held_after(&self, event: &KeyEvent) -> bool {
+        if event.right_alt {
+            return false;
+        }
         let mut held = event.modifiers;
         let key = event.vk;
         held.ctrl |= vk::CONTROL.contains(&key);
         held.shift |= vk::SHIFT.contains(&key);
         held.win |= vk::WIN.contains(&key);
-        held.alt = (event.left_alt || key == LEFT_ALT) && !event.right_alt;
+        held.alt = event.left_alt || key == LEFT_ALT;
         held == self.chord.modifiers()
     }
 }
@@ -251,6 +256,30 @@ mod tests {
             events.extend(altgr_down);
             events.extend(altgr_up);
             assert_eq!(play_scanned(chord, &events), [], "{chord:?}");
+        }
+    }
+
+    #[test]
+    fn altgr_with_another_modifier_never_counts() {
+        // Capital letters on Polish or Ukrainian layouts: AltGr and Shift,
+        // in either order. Windows still reports AltGr's Left Ctrl as held.
+        let altgr_down = [(ALTGR_CTRL, true), ((RALT, 0x38), true)];
+        let altgr_up = [(ALTGR_CTRL, false), ((RALT, 0x38), false)];
+        let all = [HoverChord::CtrlAlt, HoverChord::CtrlShift, HoverChord::AltShift, HoverChord::CtrlWin];
+        for chord in all {
+            for modifier in [LSHIFT, RSHIFT, LALT, LWIN] {
+                let press = ((modifier, 0x2A), true);
+                let lift = ((modifier, 0x2A), false);
+                let mut after: Vec<_> = altgr_down.to_vec();
+                after.extend([press, lift]);
+                after.extend(altgr_up);
+                assert_eq!(play_scanned(chord, &after), [], "{chord:?}, AltGr then {modifier:#x}");
+                let mut before = vec![press];
+                before.extend(altgr_down);
+                before.extend(altgr_up);
+                before.push(lift);
+                assert_eq!(play_scanned(chord, &before), [], "{chord:?}, {modifier:#x} then AltGr");
+            }
         }
     }
 

@@ -99,14 +99,14 @@ impl Reader {
         // SAFETY: COM calls on objects owned by this thread's apartment.
         unsafe {
             let element = self.uia.ElementFromPoint(point)?;
-            if is_password(&element) {
-                return Ok(Reading::Refused);
+            if let Some(unread) = Reading::password_check(is_password(&element)) {
+                return Ok(unread);
             }
             let Some((holder, pattern)) = self.text_pattern(element) else {
                 return Ok(Reading::Nothing);
             };
-            if is_password(&holder) {
-                return Ok(Reading::Refused);
+            if let Some(unread) = Reading::password_check(is_password(&holder)) {
+                return Ok(unread);
             }
             // A range at the point, empty in every app tried.
             let range = pattern.RangeFromPoint(point)?;
@@ -152,11 +152,11 @@ impl Reader {
     }
 }
 
-/// Whether `element` is a password field, whose text is never read.
-/// Unknown counts as one.
-unsafe fn is_password(element: &IUIAutomationElement) -> bool {
+/// Whether `element` is a password field, whose text is never read; `None`
+/// if UI Automation can't tell.
+unsafe fn is_password(element: &IUIAutomationElement) -> Option<bool> {
     // SAFETY: a COM call on an object owned by this thread's apartment.
-    unsafe { element.CurrentIsPassword() }.map_or(true, |p| p.as_bool())
+    unsafe { element.CurrentIsPassword() }.ok().map(|p| p.as_bool())
 }
 
 /// The screen rectangles `range` covers, in physical pixels.
