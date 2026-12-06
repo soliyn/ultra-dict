@@ -155,7 +155,8 @@ fn checkboxes<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Optio
 /// One of the menu's checkboxes: the setting it flips, how to apply that,
 /// and how to tick the checkbox.
 struct Toggle<R: Runtime> {
-    enabled: fn(&mut Settings) -> &mut bool,
+    enabled: fn(&Settings) -> bool,
+    set_enabled: fn(&mut Settings, bool),
     apply: fn(&AppHandle<R>),
     set_checked: fn(&AppHandle<R>, bool),
     what: &'static str,
@@ -166,7 +167,8 @@ fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
     toggle(
         app,
         Toggle {
-            enabled: |s| &mut s.hotkey.enabled,
+            enabled: |s| s.hotkey.enabled,
+            set_enabled: |s, on| s.hotkey.enabled = on,
             apply: |app| drop(crate::apply_hotkey(app)),
             set_checked: set_hotkey_checked,
             what: "the clipboard hotkey",
@@ -179,7 +181,8 @@ fn toggle_hover<R: Runtime>(app: &AppHandle<R>) {
     toggle(
         app,
         Toggle {
-            enabled: |s| &mut s.hover_lookup.enabled,
+            enabled: |s| s.hover_lookup.enabled,
+            set_enabled: |s, on| s.hover_lookup.enabled = on,
             apply: |app| drop(crate::apply_hover(app)),
             set_checked: set_hover_checked,
             what: "hover lookup",
@@ -191,10 +194,7 @@ fn toggle_hover<R: Runtime>(app: &AppHandle<R>) {
 /// it can't be saved, puts the checkbox back.
 fn toggle<R: Runtime>(app: &AppHandle<R>, toggle: Toggle<R>) {
     let saved = lock_settings(&app.state::<SharedSettings>())
-        .update(|s| {
-            let on = (toggle.enabled)(s);
-            *on = !*on;
-        })
+        .update(|s| (toggle.set_enabled)(s, !(toggle.enabled)(s)))
         .map(|_| ());
     match saved {
         // Unlocked, and off the main thread this handler runs on: see
@@ -209,8 +209,7 @@ fn toggle<R: Runtime>(app: &AppHandle<R>, toggle: Toggle<R>) {
         Err(e) => {
             tracing::error!("cannot change {}: {e}", toggle.what);
             // The menu ticked itself; put it back.
-            let mut settings = lock_settings(&app.state::<SharedSettings>()).get().clone();
-            let on = *(toggle.enabled)(&mut settings);
+            let on = (toggle.enabled)(lock_settings(&app.state::<SharedSettings>()).get());
             (toggle.set_checked)(app, on);
         }
     }

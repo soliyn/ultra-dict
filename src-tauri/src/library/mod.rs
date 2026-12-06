@@ -653,18 +653,6 @@ impl Library {
              WHERE h.folded = ?1 AND d.enabled AND d.status = 'ready'
              ORDER BY d.position, d.id, h.headword <> ?2, h.headword, h.locator",
         )?;
-        let rows = stmt.query_map(params![fold(word), word], |row| {
-            Ok((
-                DictionaryId(row.get(0)?),
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, bool>(4)?,
-                row.get::<_, String>(5)?,
-                EntryLocator::from_raw(row.get::<_, i64>(6)? as u64),
-            ))
-        })?;
-
         /// One dictionary's first spelling and its entries, before they are read.
         struct Candidate {
             id: DictionaryId,
@@ -676,26 +664,31 @@ impl Library {
             locators: Vec<EntryLocator>,
         }
 
+        // One row per entry, each as a candidate of its own.
+        let rows = stmt.query_map(params![fold(word), word], |row| {
+            Ok(Candidate {
+                id: DictionaryId(row.get(0)?),
+                title: row.get(1)?,
+                path: row.get(2)?,
+                allow_scripts: row.get(3)?,
+                has_icon: row.get(4)?,
+                headword: row.get(5)?,
+                locators: vec![EntryLocator::from_raw(row.get::<_, i64>(6)? as u64)],
+            })
+        })?;
+
         // Rows arrive grouped by dictionary, its first spelling first.
         let mut candidates: Vec<Candidate> = Vec::new();
         for row in rows {
-            let (id, title, path, allow_scripts, has_icon, headword, locator) = row?;
+            let row = row?;
             match candidates.last_mut() {
-                Some(last) if last.id == id => {
-                    if last.headword == headword {
-                        last.locators.push(locator);
+                Some(last) if last.id == row.id => {
+                    if last.headword == row.headword {
+                        last.locators.extend(row.locators);
                     }
                 }
-                _ if format::is_sound_archive(Path::new(&path)) => {}
-                _ => candidates.push(Candidate {
-                    id,
-                    title,
-                    path,
-                    allow_scripts,
-                    has_icon,
-                    headword,
-                    locators: vec![locator],
-                }),
+                _ if format::is_sound_archive(Path::new(&row.path)) => {}
+                _ => candidates.push(row),
             }
         }
 

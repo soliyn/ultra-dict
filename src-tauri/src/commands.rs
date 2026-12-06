@@ -302,7 +302,7 @@ pub async fn settings(
     hotkey: State<'_, ActiveHotkey>,
     hover: State<'_, ActiveHover>,
 ) -> Result<SettingsInfo, String> {
-    let statuses = (hotkey.status(), hover.status());
+    let statuses = Statuses { hotkey: hotkey.status(), hover: hover.status() };
     Ok(SettingsInfo::new(lock_settings(&settings).get(), statuses))
 }
 
@@ -351,7 +351,7 @@ pub async fn update_settings<R: Runtime>(
     };
     crate::tray::apply(&app, updated.interface.tray_icon)
         .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(SettingsInfo::new(&updated, (hotkey_status, hover_status)))
+    Ok(SettingsInfo::new(&updated, Statuses { hotkey: hotkey_status, hover: hover_status }))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -671,16 +671,22 @@ pub struct SettingsInfo {
     pub default_hover_lookup: HoverLookupSettings,
 }
 
+/// The clipboard hotkey's and the hover chord's statuses.
+struct Statuses {
+    hotkey: HotkeyStatus,
+    hover: HotkeyStatus,
+}
+
 impl SettingsInfo {
     /// The settings with the hotkey's and the hover chord's statuses.
-    fn new(settings: &Settings, (hotkey_status, hover_status): (HotkeyStatus, HotkeyStatus)) -> Self {
+    fn new(settings: &Settings, statuses: Statuses) -> Self {
         Self {
             interface: settings.interface,
             hotkey: settings.hotkey.clone(),
-            hotkey_status,
+            hotkey_status: statuses.hotkey,
             default_hotkey: HotkeySettings::default(),
             hover_lookup: settings.hover_lookup,
-            hover_status,
+            hover_status: statuses.hover,
             default_hover_lookup: HoverLookupSettings::default(),
         }
     }
