@@ -8,19 +8,28 @@
 //! ends when the hook lets go (its channel closes). An error from
 //! [`start_worker`] becomes the hover status's `failed` reason.
 //!
-//! The worker polls the pointer every [`POLL`] while the chord is held. A
-//! pure [`Tracker`] decides when to read the text under it (on the press,
-//! after a rest, and the retries) and which readings to look up; reading
-//! goes through UI Automation (`uia.rs`, the only file using the `windows`
-//! crate), one reading at a time, and the word comes from our own rules
-//! ([`word_at`]). Each word found goes to [`look_up_word`], which the tests
-//! call directly.
+//! The worker polls the pointer every [`POLL`] while the chord is held or
+//! the popup is shown. A pure [`Tracker`] decides when to read the text
+//! under it (on the press, after a rest, and the retries) and which
+//! readings to look up; reading goes through UI Automation (`uia.rs`), one
+//! reading at a time, and the word comes from our own rules ([`word_at`]).
+//! Each word found goes to [`look_up_word`], which the tests call directly,
+//! and on to the [`popup`]. While the popup is shown, the pure
+//! [`Dismissal`] decides from the same polls (the pointer and the mouse
+//! buttons) when it hides, and any other key the hook sees hides it too.
+//! `uia.rs` and `win32.rs` are the only files using the `windows` crate.
 
+mod dismiss;
+mod placement;
+pub mod popup;
 mod tracker;
 #[cfg(windows)]
 mod uia;
+#[cfg(windows)]
+mod win32;
 mod word;
 
+pub use dismiss::Dismissal;
 pub use tracker::{Point, Reading, Rect, Tracker};
 pub use word::word_at;
 
@@ -37,7 +46,8 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use crate::hotkey::{ChordEvent, HotkeyError};
 
-/// How often the worker reads the pointer while the chord is held.
+/// How often the worker reads the pointer while the chord is held or the
+/// popup is shown.
 #[cfg(windows)]
 const POLL: Duration = Duration::from_millis(50);
 
@@ -64,17 +74,16 @@ pub fn look_up_word<R: Runtime>(
     Ok(found)
 }
 
-/// Shows `found` beside the word at `rect`.
-///
-/// A stand-in until the popup (#81), which replaces this function: it only
-/// logs what the popup would show.
+/// Shows `found` in the popup beside the word at `rect`.
 fn show<R: Runtime>(app: &AppHandle<R>, found: &HoverArticle, rect: Rect) {
-    let _ = app;
     tracing::debug!(
         "hover lookup: {:?} from {:?} at {rect:?}",
         found.headword,
         found.section.dictionary_title
     );
+    if let Err(e) = popup::show(app, found, rect) {
+        tracing::error!("cannot show the hover popup: {e}");
+    }
 }
 
 /// Starts the hover worker on its own thread, fed the chord's `events`.
@@ -97,11 +106,7 @@ pub(crate) fn start_worker<R: Runtime>(
                 }
             };
             let _ = ready.send(Ok(()));
-            run(&events, |at| reader.read(at), |word, rect| {
-                if let Err(e) = look_up_word(&app, &word, rect) {
-                    tracing::error!("hover lookup failed: {e}");
-                }
-            });
+            run(&events, &mut Worker { app, reader });
         })
         .map_err(|e| HotkeyError::Failed(e.to_string()))?;
     match started.recv() {
@@ -110,18 +115,45 @@ pub(crate) fn start_worker<R: Runtime>(
     }
 }
 
-/// The worker's loop, until `events` closes: waits for the chord, then
-/// polls the pointer while it is held, reading with `read` where the
-/// [`Tracker`] says and handing each new word to `look_up`.
+/// What the worker's loop works on: the system and the app.
 #[cfg(windows)]
-fn run(
-    events: &Receiver<ChordEvent>,
-    mut read: impl FnMut(Point) -> Reading,
-    mut look_up: impl FnMut(String, Rect),
-) {
+struct Worker<R: Runtime> {
+    app: AppHandle<R>,
+    reader: uia::Reader,
+}
+
+#[cfg(windows)]
+impl<R: Runtime> Worker<R> {
+    fn read(&self, at: Point) -> Reading {
+        self.reader.read(at)
+    }
+
+    fn look_up(&self, word: &str, rect: Rect) {
+        if let Err(e) = look_up_word(&self.app, word, rect) {
+            tracing::error!("hover lookup failed: {e}");
+        }
+    }
+
+    fn shown(&self) -> Option<popup::Shown> {
+        popup::shown(&self.app)
+    }
+
+    fn dismiss(&self, seq: u64) {
+        popup::dismiss(&self.app, seq);
+    }
+}
+
+/// The worker's loop, until `events` closes: waits for the chord, then
+/// polls the pointer while it is held, reading where the [`Tracker`] says
+/// and looking up each new word; and while the popup is shown, hides it
+/// when the [`Dismissal`] rules or another key say so.
+#[cfg(windows)]
+fn run<R: Runtime>(events: &Receiver<ChordEvent>, worker: &mut Worker<R>) {
     let mut tracker = Tracker::new();
+    // The dismissal rules of the word shown, by its number.
+    let mut dismissal: Option<(u64, Dismissal)> = None;
     loop {
-        let event = if tracker.held() {
+        let event = if tracker.held() || worker.shown().is_some() {
             match events.recv_timeout(POLL) {
                 Ok(event) => Some(event),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -133,38 +165,68 @@ fn run(
                 Err(_) => return,
             }
         };
-        if let Some(event) = event {
+        if let Some(event) = event
+            && event != ChordEvent::OtherKey
+        {
             tracing::debug!("hover chord {event:?}");
         }
-        let Some(pointer) = uia::pointer() else {
+        let Some(pointer) = win32::pointer() else {
             continue;
         };
         let mut next = match event {
-            Some(ChordEvent::Pressed) => tracker.press(Instant::now(), pointer),
-            Some(ChordEvent::Released) => {
-                tracker.release();
-                None
-            }
+            Some(event) => on_event(event, &mut tracker, pointer, worker),
             None => tracker.tick(Instant::now(), pointer),
         };
         // One reading at a time; a retry due at once follows straight on.
         while let Some(at) = next {
             let started = Instant::now();
-            let reading = read(at);
+            let reading = worker.read(at);
             tracing::trace!("hover reading at {at:?}: {reading:?} in {:?}", started.elapsed());
-            let pointer = uia::pointer().unwrap_or(pointer);
+            let pointer = win32::pointer().unwrap_or(pointer);
             if let Some((word, rect)) = tracker.read(Instant::now(), at, pointer, reading) {
-                look_up(word, rect);
+                worker.look_up(&word, rect);
             }
-            match events.try_recv() {
-                Ok(ChordEvent::Pressed) => next = tracker.press(Instant::now(), pointer),
-                Ok(ChordEvent::Released) => {
-                    tracker.release();
-                    next = None;
-                }
-                Err(TryRecvError::Empty) => next = tracker.tick(Instant::now(), pointer),
+            next = match events.try_recv() {
+                Ok(event) => on_event(event, &mut tracker, pointer, worker),
+                Err(TryRecvError::Empty) => tracker.tick(Instant::now(), pointer),
                 Err(TryRecvError::Disconnected) => return,
+            };
+        }
+        let Some(shown) = worker.shown() else {
+            dismissal = None;
+            continue;
+        };
+        let button = win32::button_down();
+        let rules = match &mut dismissal {
+            Some((seq, rules)) if *seq == shown.seq => rules,
+            _ => &mut dismissal.insert((shown.seq, Dismissal::new(shown.word, button))).1,
+        };
+        if rules.poll(Instant::now(), pointer, shown.popup, tracker.held(), button) {
+            worker.dismiss(shown.seq);
+        }
+    }
+}
+
+/// Handles one event from the hook; returns where to read, if anywhere.
+#[cfg(windows)]
+fn on_event<R: Runtime>(
+    event: ChordEvent,
+    tracker: &mut Tracker,
+    pointer: Point,
+    worker: &Worker<R>,
+) -> Option<Point> {
+    match event {
+        ChordEvent::Pressed => tracker.press(Instant::now(), pointer),
+        ChordEvent::Released => {
+            tracker.release();
+            None
+        }
+        ChordEvent::OtherKey => {
+            // Any other key hides the popup (it still reaches the app).
+            if let Some(shown) = worker.shown() {
+                worker.dismiss(shown.seq);
             }
+            tracker.tick(Instant::now(), pointer)
         }
     }
 }

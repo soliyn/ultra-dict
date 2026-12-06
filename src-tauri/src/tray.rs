@@ -231,9 +231,11 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 }
 
 /// Quits the app (the tray's Exit and File > Exit), whether the main window
-/// is shown or hidden in the tray, closing the lookup window.
+/// is shown or hidden in the tray, closing the lookup window and the hover
+/// popup.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     crate::lookup::close(app);
+    crate::hover::popup::close(app);
     app.exit(0);
 }
 

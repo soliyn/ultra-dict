@@ -29,6 +29,10 @@ const COMMANDS: &[&str] = &[
     "exit",
     "lookup_ready",
     "open_in_main_window",
+    "popup_ready",
+    "popup_present",
+    "popup_hide",
+    "hover_article",
 ];
 
 fn main() {

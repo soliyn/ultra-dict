@@ -12,11 +12,14 @@ use crate::settings::HoverChord;
 const ALTGR_CTRL_SCAN_CODE: u32 = 0x21D;
 const LEFT_ALT: u32 = 0xA4;
 
-/// The chord starting or stopping being held.
+/// What the hook tells the hover worker: the chord starting or stopping
+/// being held (from [`ChordDetector::feed`]), or another key going down
+/// ([`ChordDetector::is_other_key`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChordEvent {
     Pressed,
     Released,
+    OtherKey,
 }
 
 /// Watches key events for the hover chord.
@@ -41,7 +44,8 @@ impl ChordDetector {
         Self { chord, held: false }
     }
 
-    /// Feeds one key event; returns whether it presses or releases the chord.
+    /// Feeds one key event; returns whether it presses or releases the chord
+    /// (never [`ChordEvent::OtherKey`]).
     pub fn feed(&mut self, event: KeyEvent) -> Option<ChordEvent> {
         if event.vk == vk::CONTROL[1] && event.scan_code == ALTGR_CTRL_SCAN_CODE {
             return None;
@@ -57,6 +61,12 @@ impl ChordDetector {
         }
         self.held = true;
         Some(ChordEvent::Pressed)
+    }
+
+    /// Whether `event` is a key other than the chord's modifiers going down
+    /// (auto-repeat included), which hides the hover popup.
+    pub fn is_other_key(&self, event: &KeyEvent) -> bool {
+        event.down && !self.is_chord_key(event.vk)
     }
 
     fn release(&mut self) -> Option<ChordEvent> {
@@ -242,5 +252,31 @@ mod tests {
             events.extend(altgr_up);
             assert_eq!(play_scanned(chord, &events), [], "{chord:?}");
         }
+    }
+
+    #[test]
+    fn keys_other_than_the_chords_modifiers_are_other_keys() {
+        let detector = ChordDetector::new(HoverChord::CtrlAlt);
+        let key = |vk, down, repeat| KeyEvent {
+            vk,
+            down,
+            repeat,
+            modifiers: Modifiers::default(),
+            left_alt: false,
+            right_alt: false,
+            scan_code: 0x1D,
+            at: Instant::now(),
+        };
+        for vk in [D, DEL, LSHIFT, RALT, LWIN, 0x1B] {
+            assert!(detector.is_other_key(&key(vk, true, false)), "{vk:#x} down");
+            assert!(detector.is_other_key(&key(vk, true, true)), "{vk:#x} repeating");
+            assert!(!detector.is_other_key(&key(vk, false, false)), "{vk:#x} up");
+        }
+        for vk in [LCTRL, RCTRL, LALT] {
+            assert!(!detector.is_other_key(&key(vk, true, false)), "{vk:#x} is the chord's");
+        }
+        let shift = ChordDetector::new(HoverChord::CtrlShift);
+        assert!(shift.is_other_key(&key(LALT, true, false)));
+        assert!(!shift.is_other_key(&key(RSHIFT, true, false)));
     }
 }

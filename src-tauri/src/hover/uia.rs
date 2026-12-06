@@ -1,6 +1,6 @@
 //! Reading the word under the pointer through UI Automation (docs/spec-v2.md,
-//! "Reading the word under the pointer"), and the pointer itself. The only
-//! file using the `windows` crate.
+//! "Reading the word under the pointer"). With `win32.rs`, the only file
+//! using the `windows` crate.
 //!
 //! A [`Reader`] belongs to the hover worker's thread: it joins the
 //! multithreaded apartment there, and the thread owns no windows, as a UI
@@ -20,7 +20,6 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationTextRange, IUIAutomationTreeWalker, TextPatternRangeEndpoint_End,
     TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Word, UIA_E_TIMEOUT, UIA_TextPatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::{Error, HRESULT, Interface};
 
 use super::{Point, Reading, Rect, word_at};
@@ -35,16 +34,6 @@ const CONTEXT_CHARS: i32 = 30;
 
 /// How many ancestors are searched for one with the text pattern.
 const MAX_ANCESTORS: usize = 25;
-
-/// The pointer's position on the screen, in physical pixels (the process
-/// is per-monitor DPI aware); `None` if it can't be read (e.g. on the
-/// secure desktop).
-pub fn pointer() -> Option<Point> {
-    let mut point = POINT::default();
-    // SAFETY: `point` is a valid, writable POINT.
-    unsafe { GetCursorPos(&mut point) }.ok()?;
-    Some(Point { x: point.x, y: point.y })
-}
 
 /// UI Automation, set up on the current thread.
 pub struct Reader {

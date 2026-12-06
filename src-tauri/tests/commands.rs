@@ -16,7 +16,7 @@ use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
 use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
-use ultra_dict_lib::hover::Rect;
+use ultra_dict_lib::hover::{Rect, popup};
 use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
 use ultra_dict_lib::tray::{MainClose, close_main};
 
@@ -1106,4 +1106,175 @@ fn a_hover_lookup_is_not_recorded_and_opens_no_lookup_window() {
     assert_eq!(hover(&app, "nope"), None);
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
     assert!(lookup_window(&app).is_none());
+}
+
+// --- the hover popup ----------------------------------------------------------
+
+/// The hover popup, if it has been opened.
+fn popup_window(app: &TestApp) -> Option<WebviewWindow<MockRuntime>> {
+    app.app.get_webview_window(popup::LABEL)
+}
+
+/// Looks up `word` as the hover worker would with it at `rect`; returns the
+/// headword found.
+fn hover_at(app: &TestApp, word: &str, rect: Rect) -> Option<String> {
+    ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap().map(|found| found.headword)
+}
+
+/// Collects the payloads of `event` sent to `window`.
+fn listen_to(window: &WebviewWindow<MockRuntime>, event: &str) -> Receiver<Value> {
+    let (send, received) = mpsc::channel();
+    window.listen(event, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+    received
+}
+
+const WORD: Rect = Rect { left: 100, top: 200, width: 60, height: 20 };
+
+#[test]
+fn a_hover_lookup_opens_the_popup_once_and_sends_it_each_article() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    assert_eq!(hover_at(&app, "hello", WORD).as_deref(), Some("hello"));
+    let window = popup_window(&app).expect("the popup opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?popup"), "{}", window.url().unwrap());
+    let shown = listen_to(&window, popup::SHOW_EVENT);
+
+    // Only the latest word waits while the page loads.
+    hover_at(&app, "BANK", WORD);
+    let waiting = invoke_in(&window, "popup_ready", json!({})).unwrap();
+    assert_eq!(waiting["seq"], 2);
+    assert_eq!(waiting["fresh"], true);
+    assert_eq!(waiting["article"]["headword"], "bank");
+    assert_eq!(waiting["article"]["hasIcon"], false);
+    assert_eq!(waiting["article"]["section"]["dictionaryId"], basic["id"]);
+    assert!(!waiting["article"]["section"]["entries"].as_array().unwrap().is_empty());
+    assert_eq!(shown.try_iter().count(), 0, "nothing sent before the page is ready");
+
+    hover_at(&app, "went", WORD);
+    let sent: Vec<Value> = shown.try_iter().collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["seq"], 3);
+    assert_eq!(sent[0]["article"]["section"]["redirect"], "go");
+    assert_eq!(hover_at(&app, "nope", WORD), None);
+    assert_eq!(shown.try_iter().count(), 0, "nothing found: the popup stays as it is");
+    let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
+    assert_eq!(others, ["popup"], "one popup, reused");
+}
+
+#[test]
+fn the_chord_over_the_popups_own_text_replaces_its_article_in_place() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    let shown = listen_to(&window, popup::SHOW_EVENT);
+    // Not shown yet (the page shows it once it has rendered the word), so
+    // a word anywhere opens afresh.
+    hover_at(&app, "bank", Rect { left: 150, top: 300, width: 40, height: 20 });
+    assert_eq!(shown.recv().unwrap()["fresh"], true);
+    invoke_in(&window, "popup_present", json!({ "seq": 2 })).unwrap();
+    let popup = popup::shown(app.app.handle()).expect("shown");
+    // Without monitors (the mock runtime has none), just below the word.
+    assert_eq!(popup.popup, Rect { left: 150, top: 320, width: 420, height: 300 });
+
+    hover_at(&app, "went", Rect { left: 200, top: 400, width: 40, height: 20 });
+    assert_eq!(shown.recv().unwrap()["fresh"], false, "inside the popup: a back step");
+    invoke_in(&window, "popup_present", json!({ "seq": 3 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).unwrap().popup, popup.popup, "it stays put");
+
+    hover_at(&app, "hello", WORD);
+    assert_eq!(shown.recv().unwrap()["fresh"], true, "outside it: a new popup");
+    invoke_in(&window, "popup_present", json!({ "seq": 4 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).unwrap().popup, Rect { left: 100, top: 220, width: 420, height: 300 });
+}
+
+#[test]
+fn an_outdated_present_or_hide_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    hover_at(&app, "bank", WORD);
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    assert!(popup::shown(app.app.handle()).is_none(), "a newer word is on its way");
+    invoke_in(&window, "popup_present", json!({ "seq": 2 })).unwrap();
+    invoke_in(&window, "popup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).map(|s| s.seq), Some(2), "hiding an older word");
+    invoke_in(&window, "popup_hide", json!({ "seq": 2 })).unwrap();
+    assert!(popup::shown(app.app.handle()).is_none(), "× hides it");
+}
+
+#[test]
+fn dismissing_the_popup_asks_its_page_to_blank_and_hide_it() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    let hides = listen_to(&window, popup::HIDE_EVENT);
+
+    popup::dismiss(app.app.handle(), 7);
+    assert!(popup::shown(app.app.handle()).is_some(), "not the word shown");
+    popup::dismiss(app.app.handle(), 1);
+    assert_eq!(hides.recv_timeout(Duration::from_secs(5)).unwrap(), json!(1));
+    assert!(popup::shown(app.app.handle()).is_none(), "the worker stops watching at once");
+    assert!(popup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
+fn the_popup_looks_up_entry_links_as_the_hover_lookup_does() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let found = app.invoke("hover_article", json!({ "headword": "BANK" })).unwrap();
+    assert_eq!(found["headword"], "bank");
+    assert_eq!(app.invoke("hover_article", json!({ "headword": "ban" })).unwrap(), Value::Null);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "not recorded");
+}
+
+#[test]
+fn the_popup_opens_its_word_in_the_main_window_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    let opened = listen_to(&app.webview, ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT);
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello", "record": true })]);
+}
+
+#[test]
+fn the_popup_may_only_show_hover_articles() {
+    let app = TestApp::with_app_capabilities();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    invoke_in(&window, "hover_article", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&window, "popup_hide", json!({ "seq": 1 })).unwrap();
+
+    for (cmd, args) in [
+        ("article", json!({ "headword": "hello" })),
+        ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
+        ("record_lookup", json!({ "headword": "bank" })),
+        ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
+        ("lookup_ready", json!({})),
+        ("pop_out", json!({ "headword": "hello" })),
+        ("settings", json!({})),
+        ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
+        ("plugin:window|hide", json!({ "label": "popup" })),
+        ("plugin:window|set_focus", json!({ "label": "popup" })),
+        ("plugin:window|close", json!({ "label": "popup" })),
+        ("exit", json!({})),
+    ] {
+        let denied = invoke_in(&window, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+    assert_eq!(app.dictionary(&id)["allowScripts"], false);
 }

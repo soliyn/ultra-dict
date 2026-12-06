@@ -198,6 +198,38 @@ pub async fn open_in_main_window<R: Runtime>(app: AppHandle<R>, headword: String
     crate::lookup::open_in_main_window(&app, &headword)
 }
 
+/// Called by the hover popup's page once it listens for words: returns the
+/// word sent while it was still loading, if any.
+#[tauri::command]
+pub async fn popup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::hover::popup::PopupWord> {
+    crate::hover::popup::page_ready(&app)
+}
+
+/// Called by the hover popup's page once it has rendered word `seq`: shows
+/// the popup there, without taking focus.
+#[tauri::command]
+pub async fn popup_present<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::hover::popup::present(&app, seq);
+}
+
+/// Called by the hover popup's page once it has blanked itself (on ×,
+/// "Open in main window" or a dismissal): hides the popup, unless a newer
+/// word than `seq` has come since.
+#[tauri::command]
+pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::hover::popup::hide(&app, seq);
+}
+
+/// What a hover lookup finds for `headword` (the hover popup's entry
+/// links): the first dictionary's article, matched exactly. Not recorded.
+#[tauri::command]
+pub async fn hover_article(
+    library: State<'_, SharedLibrary>,
+    headword: String,
+) -> Result<Option<HoverArticle>, String> {
+    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(HoverArticle::from))
+}
+
 /// Every dictionary, in library order.
 #[tauri::command]
 pub async fn dictionaries(library: State<'_, SharedLibrary>) -> Result<Vec<DictionaryInfo>, String> {
@@ -567,7 +599,7 @@ pub struct Article {
 
 /// One dictionary's part of an [`Article`]: either `entries` (raw HTML, in
 /// file order) or `error`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArticleSection {
     pub dictionary_id: i64,
@@ -581,27 +613,44 @@ pub struct ArticleSection {
     pub error: Option<String>,
 }
 
+impl From<library::ArticleSection> for ArticleSection {
+    fn from(section: library::ArticleSection) -> Self {
+        let (entries, error) = match section.entries {
+            Ok(entries) => (entries, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
+        Self {
+            dictionary_id: section.dictionary_id.to_raw(),
+            dictionary_title: section.dictionary_title,
+            allow_scripts: section.allow_scripts,
+            redirect: section.redirect,
+            entries,
+            error,
+        }
+    }
+}
+
 impl From<library::Article> for Article {
     fn from(article: library::Article) -> Self {
-        let sections = article
-            .sections
-            .into_iter()
-            .map(|section| {
-                let (entries, error) = match section.entries {
-                    Ok(entries) => (entries, None),
-                    Err(message) => (Vec::new(), Some(message)),
-                };
-                ArticleSection {
-                    dictionary_id: section.dictionary_id.to_raw(),
-                    dictionary_title: section.dictionary_title,
-                    allow_scripts: section.allow_scripts,
-                    redirect: section.redirect,
-                    entries,
-                    error,
-                }
-            })
-            .collect();
+        let sections = article.sections.into_iter().map(ArticleSection::from).collect();
         Self { sections, see_also: article.see_also }
+    }
+}
+
+/// What a hover lookup shows: one dictionary's section for the headword.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HoverArticle {
+    /// The headword found, in the dictionary's spelling.
+    pub headword: String,
+    /// Whether the dictionary has an icon.
+    pub has_icon: bool,
+    pub section: ArticleSection,
+}
+
+impl From<library::HoverArticle> for HoverArticle {
+    fn from(found: library::HoverArticle) -> Self {
+        Self { headword: found.headword, has_icon: found.has_icon, section: found.section.into() }
     }
 }
 

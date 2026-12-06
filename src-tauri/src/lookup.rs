@@ -19,9 +19,8 @@
 //! window" is [`open_in_main_window`].
 //! `capabilities/lookup.json` grants it only what that view needs.
 
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
@@ -31,7 +30,8 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::window::{self, MAIN_LABEL};
+pub use crate::window::{Rect, Screen};
+use crate::window::{self, MAIN_LABEL, clamped, screen_near};
 use crate::settings::{LookupWindowPlacement, Position, Size};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
@@ -163,12 +163,7 @@ fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWi
 /// saved placement, the monitors and the pointer.
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> tauri::Result<()> {
     let saved = lock_settings(&app.state::<SharedSettings>()).get().lookup_window;
-    let screens: Vec<Screen> = window
-        .available_monitors()?
-        .iter()
-        .map(|monitor| Screen { work_area: *monitor.work_area(), scale: monitor.scale_factor() })
-        .collect();
-    let rect = placement(saved, &screens, window.cursor_position()?);
+    let rect = placement(saved, &window::screens(window)?, window.cursor_position()?);
     lock(&app.state::<LookupState>().tracker).placed(rect);
     // Position first: moving to a monitor with another scale may resize it.
     window.set_position(rect.position)?;
@@ -178,21 +173,6 @@ fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> tauri::Re
 /// The app page that shows `word` in lookup mode.
 fn page_path(word: &str) -> String {
     format!("index.html?{WORD_PARAM}={}", utf8_percent_encode(word, NON_ALPHANUMERIC))
-}
-
-/// A monitor, as [`placement`] sees it.
-#[derive(Debug, Clone, Copy)]
-pub struct Screen {
-    /// The monitor less its taskbars, in physical pixels.
-    pub work_area: PhysicalRect<i32, u32>,
-    pub scale: f64,
-}
-
-/// A window's outer position and inner size, in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    pub position: PhysicalPosition<i32>,
-    pub size: PhysicalSize<u32>,
 }
 
 /// How much of a remembered window must still be on a monitor, each way,
@@ -252,24 +232,6 @@ fn overlap(area: &PhysicalRect<i32, u32>, position: PhysicalPosition<i32>, size:
         span(position.x, size.width, area.position.x, area.size.width),
         span(position.y, size.height, area.position.y, area.size.height),
     )
-}
-
-/// The screen under `pointer`, or else the nearest one.
-fn screen_near(screens: &[Screen], pointer: PhysicalPosition<f64>) -> Option<&Screen> {
-    let distance = |screen: &Screen| {
-        let area = &screen.work_area;
-        let gap = |p: f64, start: i32, len: u32| {
-            let (start, end) = (f64::from(start), f64::from(start) + f64::from(len));
-            if p < start { start - p } else if p >= end { p - end + 1.0 } else { 0.0 }
-        };
-        gap(pointer.x, area.position.x, area.size.width).hypot(gap(pointer.y, area.position.y, area.size.height))
-    };
-    screens.iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
-}
-
-/// `size`, no larger than `area`.
-fn clamped(size: PhysicalSize<u32>, area: &PhysicalRect<i32, u32>) -> PhysicalSize<u32> {
-    PhysicalSize::new(size.width.min(area.size.width), size.height.min(area.size.height))
 }
 
 /// Where a window of `size` goes to be centred in `area`.
@@ -351,9 +313,6 @@ impl Tracker {
     }
 }
 
-/// How long the window must stay still before its placement is saved.
-const SAVE_DELAY: Duration = Duration::from_millis(500);
-
 /// The lookup window's state, managed when the window is first created.
 #[derive(Default)]
 struct LookupState {
@@ -432,7 +391,7 @@ pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result
 }
 
 /// Tracks the user's moves and resizes of `window` and saves them: once it
-/// has been still for [`SAVE_DELAY`], and at once when it loses focus (as
+/// has been still for [`window::SAVE_DELAY`], and at once when it loses focus (as
 /// when it is hidden).
 fn track_placement<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, event: &WindowEvent) {
     let state = app.state::<LookupState>();
@@ -452,28 +411,9 @@ fn track_placement<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, ev
     };
     if changed {
         let mut saver = lock(&state.saver);
-        let saver = saver.get_or_insert_with(|| spawn_saver(app.clone()));
+        let saver = saver.get_or_insert_with(|| window::spawn_saver(app.clone(), save_placement));
         let _ = saver.send(());
     }
-}
-
-/// Starts the thread that saves the placement [`SAVE_DELAY`] after the last
-/// change it is told of.
-fn spawn_saver<R: Runtime>(app: AppHandle<R>) -> Sender<()> {
-    let (send, changes) = mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        while changes.recv().is_ok() {
-            loop {
-                match changes.recv_timeout(SAVE_DELAY) {
-                    Ok(()) => {}
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            }
-            save_placement(&app);
-        }
-    });
-    send
 }
 
 /// Saves the user's unsaved moves and resizes of the lookup window to the

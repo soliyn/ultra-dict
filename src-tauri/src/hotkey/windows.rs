@@ -212,8 +212,9 @@ pub fn watch_double_press(
 }
 
 /// Listens for the hover chord, sending each press and release to `events`
-/// from the hook thread. Dropping the result stops listening and drops the
-/// sender, which ends the receiver's loop.
+/// from the hook thread, and each press of another key (which hides the
+/// hover popup; the key still reaches the app). Dropping the result stops
+/// listening and drops the sender, which ends the receiver's loop.
 pub fn watch_chord(
     mut detector: ChordDetector,
     events: Sender<ChordEvent>,
@@ -221,6 +222,9 @@ pub fn watch_chord(
     listen(Box::new(move |event| {
         if let Some(chord) = detector.feed(event) {
             let _ = events.send(chord);
+        }
+        if detector.is_other_key(&event) {
+            let _ = events.send(ChordEvent::OtherKey);
         }
     }))
 }

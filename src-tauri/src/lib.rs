@@ -85,9 +85,12 @@ pub fn run() {
                         }
                     }
                 }
-                // The lookup window goes with the main window: the app quits
-                // when it closes.
-                WindowEvent::Destroyed => lookup::close(window.app_handle()),
+                // The lookup window and the hover popup go with the main
+                // window: the app quits when it closes.
+                WindowEvent::Destroyed => {
+                    lookup::close(window.app_handle());
+                    hover::popup::close(window.app_handle());
+                }
                 _ => {}
             }
         })
@@ -220,5 +223,9 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::exit,
         commands::lookup_ready,
         commands::open_in_main_window,
+        commands::popup_ready,
+        commands::popup_present,
+        commands::popup_hide,
+        commands::hover_article,
     ])
 }

@@ -1014,6 +1014,91 @@ body,
   opacity: 1;
 }
 
+/* --- the hover popup (PopupApp.tsx) ------------------------------------ */
+
+.popup {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.popup-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  white-space: nowrap;
+}
+
+.popup-headword {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.popup-dictionary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--fg-muted);
+}
+
+.popup-dictionary-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup-spacer {
+  flex: 1;
+}
+
+.popup-button {
+  flex: none;
+  padding: 1px 6px;
+  font: inherit;
+  color: var(--fg);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.popup-button:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+
+.popup-button:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+.popup-close {
+  font-size: 1.2em;
+  line-height: 1;
+}
+
+.popup-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
+
+.popup-body > .article-error,
+.popup-body > .placeholder {
+  margin: 8px;
+}
+
 /* --- tree and page (SettingsDialog.tsx, TreeView.tsx) ---------------- */
 
 .settings-layout {
