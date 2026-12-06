@@ -48,11 +48,20 @@ export function onIndexing(handler: (event: IndexingEvent) => void): Promise<Unl
 }
 
 /**
- * Calls `handler` with each word the clipboard hotkey sends the lookup
- * window (src-tauri/src/lookup.rs). Resolves to the unsubscribe function.
+ * Calls `handler` with each word the clipboard hotkey or Pop out sends the
+ * lookup window (src-tauri/src/lookup.rs). Resolves to the unsubscribe
+ * function.
  */
 export function onLookup(handler: (word: string) => void): Promise<UnlistenFn> {
   return listen<string>("lookup", (e) => handler(e.payload));
+}
+
+/**
+ * Calls `handler` when × asks the lookup window's page to hide the window
+ * (it blanks itself first). Resolves to the unsubscribe function.
+ */
+export function onLookupHide(handler: () => void): Promise<UnlistenFn> {
+  return listen("lookup-hide", () => handler());
 }
 
 /**
@@ -172,10 +181,7 @@ export function setAllowScripts(dictionaryId: number, allow: boolean): Promise<D
   return invoke("set_allow_scripts", { dictionaryId, allow });
 }
 
-/**
- * Opens `headword`'s article in a window of its own (see PopoutApp). The
- * window can read articles and toggle scripts, nothing else.
- */
+/** Shows `headword`'s article in the lookup window (see LookupApp), unrecorded. */
 export function popOut(headword: string): Promise<void> {
   return invoke("pop_out", { headword });
 }
@@ -331,7 +337,7 @@ export function onSettingsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("settings-changed", () => handler());
 }
 
-/** Quits the app (File > Exit), closing the pop-outs and the lookup window. */
+/** Quits the app (File > Exit), closing the lookup window. */
 export function exit(): Promise<void> {
   return invoke("exit");
 }

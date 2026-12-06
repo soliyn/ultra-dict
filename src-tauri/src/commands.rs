@@ -169,14 +169,12 @@ pub async fn set_allow_scripts(
     with_library(&library, |lib| lib.set_allow_scripts(id, allow)).map(DictionaryInfo::from)
 }
 
-/// Opens `headword`'s article in a window of its own (a pop-out). Async so
-/// it runs off the main thread: creating a window from a synchronous
-/// command deadlocks on Windows.
+/// Shows `headword`'s article in the lookup window (the toolbar's Pop
+/// out). Async so it runs off the main thread: creating a window from a
+/// synchronous command deadlocks on Windows.
 #[tauri::command]
 pub async fn pop_out<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
-    crate::popout::open(&app, &headword)
-        .map(|_| ())
-        .map_err(|e| format!("cannot open a window: {e}"))
+    crate::lookup::pop_out(&app, &headword)
 }
 
 /// Quits the app (File > Exit), even with "Close to system tray" on.

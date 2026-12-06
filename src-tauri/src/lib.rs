@@ -3,7 +3,7 @@ pub mod format;
 pub mod hotkey;
 pub mod library;
 pub mod lookup;
-pub mod popout;
+pub mod window;
 pub mod protocol;
 pub mod settings;
 pub mod tray;
@@ -70,7 +70,7 @@ pub fn run() {
     let builder = builder.plugin(hotkey::plugin());
     builder
         .on_window_event(|window, event| {
-            if window.label() != popout::MAIN_LABEL {
+            if window.label() != window::MAIN_LABEL {
                 return;
             }
             match event {
@@ -83,12 +83,9 @@ pub fn run() {
                         }
                     }
                 }
-                // Pop-outs and the lookup window go with the main window: the
-                // app quits when it closes.
-                WindowEvent::Destroyed => {
-                    popout::close_all(window.app_handle());
-                    lookup::close(window.app_handle());
-                }
+                // The lookup window goes with the main window: the app quits
+                // when it closes.
+                WindowEvent::Destroyed => lookup::close(window.app_handle()),
                 _ => {}
             }
         })
@@ -108,7 +105,7 @@ pub fn run() {
             // The main window is created hidden (tauri.conf.json), so starting
             // to the tray never flashes it on screen. Without a tray it shows.
             if !(interface.starts_in_tray() && has_tray)
-                && let Some(main) = app.get_webview_window(popout::MAIN_LABEL)
+                && let Some(main) = app.get_webview_window(window::MAIN_LABEL)
             {
                 main.show()?;
             }

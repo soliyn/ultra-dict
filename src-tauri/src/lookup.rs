@@ -7,10 +7,12 @@
 //! in the recent lookups if there is one), and shows the word in the
 //! lookup window.
 //!
-//! The lookup window (label [`LABEL`]) is created on first use, then hidden
-//! (by Esc or ×) and shown again until the app quits. It loads the app's
-//! page as `index.html?lookup=<word>`, which renders the pop-out article
-//! view; later words reach it as [`LOOKUP_EVENT`]s, or wait for
+//! The lookup window (label [`LABEL`]) also shows the main window's word
+//! on Pop out ([`pop_out`]). It is created on first use, then hidden (by
+//! Esc, ×, or "Open in main window", each through its page, which blanks
+//! itself first; see [`hide`]) and shown again until the app quits. It
+//! loads the app's page as `index.html?lookup=<word>`, which renders the
+//! article view; later words reach it as [`LOOKUP_EVENT`]s, or wait for
 //! [`page_ready`] while the page is still loading. It opens where
 //! [`placement`] says, and remembers where the user moves and resizes it
 //! (saved to the settings file by [`save_placement`]). Its "Open in main
@@ -29,7 +31,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::popout::{self, MAIN_LABEL};
+use crate::window::{self, MAIN_LABEL};
 use crate::settings::{LookupWindowPlacement, Position, Size};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
@@ -38,6 +40,10 @@ pub const LABEL: &str = "lookup";
 
 /// Event sent to the lookup window with the next word to show (a string).
 pub const LOOKUP_EVENT: &str = "lookup";
+
+/// Event asking the lookup window's page to hide the window (on ×): it
+/// blanks itself first, so the next word doesn't open on this one's article.
+pub const HIDE_EVENT: &str = "lookup-hide";
 
 /// Event asking the main window to open a word in its active tab, sent by
 /// "Open in main window" (`{ headword, record }`, see [`open_in_main_window`]).
@@ -77,6 +83,12 @@ pub fn look_up_text<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<Option
     Ok(Some(word))
 }
 
+/// Shows `word`, the main window's, in the lookup window (its Pop out).
+/// Not recorded: it was when the main window looked it up.
+pub fn pop_out<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
+    show(app, word).map_err(|e| format!("cannot open the lookup window: {e}"))
+}
+
 /// Turns copied text into a query: trimmed of spaces, punctuation and
 /// quotes at both ends, inner whitespace collapsed to single spaces. `None`
 /// for text that isn't a word or short phrase: empty, over
@@ -98,6 +110,8 @@ fn show<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
     let window = match app.get_webview_window(LABEL) {
         Some(window) => {
             send_word(app, word)?;
+            // The page retitles it too, but only once it has rendered.
+            window.set_title(word)?;
             // A lookup while it is open leaves it where it is.
             if !window.is_visible()? {
                 place(app, &window)?;
@@ -116,10 +130,10 @@ fn show<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
 }
 
 /// Creates the lookup window, hidden, on `word`. Like a pop-out, it copies
-/// the main window's configuration (see `popout::main_config`).
+/// the main window's configuration (see `window::main_config`).
 fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWindow<R>> {
-    let main = popout::main_config(app);
-    let mut config = popout::window_config(&main, LABEL, word, page_path(word), (WIDTH, HEIGHT));
+    let main = window::main_config(app);
+    let mut config = window::window_config(&main, LABEL, word, page_path(word), (WIDTH, HEIGHT));
     config.visible = false; // shown once placed
     app.manage(LookupState::default());
     let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
@@ -128,8 +142,7 @@ fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWi
         // × hides it like Esc: it is reused until the app quits.
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            save_placement(&handle);
-            let _ = this.hide();
+            hide(&handle);
         }
         track_placement(&handle, &this, event);
     });
@@ -358,6 +371,20 @@ fn send_word<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
     } else {
         page.waiting.push(word.to_owned());
         Ok(())
+    }
+}
+
+/// Hides the lookup window, as × does: saves its placement, then has its
+/// page hide it ([`HIDE_EVENT`]), or hides it at once while the page isn't
+/// listening yet.
+pub fn hide<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    save_placement(app);
+    let ready = app.try_state::<LookupState>().is_some_and(|state| lock(&state.page).ready);
+    if !ready || app.emit_to(LABEL, HIDE_EVENT, ()).is_err() {
+        let _ = window.hide();
     }
 }
 

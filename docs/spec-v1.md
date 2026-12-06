@@ -102,7 +102,7 @@ Indexing:
 
 - A single main window: search box and headword list on one side, article view on the other.
 - Back/forward history within the session.
-- Optional "pop out" opens the current article in its own window. This replaces the prototype's window-per-entry flow.
+- Optional "pop out" shows the current article in the lookup window (see "Clipboard hotkey, lookup window and tray"), unrecorded. This replaces the prototype's window-per-entry flow.
 
 ### Composition
 
@@ -139,7 +139,7 @@ A system-wide hotkey looks up the text just copied in another app and shows it i
 - **Interface page** (Settings), section "System tray icon": "Enable system tray icon" (on), "Start to system tray" (off), "Close to system tray" (on). The last two need the first: the page disables them while it is off, and the settings module keeps them off.
   - With the tray icon off, × on the main window quits the app, as before. With close to tray on, × hides the main window instead; the first time ever, a notification says the app is still running in the system tray.
   - Started to the tray, the main window never flashes on screen: it is created hidden and shown by `setup` unless start to tray applies.
-  - The tray icon's left click shows and focuses the main window. Its menu: Show Ultra Dict, Settings… (shows the main window and opens Settings), a "Look up clipboard text" checkbox kept in step with the setting, and Exit. Exit and File > Exit always quit, closing the pop-outs and the lookup window.
+  - The tray icon's left click shows and focuses the main window. Its menu: Show Ultra Dict, Settings… (shows the main window and opens Settings), a "Look up clipboard text" checkbox kept in step with the setting, and Exit. Exit and File > Exit always quit, closing the lookup window.
 - **Single instance:** launching the app again shows, unminimises and focuses the running app's main window, and the second copy exits.
 - **Hotkeys page** (Settings): "Look up clipboard text" (on); the shortcut, recorded by clicking the field and pressing a chord (Esc cancels); "Press twice" (on); "Reset to default" (Ctrl+C, Ctrl+C). A shortcut needs Ctrl, Alt or Win, so it can't take over ordinary typing, and Ctrl+C needs "Press twice" (pressed once, it would swallow copy system-wide). If a shortcut can't be registered (another app owns it), the page shows the reason inline, and the setting stays saved but inactive. Off Windows the page says "Not supported on this platform yet".
 - **How the hotkey is caught (Windows only in v1):**
@@ -147,8 +147,8 @@ A system-wide hotkey looks up the text just copied in another app and shows it i
   - A single chord (e.g. Ctrl+Alt+D) is registered as a global shortcut, which consumes it: the app in front never sees it.
   - It works the same inside Ultra Dict, and while the main window is minimised or in the tray.
 - **Clipboard text to query:** trimmed, leading and trailing punctuation and quotes (Unicode punctuation) stripped (`"word,"` → `word`), inner whitespace collapsed, so short phrases ("take off") are looked up as phrases. Empty text, text with a line break or over about 80 characters, and a clipboard without text are ignored: no window, nothing recorded.
-- **Lookup:** the same search as the main window, opening the first result (case- and diacritic-insensitive, redirects followed). A found word is recorded in the recent lookups; text that finds nothing is not. A "did you mean" suggestion chosen in the lookup window counts as found and is recorded; links followed inside it are not, as in pop-outs.
-- **Lookup window:** one reusable window, created on first use, then hidden and shown again until the app quits. It is the pop-out view (its own back/forward through its lookups and followed links, entry links staying in it, sounds playing as in the main window), with "Open in main window" in place of Pop out. When nothing matches it says "No article for "…"" and offers the "did you mean" suggestions.
+- **Lookup:** the same search as the main window, opening the first result (case- and diacritic-insensitive, redirects followed). A found word is recorded in the recent lookups; text that finds nothing is not. A "did you mean" suggestion chosen in the lookup window counts as found and is recorded; links followed inside it are not.
+- **Lookup window:** one reusable window, created on first use, then hidden and shown again until the app quits. The main window's Pop out shows its word here too. It has its own back/forward through its lookups and followed links, entry links staying in it and sounds playing as in the main window, and "Open in main window", which opens the word there and hides this window. Each time it hides (Esc, ×, "Open in main window") it blanks itself first, so the next word never shows on the last one's article. When nothing matches it says "No article for "…"" and offers the "did you mean" suggestions.
   - It takes focus when shown, isn't always-on-top, and stays open when focus goes back to the other app. Esc hides it.
   - A lookup while it is open adds a history entry, brings it to the front and leaves it where it is.
   - **Placement:** the first time, 500×600 centred on the monitor under the mouse pointer; then its remembered size (saved on resize) and position (saved on move). A remembered position on no monitor any more falls back to centring, and a size larger than the monitor is clamped to it.

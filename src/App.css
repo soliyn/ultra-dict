@@ -63,7 +63,7 @@ body,
   height: 100%;
 }
 
-/* A pop-out window is the article pane alone. */
+/* The lookup window is the article pane alone. */
 .app > .article-pane {
   flex: 1;
 }

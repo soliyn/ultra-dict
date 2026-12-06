@@ -1,20 +1,17 @@
-// A pop-out window (docs/spec-v1.md, "Layout and navigation"): one article,
-// kept open while the main window looks up other words. Opened by the
-// `pop_out` command with the word in the page's query string (main.tsx).
+// The lookup window (src-tauri/src/lookup.rs): one reusable window that
+// shows the word the clipboard hotkey sends, or the main window's word on
+// Pop out, kept open while the main window looks up other words. It loads
+// with its first word in the query string (main.tsx); later words arrive
+// as events, each adding an entry to its own session history. Links
+// followed here stay in it and aren't recorded as recent lookups.
 //
-// Its capability (src-tauri/capabilities/popout.json) allows reading
-// articles, the scripts toggle, the indexing event and its own title; so
-// links followed here move through this window's own session history, and
-// aren't recorded as recent lookups.
-//
-// The clipboard lookup window (`lookup`, src-tauri/src/lookup.rs) is the
-// same view: each word the hotkey sends adds a history entry, Esc hides the
-// window, "Open in main window" shows the word there, and when nothing
+// Esc, × and "Open in main window" hide it, and it blanks itself first, so
+// the next word doesn't open on the last one's article. When nothing
 // matches it offers the "did you mean" suggestions, a chosen one being
-// recorded as a lookup (capabilities/lookup.json adds search,
-// record_lookup, hide, lookup_ready and open_in_main_window).
+// recorded as a lookup. Its capability (src-tauri/capabilities/lookup.json)
+// allows only what this view needs.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
@@ -28,11 +25,9 @@ import "./App.css";
 interface Props {
   /** The word the window was opened on. */
   word: string;
-  /** Whether this is the clipboard lookup window. */
-  lookup?: boolean;
 }
 
-export default function PopoutApp({ word, lookup = false }: Props) {
+export default function LookupApp({ word }: Props) {
   const history = useHistory();
   const { open, back, forward } = history;
   useEffect(() => open(word), [open, word]);
@@ -58,30 +53,55 @@ export default function PopoutApp({ word, lookup = false }: Props) {
   // "Open in main window" that failed, until dismissed or tried again.
   const [openError, setOpenError] = useState<string | null>(null);
 
-  // The lookup window: the hotkey's next words, and Esc to hide it. Words
-  // sent while the page was loading wait in Rust until it listens.
+  // Hiding: blank the page, let that paint, then hide the window, so it
+  // shows again blank rather than on this article. A word arriving in the
+  // meantime cancels the hide.
+  const [blank, setBlank] = useState(false);
+  const hides = useRef(0);
+  const hideWindow = useCallback(() => {
+    const hide = ++hides.current;
+    setBlank(true);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (hide !== hides.current) return;
+        getCurrentWindow()
+          .hide()
+          .catch(() => {});
+      }),
+    );
+  }, []);
+  const show = useCallback(
+    (next: string) => {
+      hides.current++;
+      setBlank(false);
+      open(next);
+    },
+    [open],
+  );
+
+  // The next words, and Esc or × to hide the window. Words sent while the
+  // page was loading wait in Rust until it listens.
   useEffect(() => {
-    if (!lookup) return;
     let active = true;
-    const unlisten = api.onLookup((next) => open(next));
+    const unlisten = api.onLookup(show);
     void unlisten
       .then(() => (active ? api.lookupReady() : []))
-      .then((waiting) => waiting.forEach((next) => open(next)))
+      .then((waiting) => waiting.forEach(show))
       .catch(() => {});
+    const unlistenHide = api.onLookupHide(hideWindow);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      getCurrentWindow()
-        .hide()
-        .catch(() => {});
+      hideWindow();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       active = false;
       window.removeEventListener("keydown", onKeyDown);
       void unlisten.then((stop) => stop());
+      void unlistenHide.then((stop) => stop());
     };
-  }, [lookup, open]);
+  }, [show, hideWindow]);
 
   const chooseSuggestion = useCallback(
     (suggestion: string) => {
@@ -107,32 +127,28 @@ export default function PopoutApp({ word, lookup = false }: Props) {
             onBack={back}
             onForward={forward}
           />
-          {lookup && (
-            <>
-              <span className="article-nav-spacer" />
-              <button
-                className="button"
-                title={strings.openInMainHint}
-                onClick={() => {
-                  setOpenError(null);
-                  api.openInMainWindow(current).catch((e) => setOpenError(strings.openInMainFailed(String(e))));
-                }}
-              >
-                {strings.openInMain}
-              </button>
-            </>
-          )}
+          <span className="article-nav-spacer" />
+          <button
+            className="button"
+            title={strings.openInMainHint}
+            onClick={() => {
+              setOpenError(null);
+              api
+                .openInMainWindow(current)
+                .then(hideWindow)
+                .catch((e) => setOpenError(strings.openInMainFailed(String(e))));
+            }}
+          >
+            {strings.openInMain}
+          </button>
         </nav>
         <NoticeBox
           notice={openError === null ? null : { message: openError, error: true }}
           onDismiss={() => setOpenError(null)}
         />
-        <ArticleView
-          headword={current}
-          libraryVersion={libraryVersion}
-          onOpenEntry={open}
-          noArticle={lookup ? noArticle : undefined}
-        />
+        {!blank && (
+          <ArticleView headword={current} libraryVersion={libraryVersion} onOpenEntry={open} noArticle={noArticle} />
+        )}
       </main>
     </div>
   );

@@ -15,7 +15,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::popout::MAIN_LABEL;
+use crate::window::MAIN_LABEL;
 use crate::{SharedSettings, lock_settings};
 
 /// Name of the event that asks the main window to open Settings.
@@ -156,9 +156,8 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 }
 
 /// Quits the app (the tray's Exit and File > Exit), whether the main window
-/// is shown or hidden in the tray, closing the pop-outs and the lookup window.
+/// is shown or hidden in the tray, closing the lookup window.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
-    crate::popout::close_all(app);
     crate::lookup::close(app);
     app.exit(0);
 }

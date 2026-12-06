@@ -432,70 +432,21 @@ fn history_commands() {
 }
 
 #[test]
-fn pop_out_opens_a_window_for_the_word() {
+fn pop_out_shows_the_word_in_the_lookup_window_unrecorded() {
+    // The main window's word was recorded when it was looked up there.
     let app = TestApp::new();
+    app.add("basic/basic.mdx");
     app.invoke("pop_out", json!({ "headword": "a b&c" })).unwrap();
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"));
+
     app.invoke("pop_out", json!({ "headword": "go" })).unwrap();
-    let mut popouts: Vec<_> = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .filter(|(label, _)| label.starts_with("popout-"))
-        .collect();
-    popouts.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(popouts.len(), 2, "one window per pop-out");
-    let urls: Vec<String> = popouts.iter().map(|(_, w)| w.url().unwrap().to_string()).collect();
-    assert!(urls[0].ends_with("/index.html?popout=a%20b%26c"), "{urls:?}");
-    assert!(urls[1].ends_with("/index.html?popout=go"), "{urls:?}");
-}
-
-#[test]
-fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
-    let app = TestApp::with_app_capabilities();
-    let id = app.add("basic/basic.mdx")["id"].clone();
-    app.invoke("pop_out", json!({ "headword": "hello" })).expect("the main window may pop out");
-    let (_, popout) = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, _)| label.starts_with("popout-"))
-        .expect("pop-out window");
-
-    let article = invoke_in(&popout, "article", json!({ "headword": "hello" })).unwrap();
-    assert_eq!(article["sections"].as_array().unwrap().len(), 1);
-    invoke_in(&popout, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
-
-    for (cmd, args) in [
-        ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
-        ("remove_dictionary", json!({ "dictionaryId": id })),
-        ("search", json!({ "query": "h", "offset": 0, "limit": 10 })),
-        ("record_lookup", json!({ "headword": "hello" })),
-        ("pop_out", json!({ "headword": "hello" })),
-        ("dictionary_details", json!({ "dictionaryId": id })),
-    ] {
-        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
-        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
-    }
-    assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
-}
-
-#[test]
-fn a_pop_out_may_not_quit_the_app_or_close_itself() {
-    // File > Exit is the `exit` command, which only the main window has.
-    // (The mock runtime can't quit, so the main window's call isn't made.)
-    let app = TestApp::with_app_capabilities();
-    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
-    let (label, popout) = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, _)| label.starts_with("popout-"))
-        .expect("pop-out window");
-
-    for (cmd, args) in [("exit", json!({})), ("plugin:window|close", json!({ "label": label }))] {
-        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
-        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
-    }
+    look_up_clipboard(&app, "hello");
+    let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
+    assert_eq!(others, ["lookup"], "pop-outs and the hotkey share one window");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["go", "hello"]));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the hotkey's word");
 }
 
 /// The settings a fresh app data folder gives.
@@ -712,14 +663,9 @@ fn only_the_main_window_may_read_and_change_settings() {
         .expect("the main window may change the settings");
 
     app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
-    let (_, popout) = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, _)| label.starts_with("popout-"))
-        .expect("pop-out window");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
     for (cmd, args) in [("settings", json!({})), ("update_settings", json!({ "interface": interface }))] {
-        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
+        let denied = invoke_in(&lookup, cmd, args).expect_err(cmd);
         assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
     }
 }
@@ -906,6 +852,24 @@ fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
 }
 
 #[test]
+fn closing_the_lookup_window_asks_its_page_to_hide_it() {
+    // The page blanks itself before it hides the window, so the next word
+    // doesn't open on the last one's article.
+    let app = TestApp::new();
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    let (send, hides) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::HIDE_EVENT, move |_| {
+        let _ = send.send(());
+    });
+    invoke_in(&window, "lookup_ready", json!({})).unwrap();
+
+    ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
+    hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    assert!(lookup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
 fn the_lookup_window_opens_its_word_in_the_main_window() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");
@@ -926,13 +890,6 @@ fn the_lookup_window_opens_its_word_in_the_main_window() {
         [json!({ "headword": "hello", "record": true }), json!({ "headword": "zzzz", "record": false })]
     );
 
-    // A pop-out has no such button.
-    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
-    let popout = app.app.webview_windows().into_values().find(|w| w.label().starts_with("popout-")).unwrap();
-    for cmd in ["open_in_main_window", "lookup_ready"] {
-        let denied = invoke_in(&popout, cmd, json!({ "headword": "hello" })).expect_err(cmd);
-        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
-    }
 }
 
 #[test]

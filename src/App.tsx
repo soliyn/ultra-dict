@@ -353,7 +353,7 @@ export default function App() {
       items: [
         { label: strings.menuSettings, shortcut: SETTINGS_SHORTCUT, onSelect: () => openSettings() },
         SEPARATOR,
-        // Quits, closing the pop-outs and the lookup window, even with close to tray on.
+        // Quits, closing the lookup window, even with close to tray on.
         { label: strings.menuExit, onSelect: () => void api.exit() },
       ],
     },
