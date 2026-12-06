@@ -339,6 +339,76 @@ fn search_covers_every_ready_dictionary_and_skips_failed_ones() {
     assert_eq!(library.search("", 0, 0).unwrap().total_count, 19);
 }
 
+/// How many rows `query` matches.
+fn count(library: &Library, query: &str) -> u64 {
+    library.search(query, 0, 1).unwrap().total_count
+}
+
+// The count may be kept between pages of one query, so these check that it
+// still follows every change to what is searchable.
+
+#[test]
+fn count_follows_disabling_and_enabling() {
+    let (_dir, mut library) = new_library();
+    let basic = add(&mut library, "basic/basic.mdx");
+    add(&mut library, "untitled/untitled.mdx");
+    assert_eq!(count(&library, ""), 19);
+    library.set_enabled(basic.id, false).unwrap();
+    assert_eq!(count(&library, ""), 1, "only untitled");
+    library.set_enabled(basic.id, true).unwrap();
+    assert_eq!(count(&library, ""), 19);
+}
+
+#[test]
+fn count_follows_removing() {
+    let (_dir, mut library) = new_library();
+    let basic = add(&mut library, "basic/basic.mdx");
+    add(&mut library, "untitled/untitled.mdx");
+    assert_eq!(count(&library, ""), 19);
+    library.remove(basic.id).unwrap();
+    assert_eq!(count(&library, ""), 1);
+}
+
+#[test]
+fn count_follows_the_indexer_finishing_on_its_own_connection() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "basic/basic.mdx");
+    library.add_file(&fixture("untitled/untitled.mdx")).unwrap();
+    assert_eq!(count(&library, ""), 18, "untitled is still waiting");
+    index_all(&library);
+    assert_eq!(count(&library, ""), 19);
+}
+
+#[test]
+fn count_follows_reindexing_and_cancelling() {
+    let (_dir, mut library) = new_library();
+    let basic = add(&mut library, "basic/basic.mdx");
+    add(&mut library, "untitled/untitled.mdx");
+    assert_eq!(count(&library, "p"), 4);
+    library.reindex(basic.id).unwrap();
+    assert_eq!(count(&library, "p"), 0, "not searchable while reindexing");
+    library.cancel_indexing(basic.id).unwrap();
+    assert_eq!(count(&library, "p"), 0, "nor once cancelled");
+    library.reindex(basic.id).unwrap();
+    index_all(&library);
+    assert_eq!(count(&library, "p"), 4);
+}
+
+#[test]
+fn count_follows_a_file_going_missing_and_coming_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut library, basic) = library_with_a_copy(dir.path());
+    assert_eq!(count(&library, ""), 19);
+    let saved = dir.path().join("saved.mdx");
+    fs::rename(&basic.path, &saved).unwrap();
+    library.check_files().unwrap();
+    assert_eq!(count(&library, ""), 1, "basic is missing");
+    fs::rename(&saved, &basic.path).unwrap();
+    library.check_files().unwrap();
+    index_all(&library);
+    assert_eq!(count(&library, ""), 19);
+}
+
 #[test]
 fn search_on_an_empty_library_is_empty() {
     let (_dir, library) = new_library();

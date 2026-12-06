@@ -62,6 +62,17 @@ pub struct Library {
     /// The database file, for the indexer's own connection.
     path: PathBuf,
     readers: Readers,
+    /// The last query's count of matches besides its exact spelling, so
+    /// paging through one query counts only once.
+    rest_count: Mutex<Option<CountCache>>,
+}
+
+/// A [`Library::search`] count, and what it was counted for.
+struct CountCache {
+    query: String,
+    /// The database's state when counted: see [`Library::db_state`].
+    state: (i64, i64),
+    count: i64,
 }
 
 impl Library {
@@ -75,6 +86,7 @@ impl Library {
             db: connect(path)?,
             path: path.to_owned(),
             readers: Readers::default(),
+            rest_count: Mutex::default(),
         };
         library.migrate()?;
         library.recover_interrupted()?;
@@ -377,6 +389,17 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Changes whenever the database may have: `PRAGMA data_version` moves
+    /// when another connection (the indexer's) commits, and
+    /// `total_changes()` when this one writes. Anything kept from a query is
+    /// still good while this stays the same.
+    fn db_state(&self) -> Result<(i64, i64), LibraryError> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT data_version, total_changes() FROM pragma_data_version")?
+            .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    }
+
     /// Headwords whose folded form starts with the folded `query`, across
     /// every enabled, ready dictionary: one row per distinct spelling.
     ///
@@ -428,10 +451,22 @@ impl Library {
              WHERE h.folded >= ?1 AND h.folded < ?2 AND h.headword <> ?3 AND {SEARCHABLE}
              GROUP BY h.folded, h.headword"
         );
-        let rest_count: i64 = self
-            .db
-            .prepare_cached(&format!("SELECT COUNT(*) FROM (SELECT 1 {other_matches})"))?
-            .query_row(params![folded, upper, query], |row| row.get(0))?;
+        // Counting can take seconds on a large library, and paging through
+        // one query asks for the same count again and again.
+        let state = self.db_state()?;
+        let mut cache = self.rest_count.lock().unwrap_or_else(PoisonError::into_inner);
+        let rest_count = match cache.as_ref() {
+            Some(c) if c.query == query && c.state == state => c.count,
+            _ => {
+                let count: i64 = self
+                    .db
+                    .prepare_cached(&format!("SELECT COUNT(*) FROM (SELECT 1 {other_matches})"))?
+                    .query_row(params![folded, upper, query], |row| row.get(0))?;
+                *cache = Some(CountCache { query: query.to_owned(), state, count });
+                count
+            }
+        };
+        drop(cache);
 
         let mut page = self.db.prepare_cached(&format!(
             "SELECT h.headword {other_matches} ORDER BY h.folded, h.headword LIMIT ?4 OFFSET ?5"

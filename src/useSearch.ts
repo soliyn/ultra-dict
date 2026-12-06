@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import * as api from "./api";
+import { PageLoader } from "./pageLoader";
 
 const PAGE_SIZE = 100;
 
@@ -44,37 +45,43 @@ export function useSearch(query: string, libraryVersion: number): SearchResults 
     setState(fresh(query, libraryVersion));
   }
 
-  // Requests in flight, as "version␀page␀query" keys, so no page is fetched twice.
-  const pending = useRef(new Set<string>());
+  // The loader for the results shown, replaced (and the old one stopped)
+  // when the query or library changes.
+  const loader = useRef<{ query: string; version: number; pages: PageLoader<api.SearchPage> } | null>(null);
 
+  const { query: q, version } = state;
   const loadRange = useCallback(
     (first: number, last: number) => {
-      const { query: q, version } = state;
-      const outdated = (s: State) => s.query !== q || s.version !== version;
-      for (let page = Math.floor(first / PAGE_SIZE); page <= Math.floor(last / PAGE_SIZE); page++) {
-        const key = `${version}\u0000${page}\u0000${q}`;
-        if (state.pages.has(page) || pending.current.has(key)) continue;
-        pending.current.add(key);
-        api
-          .search(q, page * PAGE_SIZE, PAGE_SIZE)
-          .then((result) =>
-            // Responses for an older query or library are dropped.
-            setState((s) =>
-              outdated(s)
-                ? s
-                : {
-                    ...s,
-                    totalCount: result.totalCount,
-                    suggestions: result.suggestions,
-                    pages: new Map(s.pages).set(page, result.items),
-                  },
-            ),
-          )
-          .catch((e) => setState((s) => (outdated(s) ? s : { ...s, error: String(e) })))
-          .finally(() => pending.current.delete(key));
+      let current = loader.current;
+      if (current === null || current.query !== q || current.version !== version) {
+        current?.pages.dispose();
+        const outdated = (s: State) => s.query !== q || s.version !== version;
+        current = {
+          query: q,
+          version,
+          pages: new PageLoader<api.SearchPage>(
+            PAGE_SIZE,
+            (page) => api.search(q, page * PAGE_SIZE, PAGE_SIZE),
+            (page, result) =>
+              // Responses for an older query or library are dropped.
+              setState((s) =>
+                outdated(s)
+                  ? s
+                  : {
+                      ...s,
+                      totalCount: result.totalCount,
+                      suggestions: result.suggestions,
+                      pages: new Map(s.pages).set(page, result.items),
+                    },
+              ),
+            (e) => setState((s) => (outdated(s) ? s : { ...s, error: String(e) })),
+          ),
+        };
+        loader.current = current;
       }
+      current.pages.show(first, last);
     },
-    [state],
+    [q, version],
   );
 
   const item = useCallback(
