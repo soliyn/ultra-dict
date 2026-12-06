@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
@@ -416,19 +416,27 @@ impl Library {
         offset: usize,
         limit: usize,
     ) -> Result<SearchPage, LibraryError> {
+        // The query is the user's own words: debug and trace only.
+        let _span = tracing::debug_span!("search", query, offset, limit).entered();
         let folded = fold(query);
         // Every key starting with `folded` sorts below this bound: U+10FFFF
         // is the largest code point (and a noncharacter, absent from text).
         let upper = format!("{folded}\u{10FFFF}");
 
-        let exact = !query.is_empty()
-            && self
+        let exact = !query.is_empty() && {
+            let started = Instant::now();
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM headwords h
+                 WHERE h.folded = ?1 AND h.headword = ?2 AND {SEARCHABLE})"
+            );
+            tracing::trace!(%sql, ?folded, "exact match");
+            let exact = self
                 .db
-                .prepare_cached(&format!(
-                    "SELECT EXISTS (SELECT 1 FROM headwords h
-                     WHERE h.folded = ?1 AND h.headword = ?2 AND {SEARCHABLE})"
-                ))?
+                .prepare_cached(&sql)?
                 .query_row(params![folded, query], |row| row.get::<_, bool>(0))?;
+            tracing::debug!(exact, elapsed = ?started.elapsed(), "exact match");
+            exact
+        };
 
         // The exact match is row 0; the other matches follow in index order,
         // which needs no sort however many rows match.
@@ -453,31 +461,40 @@ impl Library {
         );
         // Counting can take seconds on a large library, and paging through
         // one query asks for the same count again and again.
+        let started = Instant::now();
         let state = self.db_state()?;
         let mut cache = self.rest_count.lock().unwrap_or_else(PoisonError::into_inner);
-        let rest_count = match cache.as_ref() {
-            Some(c) if c.query == query && c.state == state => c.count,
+        let (rest_count, cached) = match cache.as_ref() {
+            Some(c) if c.query == query && c.state == state => (c.count, true),
             _ => {
+                let sql = format!("SELECT COUNT(*) FROM (SELECT 1 {other_matches})");
+                tracing::trace!(%sql, ?folded, ?upper, "count");
                 let count: i64 = self
                     .db
-                    .prepare_cached(&format!("SELECT COUNT(*) FROM (SELECT 1 {other_matches})"))?
+                    .prepare_cached(&sql)?
                     .query_row(params![folded, upper, query], |row| row.get(0))?;
                 *cache = Some(CountCache { query: query.to_owned(), state, count });
-                count
+                (count, false)
             }
         };
         drop(cache);
+        tracing::debug!(count = rest_count, cached, elapsed = ?started.elapsed(), "count");
 
-        let mut page = self.db.prepare_cached(&format!(
+        let started = Instant::now();
+        let sql = format!(
             "SELECT h.headword {other_matches} ORDER BY h.folded, h.headword LIMIT ?4 OFFSET ?5"
-        ))?;
+        );
+        tracing::trace!(%sql, ?folded, ?upper, rest_limit, rest_offset, "page");
+        let mut page = self.db.prepare_cached(&sql)?;
         let rows = page.query_map(
             params![folded, upper, query, to_sql_int(rest_limit), to_sql_int(rest_offset)],
             |row| row.get::<_, String>(0),
         )?;
+        let before = items.len();
         for row in rows {
             items.push(row?);
         }
+        tracing::debug!(rows = items.len() - before, elapsed = ?started.elapsed(), "page");
 
         let total_count = rest_count as u64 + u64::from(exact);
         let suggestions = if total_count == 0 && !folded.is_empty() {

@@ -484,7 +484,7 @@ pub fn save_placement<R: Runtime>(app: &AppHandle<R>) {
         placement.position = pending.position.or(placement.position);
     });
     if let Err(e) = saved {
-        eprintln!("cannot save the lookup window's placement: {e}");
+        tracing::warn!("cannot save the lookup window's placement: {e}");
     }
 }
 

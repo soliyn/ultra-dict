@@ -205,6 +205,6 @@ fn watch<R: Runtime>(app: &AppHandle<R>, hotkey: &HotkeySettings) -> Result<Watc
 #[cfg(windows)]
 fn look_up<R: Runtime>(app: &AppHandle<R>, text: &str) {
     if let Err(e) = crate::lookup::look_up_text(app, text) {
-        eprintln!("clipboard lookup failed: {e}");
+        tracing::error!("clipboard lookup failed: {e}");
     }
 }

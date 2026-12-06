@@ -2,6 +2,7 @@ pub mod commands;
 pub mod format;
 pub mod hotkey;
 pub mod library;
+pub mod logging;
 pub mod lookup;
 pub mod window;
 pub mod protocol;
@@ -11,7 +12,7 @@ pub mod tray;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
+use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
 use crate::hotkey::{ActiveHotkey, HotkeyStatus};
@@ -90,6 +91,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // First, so everything after it is logged.
+            app.manage(logging::init(&app.path().app_log_dir()?));
             // The app data folder itself, even with `ULTRA_DICT_LIBRARY` set.
             let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
             let interface = settings.get().interface;
@@ -98,7 +101,7 @@ pub fn run() {
             let has_tray = match tray::install(app.handle(), interface.tray_icon) {
                 Ok(()) => true,
                 Err(e) => {
-                    eprintln!("cannot create the tray icon: {e}");
+                    tracing::warn!("cannot create the tray icon: {e}");
                     false
                 }
             };
@@ -129,8 +132,15 @@ pub fn run() {
             apply_hotkey(app.handle());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::Exit = event
+                && let Some(log) = app.try_state::<logging::LogGuard>()
+            {
+                log.finish();
+            }
+        });
 }
 
 /// Catches the saved hotkey (the app's [`ActiveHotkey`] lets go of the old
