@@ -4,6 +4,8 @@ A desktop dictionary app: the user adds dictionary files of various formats and 
 
 ## Scope
 
+**v1 is closed.** Its build order below is complete, and this spec stays as the record of its decisions. New work is specified in [spec-v2.md](spec-v2.md), which builds on this one and wins where they disagree; the "Out of v1" list below moved there as candidates.
+
 **In v1:** desktop (Windows first; macOS and Linux kept buildable), English UI, MDict and DSL formats and Lingvo sound archives, everything below.
 
 **Out of v1** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't), and hotkeys other than the clipboard lookup; dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added).
