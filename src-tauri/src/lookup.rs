@@ -94,14 +94,24 @@ pub fn pop_out<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String>
 /// for text that isn't a word or short phrase: empty, over
 /// [`MAX_QUERY_CHARS`], or with a line break.
 fn query_from(text: &str) -> Option<String> {
-    static EDGES: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[\p{P}`\s]+|[\p{P}`\s]+$").expect("valid pattern"));
     let text = text.trim();
     if text.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']) {
         return None;
     }
-    let query = EDGES.replace_all(text, "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let query = trim_edges(text).split_whitespace().collect::<Vec<_>>().join(" ");
     (!query.is_empty() && query.chars().count() <= MAX_QUERY_CHARS).then_some(query)
+}
+
+/// `text` without the whitespace, Unicode punctuation and backticks at
+/// either end. Shared by clipboard queries and the hover lookup's word
+/// rules (`hover::word_at`).
+pub(crate) fn trim_edges(text: &str) -> &str {
+    static EDGES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)^[\p{P}`\s]*(.*?)[\p{P}`\s]*$").expect("valid pattern"));
+    match EDGES.captures(text).and_then(|c| c.get(1)) {
+        Some(inner) => inner.as_str(),
+        None => text,
+    }
 }
 
 /// Shows `word` in the lookup window, creating it the first time, and

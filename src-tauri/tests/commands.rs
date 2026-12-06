@@ -15,8 +15,9 @@ use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
-use ultra_dict_lib::hotkey::{ActiveHotkey, HotkeyError, Watcher};
-use ultra_dict_lib::settings::{HotkeySettings, SettingsStore};
+use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
+use ultra_dict_lib::hover::Rect;
+use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
 use ultra_dict_lib::tray::{MainClose, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
@@ -62,23 +63,37 @@ impl TestApp {
     fn with_hotkey(
         catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
     ) -> Self {
-        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch))
+        let hover = ActiveHover::new(|_| Ok(Watcher::new(())));
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch), hover)
+    }
+
+    /// An app whose hover chord is caught by `catch` instead of the system.
+    fn with_hover(
+        catch: impl Fn(&HoverLookupSettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
+    ) -> Self {
+        let hotkey = ActiveHotkey::new(|_| Ok(Watcher::new(())));
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), hotkey, ActiveHover::new(catch))
     }
 
     fn with_context_in(context: Context<MockRuntime>, dir: TempDir) -> Self {
-        // Never the system's hotkey: that would install a real keyboard hook.
-        Self::build(context, dir, ActiveHotkey::new(|_| Ok(Watcher::new(()))))
+        // Never the system's hotkey or chord: that would install a real
+        // keyboard hook.
+        let hotkey = ActiveHotkey::new(|_| Ok(Watcher::new(())));
+        let hover = ActiveHover::new(|_| Ok(Watcher::new(())));
+        Self::build(context, dir, hotkey, hover)
     }
 
-    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey) -> Self {
+    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey, hover: ActiveHover) -> Self {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
         let settings = SettingsStore::load(dir.path().join("settings.json"));
-        // As `setup` does: catch the saved hotkey.
+        // As `setup` does: catch the saved hotkey and hover chord.
         hotkey.apply(|| settings.get().hotkey.clone());
+        hover.apply(|| settings.get().hover_lookup);
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
             .manage(Mutex::new(settings))
             .manage(hotkey)
+            .manage(hover)
             .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
@@ -456,12 +471,16 @@ fn default_settings() -> Value {
         "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
         "pressTwice": true,
     });
+    let hover = json!({ "enabled": false, "chord": "ctrlAlt" });
     json!({
         "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
         "hotkey": hotkey,
         "hotkeyStatus": status("active"),
         // For "Reset to default".
         "defaultHotkey": hotkey,
+        "hoverLookup": hover,
+        "hoverStatus": status("off"),
+        "defaultHoverLookup": hover,
     })
 }
 
@@ -613,6 +632,9 @@ fn updated_settings_are_read_back_after_a_restart() {
         "hotkey": hotkey,
         "hotkeyStatus": status("off"),
         "defaultHotkey": default_settings()["hotkey"],
+        "hoverLookup": default_settings()["hoverLookup"],
+        "hoverStatus": status("off"),
+        "defaultHoverLookup": default_settings()["hoverLookup"],
     });
     assert_eq!(updated, expected);
 
@@ -722,6 +744,104 @@ fn ctrl_c_pressed_once_is_rejected_since_it_would_take_copy_away() {
         h["shortcut"]["alt"] = json!(true);
     });
     app.invoke("update_settings", json!({ "hotkey": ctrl_alt_c })).unwrap();
+}
+
+#[test]
+fn hover_lookup_is_saved_caught_and_reported() {
+    let app = TestApp::new();
+    let hover = json!({ "enabled": true, "chord": "ctrlShift" });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(updated["hoverLookup"], hover);
+    assert_eq!(updated["hoverStatus"], status("active"));
+    assert_eq!(updated["hotkey"], default_settings()["hotkey"], "the hotkey is left as it was");
+
+    let app = app.restart();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], hover);
+    assert_eq!(settings["hoverStatus"], status("active"), "caught again at start");
+}
+
+#[test]
+fn every_chord_can_be_chosen_and_others_are_rejected() {
+    let app = TestApp::new();
+    for chord in ["ctrlAlt", "ctrlShift", "altShift", "ctrlWin"] {
+        let hover = json!({ "enabled": true, "chord": chord });
+        let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+        assert_eq!(updated["hoverLookup"]["chord"], chord);
+    }
+    for chord in [json!("ctrlAltShift"), json!("CtrlAlt"), json!(1)] {
+        let hover = json!({ "enabled": false, "chord": chord });
+        app.invoke("update_settings", json!({ "hoverLookup": hover })).expect_err("unknown chord");
+    }
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlWin" }));
+}
+
+#[test]
+fn a_hover_chord_that_cant_be_caught_is_saved_and_reported_with_the_reason() {
+    let app = TestApp::with_hover(|_| Err(HotkeyError::Failed("UI Automation is unavailable.".into())));
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt" });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(updated["hoverLookup"], hover);
+    let failed = if cfg!(windows) {
+        json!({ "state": "failed", "reason": "UI Automation is unavailable." })
+    } else {
+        json!({ "state": "unsupported" })
+    };
+    assert_eq!(updated["hoverStatus"], failed);
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverStatus"], failed);
+    assert_eq!(updated["hotkeyStatus"], status("active"), "the hotkey is still caught");
+}
+
+#[test]
+fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
+    /// Logs being let go, as dropping a real watcher stops catching.
+    struct Caught(String, Arc<Mutex<Vec<String>>>);
+    impl Drop for Caught {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("let go {}", self.0));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let catches = log.clone();
+    let app = TestApp::with_hover(move |hover| {
+        let name = format!("{:?}", hover.chord);
+        catches.lock().unwrap().push(format!("catch {name}"));
+        Ok(Watcher::new(Caught(name, catches.clone())))
+    });
+    let taken = || std::mem::take(&mut *log.lock().unwrap());
+    let expected = |events: &[&str]| -> Vec<String> {
+        if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+    };
+    assert_eq!(taken(), expected(&[]), "off by default");
+
+    let on = |chord: &str| json!({ "hoverLookup": { "enabled": true, "chord": chord } });
+    app.invoke("update_settings", on("ctrlAlt")).unwrap();
+    assert_eq!(taken(), expected(&["catch CtrlAlt"]));
+    app.invoke("update_settings", on("altShift")).unwrap();
+    assert_eq!(taken(), expected(&["let go CtrlAlt", "catch AltShift"]));
+
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(taken(), expected(&[]), "a hotkey change leaves the chord alone");
+
+    let off = json!({ "hoverLookup": { "enabled": false, "chord": "altShift" } });
+    app.invoke("update_settings", off).unwrap();
+    assert_eq!(taken(), expected(&["let go AltShift"]));
+}
+
+#[test]
+fn a_hand_edited_hover_chord_falls_back_to_the_default_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = json!({
+        "hotkey": { "pressTwice": false, "shortcut": { "ctrl": true, "alt": true, "key": "KeyD" } },
+        "hoverLookup": { "enabled": true, "chord": "ctrlAltShift" },
+        "hoverPopup": { "size": { "width": 700, "height": 500 } },
+    });
+    std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
+    let app = TestApp::in_dir(dir);
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlAlt" }));
+    assert_eq!(settings["hotkey"], ctrl_alt_d(), "the rest of the file is kept");
 }
 
 /// The lookup window, if it has been opened.
@@ -945,4 +1065,45 @@ fn closing_the_main_window_quits_without_close_to_tray() {
         app.invoke("update_settings", json!({ "interface": interface })).unwrap();
         assert_eq!(close_main(app.app.handle()), MainClose::Quit, "{interface}");
     }
+}
+
+// --- hover lookup ------------------------------------------------------------
+
+/// Looks up `word` as the hover worker would with the pointer on it;
+/// returns the headword found and its dictionary's id.
+fn hover(app: &TestApp, word: &str) -> Option<(String, Value)> {
+    let rect = Rect { left: 100, top: 200, width: 60, height: 20 };
+    let found = ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap()?;
+    Some((found.headword, json!(found.section.dictionary_id.to_raw())))
+}
+
+#[test]
+fn a_hover_lookup_finds_the_folded_word_exactly() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    assert_eq!(hover(&app, "BANK"), Some(("bank".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "went"), Some(("went".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "ban"), None, "not a prefix match");
+}
+
+#[test]
+fn a_hover_lookup_takes_the_first_enabled_dictionary_in_list_order() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+    app.invoke("move_dictionary", json!({ "dictionaryId": dsl["id"], "position": 0 })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, dsl["id"]);
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+}
+
+#[test]
+fn a_hover_lookup_is_not_recorded_and_opens_no_lookup_window() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert!(hover(&app, "hello").is_some());
+    assert_eq!(hover(&app, "nope"), None);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    assert!(lookup_window(&app).is_none());
 }

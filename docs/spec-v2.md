@@ -15,7 +15,7 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 ### Trigger
 
 - **The chord** is modifiers only: Ctrl+Alt (default), Ctrl+Shift, Alt+Shift or Ctrl+Win. It counts only while exactly its modifiers are down; any other key cancels it until it is released, so Ctrl+Alt+Del, Ctrl+Alt+D (even as the clipboard hotkey) and other shortcuts never trigger a lookup.
-- **Left Alt only.** AltGr reaches Windows as Left Ctrl + Right Alt, so with Alt counted from either side, typing ł, є, € or @ on Ukrainian, Polish, German and many other layouts would fire it. The synthetic Left Ctrl AltGr sends (scan code `0x21D`) is ignored, and Alt means left Alt with right Alt up.
+- **Left Alt only.** AltGr reaches Windows as Left Ctrl + Right Alt, so with Alt counted from either side, typing ł, є, € or @ on Ukrainian, Polish, German and many other layouts would fire it. The synthetic Left Ctrl AltGr sends just before the Right Alt (`KBDLLHOOKSTRUCT.scanCode` is `0x21D` itself, without the extended flag) is ignored, and Alt means left Alt with right Alt up.
 - **Pressing** the chord looks up the word under the pointer at once. **While it is held**, the pointer resting (within 3 px for 300 ms) on a different word looks that one up. Releasing it stops looking; the popup stays.
 - It works in every app, Ultra Dict's own windows included (the popup too: see Popup).
 
@@ -26,22 +26,21 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 - **Which article:** only the first enabled, `ready` dictionary in list order that has the word, sound archives skipped. "Open in main window" shows every dictionary's.
 - **Nothing found** (no text under the pointer, or no exact match): nothing is shown, and an open popup stays as it is. A "not found" note would flash over every word that isn't a headword.
 - **History:** hover lookups are not recorded. "Open in main window" records its word as a lookup.
-- **Privacy:** text is never read from a UI Automation element marked `IsPassword` nor from an `<input type=password>` in our own windows. Found words are logged at `debug`/`trace` only.
+- **Privacy:** text is never read from a UI Automation element marked `IsPassword` (Chromium, WebView2 included, marks `<input type=password>` so). Found words are logged at `debug`/`trace` only.
 
 ### Reading the word under the pointer
 
-- **Other apps: UI Automation.** `ElementFromPoint`, then the element or nearest ancestor with `TextPattern`, `RangeFromPoint`, a range around it, and our word rules. `RangeFromPoint` returns the range *nearest* the point, so a word counts only if one of its bounding rectangles (`GetBoundingRectangles`) contains the point; otherwise whitespace and margins would show articles.
-- **Our own windows: the page answers.** UI Automation may not reach into our sandboxed article frames, so when the pointer is over one of our windows, Rust sends it a `hover-probe` event with the point. The page finds the element there (inside an article frame, asking the frame by the existing channels: directly for a scripts-off frame, by `postMessage` to the injected script otherwise), takes `caretPositionFromPoint`, and returns the text node's text, the caret offset and the rectangles; Rust applies the word rules. This works anywhere in our windows, the results list and Settings included; text inside `<input>` fields doesn't count.
-- **Chromium's first answer** may be slow or empty while it builds its accessibility tree for a newly detected UI Automation client. If a query finds nothing while the chord is still held and the pointer hasn't moved, it is retried every 250 ms for up to 1 s, silently.
+- **Every window, ours included: UI Automation.** `ElementFromPoint`, then the element or nearest ancestor with `TextPattern` (raw view walker), `RangeFromPoint`, and our word rules. `RangeFromPoint` returns a degenerate range at the point, so two clones with an endpoint moved 30 characters back and forward give the text around the point and the caret offset in it. That range is the range *nearest* the point, so a word counts only if one of the bounding rectangles (`GetBoundingRectangles`) of UI Automation's word range there contains the point; otherwise whitespace, margins and line ends would show articles. Our own windows need no special path: UI Automation reaches the main window, its results list and inputs, and article frames with scripts on and off, also from the hover worker inside our process. Text in `<input>` fields counts, as in other apps.
+- **Chromium's first answers** are empty or wrong while it builds its accessibility tree for a newly detected UI Automation client: on a small page the first query finds no `TextPattern` and the second returns a word elsewhere on the page (the rectangle test rejects it), however close together they are; on a large page (300 KB) answers stay empty for about 2 s. So a query that finds nothing while the chord is still held and the pointer hasn't moved is retried at once, then every 100 ms for up to 3 s, silently. A query costs about 5 ms in Notepad and 10 ms in Chromium.
 
 ### Popup
 
-- **Window:** its own window (`popup`, with its own capability file), not the lookup window: no frame, no taskbar entry, always on top, shown without taking focus so the app being read keeps its caret and keyboard. A click inside it may take focus (WebView2 activates on clicks; the spike decides whether returning `MA_NOACTIVATE` can stop that without breaking links, sounds, selection and scrolling). The mouse wheel scrolls it without focus. Created on first use, then hidden and reused until the app quits; it closes with the app (tray Exit, File > Exit, the main window quitting).
+- **Window:** its own window (`popup`, with its own capability file), not the lookup window: no frame, no taskbar entry, always on top, and it never takes focus, so the app being read keeps its caret and keyboard even while the popup is clicked. That takes three things: `WS_EX_NOACTIVATE` on the window (Chromium's child window answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` only when its root window has that style; returning `MA_NOACTIVATE` from our own window does nothing, since the click never reaches it), the webview created unfocused (`focused(false)`; by default it focuses itself at creation and activates the window while still hidden), and every show with `SW_SHOWNOACTIVATE`. Links, sounds, text selection (drag and double-click, inside the frame too), scrolling and the mouse wheel all work without focus. Copying a selection works through the webview's context menu; Ctrl+C goes to the other app. Created on first use, then hidden and reused until the app quits; it closes with the app (tray Exit, File > Exit, the main window quitting).
 - **Placement:** 420×300 logical px the first time, then its remembered size (resizable by a corner grip, `hoverPopup.size`). Just below the word's rectangle, its left edge at the word's; above the word if there is no room below; always clamped to the work area of the word's monitor. The position always follows the word and is never saved. A pure, unit-tested function, like the lookup window's.
 - **Content:** a compact header (back, the headword, the dictionary's icon and name, "Open in main window", ×) over one frame with that dictionary's section, rendered as `ArticleView` renders a section, its "Allow scripts" honoured. Entry links open in the popup; sounds play. No see-also, other dictionaries or collapse controls.
 - **Its own history:** an entry link, or the chord held over a word in the popup, replaces its article in place and adds a back step (session only, not recorded, like the lookup window's).
 - **"Open in main window":** shows, unminimises and focuses the main window and opens the word in the active tab as a new history entry, recorded; hides the popup.
-- **Dismissal:** it hides on any key press other than the chord's modifiers (seen by the hook; the key still reaches the app, so the hook stays passive), a mouse click outside it, the pointer staying away from both the word and the popup for 1.5 s after the chord is released (entering the popup cancels that), or its ×. Once a click has given it focus, Esc and focus moving to another window hide it too. Like the lookup window, it blanks itself before hiding, so the next word never shows on the last one's article.
+- **Dismissal:** it hides on any key press other than the chord's modifiers (seen by the hook; the key still reaches the app, so the hook stays passive), a mouse click outside it, the pointer staying away from both the word and the popup for 1.5 s after the chord is released (entering the popup cancels that), or its ×. Since it never has focus, Esc is just such a key press. Like the lookup window, it blanks itself before hiding, so the next word never shows on the last one's article.
 
 ### Settings and tray
 
@@ -53,17 +52,26 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 ### How it's built
 
 - **One keyboard hook.** The existing passive `WH_KEYBOARD_LL` hook feeds both the clipboard `Detector` and a new pure `ChordDetector` (the chord rules above, AltGr's scan code included), unit-tested on every platform. The hook runs while either feature is on.
-- **A hover worker thread**, initialised `COINIT_MULTITHREADED` and owning no windows (Microsoft's rule for a UI Automation client that may query its own process's windows; otherwise calls can hang). It makes every UI Automation call, through the `windows` crate (`Win32_UI_Accessibility`, `Win32_System_Com`).
+- **A hover worker thread**, initialised `COINIT_MULTITHREADED` and owning no windows (Microsoft's rule for a UI Automation client that may query its own process's windows; otherwise calls can hang). It makes every UI Automation call, through the `windows` crate (`Win32_UI_Accessibility`, `Win32_System_Com`, `Win32_System_Ole` for the rectangles' `SAFEARRAY`). The process is per-monitor DPI aware, so the pointer and UI Automation's rectangles are both physical screen pixels. Our UI thread still answers for our top-level windows (the webview content is answered by the WebView2 process), so it must never wait on the worker.
 - **Pointer tracking:** the worker polls `GetCursorPos` (and, while the popup is visible, the mouse buttons for a click outside) every 50 ms, only while the chord is held or the popup is visible. No mouse hook.
 - **Queries:** at most one at a time; a result is dropped if the pointer has moved more than a few px since it started. `IUIAutomation2`'s connection and transaction timeouts are set to 500 ms (defaults 2 s and 20 s), so a hung app costs half a second and then nothing.
 - **Entry point:** `hover::look_up_word(app, word, rect)` matches the word and shows the popup, as `lookup::look_up_text` does for the clipboard; tests drive it directly, never needing UI Automation or the hook.
+
+### Spike findings
+
+The spike (#78) settled the two risky assumptions; the sections above already reflect it.
+
+- **UI Automation works** in Notepad, Edge and every part of our WebView2 windows, sandboxed article frames with scripts on and off included, from an outside process and from a worker inside ours. The `hover-probe` path the design had for our own windows is dropped. Word, Windows Terminal and Electron apps weren't tried: they stay on the manual checklist.
+- **The rectangle test is essential:** every Chromium warm-up, and the end of a Notepad line, returned a word that wasn't under the pointer. UI Automation's word unit differs by app (Edge splits `Well-known`), so our word rules decide.
+- **The popup never takes focus** with `WS_EX_NOACTIVATE`, an unfocused webview and `SW_SHOWNOACTIVATE`; `MA_NOACTIVATE` alone doesn't help.
+- **AltGr:** with a layout that has AltGr (Ukrainian), the hook sees Left Ctrl with scan code `0x21D`, then Right Alt. Checked with injected input only, so the check mustn't depend on the injected flag.
 
 ### Known limitations
 
 - Elevated (admin) windows can't be read, and the hook can't see keys typed into them.
 - Firefox (its UI Automation text support is still behind a pref) and Adobe Reader probably won't work until the OCR fallback.
 - Apps that draw their own text (some PDF readers, games, custom controls) won't work.
-- The first lookup in a Chromium app (Chrome, Edge, Electron) may take up to about 1 s.
+- The first lookup in a Chromium app (Chrome, Edge, Electron, our own windows) takes a few retries, and up to about 2 s on a large page.
 
 ### Testing
 
@@ -72,8 +80,8 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 
 ## Build order
 
-1. **Spike** (throwaway): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour with `MA_NOACTIVATE`. Its findings are written into this spec before step 2.
+1. **Spike** (throwaway, done): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour. See "Spike findings".
 2. **Chord and settings:** the settings fields, `ChordDetector` and the hook changes, the Hotkeys section, the tray item.
 3. **Hover worker:** UI Automation, the word rules, retries and timeouts.
 4. **Popup:** the window, placement, content, back history, dismissal, "Open in main window".
-5. **Our own windows:** `hover-probe`.
+5. **Our own windows:** no separate path (UI Automation reaches them); check the main window (a scripts-on and a scripts-off dictionary), the lookup window and the chord over the popup's own text, which replaces its article with a back step.

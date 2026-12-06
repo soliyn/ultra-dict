@@ -11,7 +11,7 @@ pub const DOUBLE_PRESS_WINDOW: Duration = Duration::from_millis(500);
 
 /// Windows virtual-key codes of the modifier keys. A low-level hook reports
 /// the left- and right-hand codes; the generic ones are listed too.
-mod vk {
+pub(super) mod vk {
     pub const SHIFT: [u32; 3] = [0x10, 0xA0, 0xA1];
     pub const CONTROL: [u32; 3] = [0x11, 0xA2, 0xA3];
     pub const ALT: [u32; 3] = [0x12, 0xA4, 0xA5];
@@ -26,8 +26,15 @@ pub struct KeyEvent {
     pub down: bool,
     /// A key-down of a key already held: auto-repeat.
     pub repeat: bool,
-    /// The modifiers held as the event happened.
+    /// The modifiers held as the event happened, before it took effect.
     pub modifiers: Modifiers,
+    /// Which Alt keys were held then (`modifiers.alt` is either): the hover
+    /// chord counts left Alt only, since right Alt is AltGr on many layouts.
+    pub left_alt: bool,
+    pub right_alt: bool,
+    /// The hook's scan code (`KBDLLHOOKSTRUCT.scanCode`): AltGr's synthetic
+    /// Left Ctrl has `0x21D`.
+    pub scan_code: u32,
     pub at: Instant,
 }
 
@@ -115,7 +122,8 @@ mod tests {
             .iter()
             .filter(|&&(ms, vk, down, repeat, modifiers)| {
                 let at = start + Duration::from_millis(ms);
-                detector.feed(KeyEvent { vk, down, repeat, modifiers, at })
+                let (left_alt, right_alt, scan_code) = (false, false, 0);
+                detector.feed(KeyEvent { vk, down, repeat, modifiers, left_alt, right_alt, scan_code, at })
             })
             .map(|&(ms, ..)| ms)
             .collect()

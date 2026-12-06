@@ -15,9 +15,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
-use crate::hotkey::{ActiveHotkey, HotkeyStatus};
+use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
-use crate::settings::{HotkeySettings, InterfaceSettings, Settings};
+use crate::settings::{HotkeySettings, HoverLookupSettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Name of the event the background indexer emits, with an
@@ -262,29 +262,35 @@ pub async fn remove_dictionary(
     with_library(&library, |lib| lib.remove(id)).map(list)
 }
 
-/// The Interface and Hotkeys settings, and whether the hotkey is caught.
+/// The Interface and Hotkeys settings, and whether the hotkey and the
+/// hover chord are caught.
 #[tauri::command]
 pub async fn settings(
     settings: State<'_, SharedSettings>,
     hotkey: State<'_, ActiveHotkey>,
+    hover: State<'_, ActiveHover>,
 ) -> Result<SettingsInfo, String> {
-    let status = hotkey.status();
-    Ok(SettingsInfo::new(lock_settings(&settings).get(), status))
+    let statuses = (hotkey.status(), hover.status());
+    Ok(SettingsInfo::new(lock_settings(&settings).get(), statuses))
 }
 
-/// Replaces the groups given (Interface, Hotkeys), saves the settings,
-/// applies them (the tray icon appears or goes, the hotkey is caught anew)
-/// and returns them. Rejects an invalid combination, changing nothing. A
-/// hotkey the system refuses stays saved, its status saying why.
+/// Replaces the groups given (Interface, Hotkeys, hover lookup), saves the
+/// settings, applies them (the tray icon appears or goes, the hotkey or the
+/// hover chord is caught anew) and returns them. Rejects an invalid
+/// combination, changing nothing. A hotkey or chord the system refuses
+/// stays saved, its status saying why.
 #[tauri::command]
 pub async fn update_settings<R: Runtime>(
     app: AppHandle<R>,
     settings: State<'_, SharedSettings>,
     active: State<'_, ActiveHotkey>,
+    active_hover: State<'_, ActiveHover>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
+    hover_lookup: Option<HoverLookupSettings>,
 ) -> Result<SettingsInfo, String> {
     let hotkey_changed = hotkey.is_some();
+    let hover_changed = hover_lookup.is_some();
     let updated = lock_settings(&settings)
         .update(|s| {
             if let Some(interface) = interface {
@@ -293,19 +299,27 @@ pub async fn update_settings<R: Runtime>(
             if let Some(hotkey) = hotkey {
                 s.hotkey = hotkey;
             }
+            if let Some(hover) = hover_lookup {
+                s.hover_lookup = hover;
+            }
         })
         .map_err(|e| e.to_string())?
         .clone();
     // Unlocked: the tray is built on the main thread, and a global shortcut
     // registered there, which may want the settings.
-    let status = if hotkey_changed {
+    let hotkey_status = if hotkey_changed {
         crate::apply_hotkey(&app)
     } else {
         active.status()
     };
+    let hover_status = if hover_changed {
+        crate::apply_hover(&app)
+    } else {
+        active_hover.status()
+    };
     crate::tray::apply(&app, updated.interface.tray_icon)
         .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(SettingsInfo::new(&updated, status))
+    Ok(SettingsInfo::new(&updated, (hotkey_status, hover_status)))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -601,15 +615,24 @@ pub struct SettingsInfo {
     pub hotkey_status: HotkeyStatus,
     /// The hotkey "Reset to default" restores.
     pub default_hotkey: HotkeySettings,
+    pub hover_lookup: HoverLookupSettings,
+    /// Whether `hover_lookup`'s chord is being caught.
+    pub hover_status: HotkeyStatus,
+    /// What the hover section's "Reset to default" restores.
+    pub default_hover_lookup: HoverLookupSettings,
 }
 
 impl SettingsInfo {
-    fn new(settings: &Settings, hotkey_status: HotkeyStatus) -> Self {
+    /// The settings with the hotkey's and the hover chord's statuses.
+    fn new(settings: &Settings, (hotkey_status, hover_status): (HotkeyStatus, HotkeyStatus)) -> Self {
         Self {
             interface: settings.interface,
             hotkey: settings.hotkey.clone(),
             hotkey_status,
             default_hotkey: HotkeySettings::default(),
+            hover_lookup: settings.hover_lookup,
+            hover_status,
+            default_hover_lookup: HoverLookupSettings::default(),
         }
     }
 }
