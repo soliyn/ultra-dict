@@ -134,7 +134,7 @@ fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
             });
         }
         Err(e) => {
-            eprintln!("cannot change the clipboard hotkey: {e}");
+            tracing::error!("cannot change the clipboard hotkey: {e}");
             // The menu ticked itself; put it back.
             let on = lock_settings(&app.state::<SharedSettings>()).get().hotkey.enabled;
             set_hotkey_checked(app, on);
@@ -187,7 +187,7 @@ pub fn close_main<R: Runtime>(app: &AppHandle<R>) -> MainClose {
         if first_time {
             // Not saved: the notice shows again next time, which is harmless.
             if let Err(e) = settings.update(|s| s.tray_notice_shown = true) {
-                eprintln!("cannot save the settings: {e}");
+                tracing::warn!("cannot save the settings: {e}");
             }
         }
         first_time
@@ -208,7 +208,7 @@ pub fn show_tray_notice<R: Runtime>(app: &AppHandle<R>) {
         .body("Ultra Dict is still running in the system tray.")
         .show();
     if let Err(e) = shown {
-        eprintln!("cannot show the tray notice: {e}");
+        tracing::warn!("cannot show the tray notice: {e}");
     }
 }
 

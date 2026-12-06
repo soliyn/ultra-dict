@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender, TryRecvError};
 use std::thread;
+use std::time::Instant;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -129,12 +130,14 @@ impl Indexer {
         run: i64,
         on_progress: &mut dyn FnMut(DictionaryId, Progress) -> ControlFlow<()>,
     ) -> Result<(), LibraryError> {
+        let started = Instant::now();
         let stamp = FileStamp::read(path);
         let dict = match format::open(path) {
             Ok(dict) => dict,
             Err(error) => {
                 let (tx, state) = self.begin(id, run)?;
                 if let Run::Continue = state {
+                    tracing::warn!(dictionary = id.0, "cannot open {}: {error}", path.display());
                     finish(&tx, id, None, None, stamp, Err(&error.to_string()))?;
                     tx.commit()?;
                 }
@@ -195,6 +198,7 @@ impl Indexer {
                 }
             }
             if let Some(message) = failure {
+                tracing::warn!(dictionary = id.0, "cannot index {}: {message}", path.display());
                 // Nothing of a failed run is kept.
                 tx.execute("DELETE FROM headwords WHERE dictionary_id = ?1", [id.0])?;
                 finish(&tx, id, Some(&title), None, stamp, Err(&message))?;
@@ -208,6 +212,7 @@ impl Indexer {
                 // A reader opened before this run may be of an older file;
                 // this one is current, and articles will want it.
                 lock_readers(&self.readers).insert(id, Arc::from(dict));
+                tracing::info!(dictionary = id.0, headwords = done, elapsed = ?started.elapsed(), "indexed");
                 return Ok(());
             }
             tx.commit()?;
@@ -263,7 +268,7 @@ impl Indexer {
                         Err(error) => {
                             // The dictionary stays waiting; try again when
                             // there is new work.
-                            eprintln!("indexing failed: {error}");
+                            tracing::error!("indexing failed: {error}");
                             if woken.recv().is_err() {
                                 return;
                             }
