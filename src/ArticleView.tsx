@@ -11,7 +11,7 @@
 // section and scrolls it to the top, and the one at the top is marked as
 // the pane scrolls.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as api from "./api";
 import { DictionaryIcon } from "./DictionaryIcon";
@@ -28,11 +28,13 @@ interface Props {
   onOpenEntry: (word: string) => void;
   /** Where to list the article's dictionaries, and which have icons. */
   dictionaryList?: { target: HTMLElement; icons: ReadonlySet<number> };
+  /** What to show when no dictionary has the word (a plain notice by default). */
+  noArticle?: (headword: string) => ReactNode;
 }
 
 type Loaded = { headword: string } & ({ article: api.Article } | { error: string });
 
-export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryList }: Props) {
+export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryList, noArticle }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [settingError, setSettingError] = useState<string | null>(null);
   // A pronunciation that couldn't play, until dismissed or the next one.
@@ -218,7 +220,7 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryL
       {loaded === null ? null : "error" in loaded ? (
         <p className="article-error">{strings.articleFailed(loaded.error)}</p>
       ) : loaded.article.sections.length === 0 ? (
-        <p className="placeholder">{strings.noArticle}</p>
+        (noArticle?.(headword) ?? <p className="placeholder">{strings.noArticle}</p>)
       ) : (
         loaded.article.sections.map((section) => {
           const open = !collapsedIds.has(section.dictionaryId);
@@ -445,6 +447,12 @@ const FRAME_SCRIPT = `<script>(() => {
         (event.altKey && (k === "ArrowLeft" || k === "ArrowRight")) ||
         (event.metaKey && (k === "[" || k === "]"))) forward(event);
   }, true);
+  // So is Esc (it hides the lookup window), unless the article used it:
+  // bubble phase, after the dictionary's own handlers.
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.altKey && !event.ctrlKey &&
+        !event.metaKey && !event.shiftKey) forward(event);
+  });
   for (const type of ["mousedown", "mouseup"]) {
     addEventListener(type, (event) => {
       if (event.button === 3 || event.button === 4) forward(event);

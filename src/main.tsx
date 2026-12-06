@@ -1,14 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import PopoutApp from "./PopoutApp";
+import LookupApp from "./LookupApp";
 
-// A pop-out window carries its word in the query string
-// (src-tauri/src/popout.rs); the main window has none.
-const popoutWord = new URLSearchParams(window.location.search).get("popout");
+// The lookup window carries its first word in the query string
+// (src-tauri/src/lookup.rs); the main window has none.
+const lookupWord = new URLSearchParams(window.location.search).get("lookup");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    {popoutWord === null ? <App /> : <PopoutApp word={popoutWord} />}
-  </React.StrictMode>,
+  <React.StrictMode>{lookupWord !== null ? <LookupApp word={lookupWord} /> : <App />}</React.StrictMode>,
 );

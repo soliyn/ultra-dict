@@ -1,0 +1,288 @@
+//! The app's preferences, kept in `settings.json` in the app data folder
+//! (docs/spec-v1.md, "Clipboard hotkey, lookup window and tray").
+//!
+//! They are not in the library database, so `ULTRA_DICT_LIBRARY` doesn't
+//! touch them. A missing or malformed file gives the defaults (a malformed
+//! one is replaced on the next save), and saving writes a temporary file
+//! that then replaces the real one, so a crash never leaves half a file.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::hotkey::{UNUSABLE_KEY, virtual_key};
+
+/// Everything in `settings.json`. Each group defaults field by field, so a
+/// file from an older version gains the new fields' defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub interface: InterfaceSettings,
+    pub hotkey: HotkeySettings,
+    pub lookup_window: LookupWindowPlacement,
+    /// Whether the one-time "still running in the system tray" notice was shown.
+    pub tray_notice_shown: bool,
+}
+
+/// Settings > Interface, "System tray icon".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InterfaceSettings {
+    /// "Enable system tray icon".
+    pub tray_icon: bool,
+    /// "Start to system tray": only while `tray_icon` is on.
+    pub start_to_tray: bool,
+    /// "Close to system tray": only while `tray_icon` is on.
+    pub close_to_tray: bool,
+}
+
+impl Default for InterfaceSettings {
+    fn default() -> Self {
+        Self { tray_icon: true, start_to_tray: false, close_to_tray: true }
+    }
+}
+
+impl InterfaceSettings {
+    /// Whether the app starts with the main window hidden in the tray.
+    pub fn starts_in_tray(&self) -> bool {
+        self.tray_icon && self.start_to_tray
+    }
+
+    /// Whether × on the main window hides it in the tray instead of quitting.
+    pub fn closes_to_tray(&self) -> bool {
+        self.tray_icon && self.close_to_tray
+    }
+}
+
+/// Settings > Hotkeys: the clipboard lookup hotkey.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HotkeySettings {
+    /// "Look up clipboard text".
+    pub enabled: bool,
+    pub shortcut: Shortcut,
+    /// "Press twice": the chord pressed twice quickly (Ctrl+C, Ctrl+C), or once.
+    pub press_twice: bool,
+}
+
+impl Default for HotkeySettings {
+    fn default() -> Self {
+        Self { enabled: true, shortcut: Shortcut::default(), press_twice: true }
+    }
+}
+
+/// A chord: modifiers and one key. Saved flat: `{ ctrl, alt, shift, win, key }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shortcut {
+    #[serde(flatten)]
+    pub modifiers: Modifiers,
+    /// The key, as a W3C `KeyboardEvent.code` (`"KeyC"`, `"Digit1"`, `"F5"`)
+    /// standing for its US-layout meaning (see [`crate::hotkey::virtual_key`]).
+    pub key: String,
+}
+
+impl Default for Shortcut {
+    /// Ctrl+C.
+    fn default() -> Self {
+        Self { modifiers: Modifiers { ctrl: true, ..Modifiers::default() }, key: "KeyC".into() }
+    }
+}
+
+/// Which modifier keys a chord needs (exactly these, no others).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Windows key.
+    pub win: bool,
+}
+
+/// The lookup window's last size and position, in physical pixels. Each is
+/// absent until set; the position only once the user has moved the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LookupWindowPlacement {
+    pub size: Option<Size>,
+    pub position: Option<Position>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// The settings and the file they live in.
+#[derive(Debug)]
+pub struct SettingsStore {
+    path: PathBuf,
+    settings: Settings,
+}
+
+impl SettingsStore {
+    /// Reads the settings from `path`. A missing or malformed file gives the
+    /// defaults.
+    pub fn load(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let settings = read(&path).unwrap_or_default().made_coherent();
+        Self { path, settings }
+    }
+
+    pub fn get(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Changes the settings with `change` and saves them. Nothing changes,
+    /// in memory or on disk, if the result is invalid or can't be saved.
+    pub fn update(&mut self, change: impl FnOnce(&mut Settings)) -> Result<&Settings, SettingsError> {
+        let mut settings = self.settings.clone();
+        change(&mut settings);
+        settings.validate()?;
+        write(&self.path, &settings)?;
+        self.settings = settings;
+        Ok(&self.settings)
+    }
+}
+
+impl Settings {
+    /// Checks the rules the Settings pages also enforce.
+    fn validate(&self) -> Result<(), SettingsError> {
+        let i = &self.interface;
+        if !i.tray_icon && (i.start_to_tray || i.close_to_tray) {
+            return Err(SettingsError::TrayNeeded);
+        }
+        if !self.hotkey.shortcut.has_modifier() {
+            return Err(SettingsError::NoModifier);
+        }
+        if !self.hotkey.shortcut.has_usable_key() {
+            return Err(SettingsError::UnusableKey);
+        }
+        if self.hotkey.takes_copy() {
+            return Err(SettingsError::CopyPressedOnce);
+        }
+        Ok(())
+    }
+
+    /// Makes settings read from a file valid, so a hand-edited file can't
+    /// leave the app unreachable or take over ordinary typing.
+    fn made_coherent(mut self) -> Self {
+        if !self.interface.tray_icon {
+            self.interface.start_to_tray = false;
+            self.interface.close_to_tray = false;
+        }
+        let shortcut = &self.hotkey.shortcut;
+        if !shortcut.has_modifier() || !shortcut.has_usable_key() {
+            self.hotkey.shortcut = Shortcut::default();
+        }
+        if self.hotkey.takes_copy() {
+            self.hotkey.press_twice = true;
+        }
+        self
+    }
+}
+
+impl HotkeySettings {
+    /// Whether it is Ctrl+C pressed once, which as a global shortcut would
+    /// swallow copy in every app.
+    pub fn takes_copy(&self) -> bool {
+        !self.press_twice && self.shortcut == Shortcut::default()
+    }
+}
+
+impl Shortcut {
+    /// Whether it has Ctrl, Alt or Win (Shift alone would capture typing).
+    pub fn has_modifier(&self) -> bool {
+        let m = self.modifiers;
+        m.ctrl || m.alt || m.win
+    }
+
+    /// Whether its key is one a hotkey can use (see [`virtual_key`]).
+    pub fn has_usable_key(&self) -> bool {
+        virtual_key(&self.key).is_some()
+    }
+}
+
+/// Why the settings couldn't be changed. The messages are shown as they are.
+#[derive(Debug)]
+pub enum SettingsError {
+    /// Start or close to tray without the tray icon.
+    TrayNeeded,
+    /// A shortcut without Ctrl, Alt or Win.
+    NoModifier,
+    /// A shortcut on a key a hotkey can't use.
+    UnusableKey,
+    /// Ctrl+C pressed once (see [`HotkeySettings::takes_copy`]).
+    CopyPressedOnce,
+    /// The file couldn't be written.
+    Save(std::io::Error),
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TrayNeeded => {
+                f.write_str("Start to system tray and Close to system tray need the system tray icon.")
+            }
+            Self::NoModifier => f.write_str("A shortcut needs Ctrl, Alt or Win."),
+            Self::UnusableKey => f.write_str(UNUSABLE_KEY),
+            Self::CopyPressedOnce => f.write_str(
+                "Ctrl+C can't be pressed once: that would stop copying everywhere. Turn on Press twice.",
+            ),
+            Self::Save(e) => write!(f, "Couldn't save the settings: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+fn read(path: &Path) -> Option<Settings> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Writes `settings` to a temporary file beside `path`, then renames it over
+/// `path`, so the file is always either the old settings or the new ones.
+fn write(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
+    let save = || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            // With `ULTRA_DICT_LIBRARY` set, nothing else creates the folder.
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        let temp = PathBuf::from(temp);
+        let json = serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?;
+        std::fs::write(&temp, json)?;
+        std::fs::rename(&temp, path)
+    };
+    save().map_err(SettingsError::Save)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_options_apply_only_with_the_tray_icon() {
+        let with = |tray_icon, start_to_tray, close_to_tray| InterfaceSettings {
+            tray_icon,
+            start_to_tray,
+            close_to_tray,
+        };
+        assert!(with(true, true, false).starts_in_tray());
+        assert!(!with(true, false, true).starts_in_tray());
+        assert!(!with(false, true, true).starts_in_tray());
+        assert!(with(true, false, true).closes_to_tray());
+        assert!(!with(true, true, false).closes_to_tray());
+        assert!(!with(false, true, true).closes_to_tray());
+    }
+}

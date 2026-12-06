@@ -4,7 +4,7 @@
 //
 // The steps are plain functions over `HistoryState`, so that each tab of
 // the main window (tabs.ts) holds its own; `useHistory` is one history in a
-// component's state (a pop-out window's).
+// component's state (the lookup window's).
 
 import { useCallback, useState } from "react";
 

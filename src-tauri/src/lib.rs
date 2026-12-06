@@ -1,8 +1,12 @@
 pub mod commands;
 pub mod format;
+pub mod hotkey;
 pub mod library;
-pub mod popout;
+pub mod lookup;
+pub mod window;
 pub mod protocol;
+pub mod settings;
+pub mod tray;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -10,7 +14,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
+use crate::hotkey::{ActiveHotkey, HotkeyStatus};
 use crate::library::{Library, LibraryError};
+use crate::settings::SettingsStore;
 
 /// The library as Tauri state, shared by the commands and the `dict` scheme.
 pub type SharedLibrary = Mutex<Library>;
@@ -20,6 +26,18 @@ pub type SharedLibrary = Mutex<Library>;
 pub(crate) fn lock_library(library: &SharedLibrary) -> MutexGuard<'_, Library> {
     library.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The app's preferences as Tauri state.
+pub type SharedSettings = Mutex<SettingsStore>;
+
+/// Locks the shared settings, recovering from a panic mid-call as
+/// [`lock_library`] does: a save replaces the file whole, or not at all.
+pub(crate) fn lock_settings(settings: &SharedSettings) -> MutexGuard<'_, SettingsStore> {
+    settings.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// File name of the settings inside the app data directory.
+const SETTINGS_FILE: &str = "settings.json";
 
 /// File name of the library database inside the app data directory.
 const LIBRARY_FILE: &str = "library.sqlite3";
@@ -39,16 +57,58 @@ fn library_override() -> Option<PathBuf> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    protocol::register(with_commands(Builder::default()))
+    // Registered first, so a second copy of the app exits before anything
+    // else starts: it shows the running copy's main window instead.
+    let builder = Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    let builder = protocol::register(with_commands(builder))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        // Pop-outs go with the main window: the app quits when it closes.
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init());
+    // Single-chord hotkeys.
+    #[cfg(windows)]
+    let builder = builder.plugin(hotkey::plugin());
+    builder
         .on_window_event(|window, event| {
-            if window.label() == popout::MAIN_LABEL && matches!(event, WindowEvent::Destroyed) {
-                popout::close_all(window.app_handle());
+            if window.label() != window::MAIN_LABEL {
+                return;
+            }
+            match event {
+                // × hides the main window instead with "Close to system tray" on.
+                WindowEvent::CloseRequested { api, .. } => {
+                    if let tray::MainClose::Hide { first_time } = tray::close_main(window.app_handle()) {
+                        api.prevent_close();
+                        if first_time {
+                            tray::show_tray_notice(window.app_handle());
+                        }
+                    }
+                }
+                // The lookup window goes with the main window: the app quits
+                // when it closes.
+                WindowEvent::Destroyed => lookup::close(window.app_handle()),
+                _ => {}
             }
         })
         .setup(|app| {
+            // The app data folder itself, even with `ULTRA_DICT_LIBRARY` set.
+            let settings = SettingsStore::load(app.path().app_data_dir()?.join(SETTINGS_FILE));
+            let interface = settings.get().interface;
+            app.manage(Mutex::new(settings));
+            // The app runs without a tray if it can't have one.
+            let has_tray = match tray::install(app.handle(), interface.tray_icon) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("cannot create the tray icon: {e}");
+                    false
+                }
+            };
+            // The main window is created hidden (tauri.conf.json), so starting
+            // to the tray never flashes it on screen. Without a tray it shows.
+            if !(interface.starts_in_tray() && has_tray)
+                && let Some(main) = app.get_webview_window(window::MAIN_LABEL)
+            {
+                main.show()?;
+            }
             let path = match library_override() {
                 Some(path) => path,
                 None => app.path().app_data_dir()?.join(LIBRARY_FILE),
@@ -61,10 +121,31 @@ pub fn run() {
                 .map_err(|e| format!("cannot check the dictionary files: {e}"))?;
             app.manage(Mutex::new(library));
             start_indexer(app.handle()).map_err(|e| format!("cannot start indexing: {e}"))?;
+            // The app runs without the hotkey if it can't be caught; the
+            // Hotkeys page shows why.
+            // On the main thread, but before the event loop runs, so nothing
+            // else can be waiting for the hotkey yet.
+            app.manage(ActiveHotkey::system(app.handle()));
+            apply_hotkey(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Catches the saved hotkey (the app's [`ActiveHotkey`] lets go of the old
+/// one) and ticks the tray menu's "Look up clipboard text" to match.
+///
+/// Call with the settings unlocked, and not on the main thread once the app
+/// runs: a global shortcut is registered on the main thread, and the tray
+/// menu changed there, so the call waits for it.
+pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
+    app.state::<ActiveHotkey>().apply(|| {
+        let hotkey = lock_settings(&app.state::<SharedSettings>()).get().hotkey.clone();
+        // In the apply's turn, so racing applies tick it in order too.
+        tray::set_hotkey_checked(app, hotkey.enabled);
+        hotkey
+    })
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
@@ -82,7 +163,8 @@ pub fn start_indexer<R: Runtime>(app: &AppHandle<R>) -> Result<(), LibraryError>
 }
 
 /// Registers every frontend-callable command. The app's state must include
-/// a [`SharedLibrary`] and its indexer (see [`start_indexer`]).
+/// a [`SharedLibrary`], its indexer (see [`start_indexer`]), the
+/// [`SharedSettings`] and an [`ActiveHotkey`].
 ///
 /// Adding a command: write it in [`commands`] and list it here.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -108,5 +190,10 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::rename_dictionary,
         commands::move_dictionary,
         commands::remove_dictionary,
+        commands::settings,
+        commands::update_settings,
+        commands::exit,
+        commands::lookup_ready,
+        commands::open_in_main_window,
     ])
 }

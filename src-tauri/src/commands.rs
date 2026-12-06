@@ -15,8 +15,10 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
+use crate::hotkey::{ActiveHotkey, HotkeyStatus};
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
-use crate::{SharedLibrary, lock_library};
+use crate::settings::{HotkeySettings, InterfaceSettings, Settings};
+use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Name of the event the background indexer emits, with an
 /// [`IndexingEvent`] payload.
@@ -167,14 +169,33 @@ pub async fn set_allow_scripts(
     with_library(&library, |lib| lib.set_allow_scripts(id, allow)).map(DictionaryInfo::from)
 }
 
-/// Opens `headword`'s article in a window of its own (a pop-out). Async so
-/// it runs off the main thread: creating a window from a synchronous
-/// command deadlocks on Windows.
+/// Shows `headword`'s article in the lookup window (the toolbar's Pop
+/// out). Async so it runs off the main thread: creating a window from a
+/// synchronous command deadlocks on Windows.
 #[tauri::command]
 pub async fn pop_out<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
-    crate::popout::open(&app, &headword)
-        .map(|_| ())
-        .map_err(|e| format!("cannot open a window: {e}"))
+    crate::lookup::pop_out(&app, &headword)
+}
+
+/// Quits the app (File > Exit), even with "Close to system tray" on.
+#[tauri::command]
+pub async fn exit<R: Runtime>(app: AppHandle<R>) {
+    crate::tray::quit(&app);
+}
+
+/// Called by the lookup window's page once it listens for words: returns
+/// the words sent while it was still loading, oldest first.
+#[tauri::command]
+pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
+    crate::lookup::page_ready(&app)
+}
+
+/// Shows the main window (from the tray too) and opens `headword` in its
+/// active tab, as the lookup window's "Open in main window" does; recorded
+/// as a lookup only if it has an article.
+#[tauri::command]
+pub async fn open_in_main_window<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
+    crate::lookup::open_in_main_window(&app, &headword)
 }
 
 /// Every dictionary, in library order.
@@ -239,6 +260,52 @@ pub async fn remove_dictionary(
 ) -> Result<Vec<DictionaryInfo>, String> {
     let id = DictionaryId::from_raw(dictionary_id);
     with_library(&library, |lib| lib.remove(id)).map(list)
+}
+
+/// The Interface and Hotkeys settings, and whether the hotkey is caught.
+#[tauri::command]
+pub async fn settings(
+    settings: State<'_, SharedSettings>,
+    hotkey: State<'_, ActiveHotkey>,
+) -> Result<SettingsInfo, String> {
+    let status = hotkey.status();
+    Ok(SettingsInfo::new(lock_settings(&settings).get(), status))
+}
+
+/// Replaces the groups given (Interface, Hotkeys), saves the settings,
+/// applies them (the tray icon appears or goes, the hotkey is caught anew)
+/// and returns them. Rejects an invalid combination, changing nothing. A
+/// hotkey the system refuses stays saved, its status saying why.
+#[tauri::command]
+pub async fn update_settings<R: Runtime>(
+    app: AppHandle<R>,
+    settings: State<'_, SharedSettings>,
+    active: State<'_, ActiveHotkey>,
+    interface: Option<InterfaceSettings>,
+    hotkey: Option<HotkeySettings>,
+) -> Result<SettingsInfo, String> {
+    let hotkey_changed = hotkey.is_some();
+    let updated = lock_settings(&settings)
+        .update(|s| {
+            if let Some(interface) = interface {
+                s.interface = interface;
+            }
+            if let Some(hotkey) = hotkey {
+                s.hotkey = hotkey;
+            }
+        })
+        .map_err(|e| e.to_string())?
+        .clone();
+    // Unlocked: the tray is built on the main thread, and a global shortcut
+    // registered there, which may want the settings.
+    let status = if hotkey_changed {
+        crate::apply_hotkey(&app)
+    } else {
+        active.status()
+    };
+    crate::tray::apply(&app, updated.interface.tray_icon)
+        .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
+    Ok(SettingsInfo::new(&updated, status))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -521,5 +588,28 @@ impl From<library::Article> for Article {
             })
             .collect();
         Self { sections, see_also: article.see_also }
+    }
+}
+
+/// The settings the Settings pages show and change.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInfo {
+    pub interface: InterfaceSettings,
+    pub hotkey: HotkeySettings,
+    /// Whether `hotkey` is being caught.
+    pub hotkey_status: HotkeyStatus,
+    /// The hotkey "Reset to default" restores.
+    pub default_hotkey: HotkeySettings,
+}
+
+impl SettingsInfo {
+    fn new(settings: &Settings, hotkey_status: HotkeyStatus) -> Self {
+        Self {
+            interface: settings.interface,
+            hotkey: settings.hotkey.clone(),
+            hotkey_status,
+            default_hotkey: HotkeySettings::default(),
+        }
     }
 }

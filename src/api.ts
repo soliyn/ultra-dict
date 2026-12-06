@@ -47,6 +47,47 @@ export function onIndexing(handler: (event: IndexingEvent) => void): Promise<Unl
   return listen<IndexingEvent>("indexing", (e) => handler(e.payload));
 }
 
+/**
+ * Calls `handler` with each word the clipboard hotkey or Pop out sends the
+ * lookup window (src-tauri/src/lookup.rs). Resolves to the unsubscribe
+ * function.
+ */
+export function onLookup(handler: (word: string) => void): Promise<UnlistenFn> {
+  return listen<string>("lookup", (e) => handler(e.payload));
+}
+
+/**
+ * Calls `handler` when × asks the lookup window's page to hide the window
+ * (it blanks itself first). Resolves to the unsubscribe function.
+ */
+export function onLookupHide(handler: () => void): Promise<UnlistenFn> {
+  return listen("lookup-hide", () => handler());
+}
+
+/**
+ * Tells Rust the lookup window listens for words (call once `onLookup`'s
+ * listener is up). Resolves to the words sent while the page was loading,
+ * oldest first.
+ */
+export function lookupReady(): Promise<string[]> {
+  return invoke("lookup_ready");
+}
+
+/** Shows the main window (from the tray too) and opens `headword` in its active tab. */
+export function openInMainWindow(headword: string): Promise<void> {
+  return invoke("open_in_main_window", { headword });
+}
+
+/**
+ * Calls `handler` with each word "Open in main window" sends the main window,
+ * and whether to record it as a lookup (not when it has no article).
+ */
+export function onOpenInMain(handler: (word: string, record: boolean) => void): Promise<UnlistenFn> {
+  return listen<{ headword: string; record: boolean }>("open-in-main", (e) =>
+    handler(e.payload.headword, e.payload.record),
+  );
+}
+
 export interface FolderInfo {
   id: number;
   path: string;
@@ -140,10 +181,7 @@ export function setAllowScripts(dictionaryId: number, allow: boolean): Promise<D
   return invoke("set_allow_scripts", { dictionaryId, allow });
 }
 
-/**
- * Opens `headword`'s article in a window of its own (see PopoutApp). The
- * window can read articles and toggle scripts, nothing else.
- */
+/** Shows `headword`'s article in the lookup window (see LookupApp), unrecorded. */
 export function popOut(headword: string): Promise<void> {
   return invoke("pop_out", { headword });
 }
@@ -228,4 +266,83 @@ export function cancelIndexing(dictionaryId: number): Promise<DictionaryInfo> {
 /** Resolves to the new listing. The file itself is left alone. */
 export function removeDictionary(dictionaryId: number): Promise<DictionaryInfo[]> {
   return invoke("remove_dictionary", { dictionaryId });
+}
+
+// --- app settings (`settings.json`, src-tauri/src/settings.rs) ---
+
+/** Settings > Interface, "System tray icon". */
+export interface InterfaceSettings {
+  trayIcon: boolean;
+  /** Only while `trayIcon` is on. */
+  startToTray: boolean;
+  /** Only while `trayIcon` is on. */
+  closeToTray: boolean;
+}
+
+/** A chord: modifiers and one key. */
+export interface Shortcut {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** The Windows key. */
+  win: boolean;
+  /**
+   * A `KeyboardEvent.code`, such as "KeyC", standing for its US-layout
+   * meaning: "KeyC" is the key that types C (see src-tauri/src/hotkey/keys.rs).
+   */
+  key: string;
+}
+
+/** Settings > Hotkeys: the clipboard lookup hotkey. */
+export interface HotkeySettings {
+  enabled: boolean;
+  /** Needs Ctrl, Alt or Win; Ctrl+C alone only with `pressTwice`. */
+  shortcut: Shortcut;
+  pressTwice: boolean;
+}
+
+/** Whether the hotkey in the settings is being caught. */
+export type HotkeyStatus =
+  | { state: "off" }
+  | { state: "active" }
+  /** Saved, but the system refused it. */
+  | { state: "failed"; reason: string }
+  /** No hotkey on this platform yet, on or off. */
+  | { state: "unsupported" };
+
+export interface AppSettings {
+  interface: InterfaceSettings;
+  hotkey: HotkeySettings;
+  hotkeyStatus: HotkeyStatus;
+  /** The hotkey "Reset to default" restores (Ctrl+C, Ctrl+C). */
+  defaultHotkey: HotkeySettings;
+}
+
+export function settings(): Promise<AppSettings> {
+  return invoke("settings");
+}
+
+/**
+ * Replaces the groups given, saves and applies them (the tray icon appears
+ * or goes, the hotkey is caught anew). Rejects an invalid combination with a
+ * readable message; a hotkey the system refuses is saved, `hotkeyStatus`
+ * saying why.
+ */
+export function updateSettings(change: { interface?: InterfaceSettings; hotkey?: HotkeySettings }): Promise<AppSettings> {
+  return invoke("update_settings", change);
+}
+
+/** Calls `handler` when the settings were changed from the tray. */
+export function onSettingsChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("settings-changed", () => handler());
+}
+
+/** Quits the app (File > Exit), closing the lookup window. */
+export function exit(): Promise<void> {
+  return invoke("exit");
+}
+
+/** Calls `handler` when the tray's "Settings…" asks the main window to open Settings. */
+export function onOpenSettings(handler: () => void): Promise<UnlistenFn> {
+  return listen("open-settings", () => handler());
 }

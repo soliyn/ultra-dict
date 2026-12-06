@@ -5,7 +5,6 @@
 // dialogs; Settings may instead be docked as the last tab.
 
 import { KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
 import { ArticleView } from "./ArticleView";
@@ -215,6 +214,13 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [aboutOpen, openSettings]);
+  // The tray menu's "Settings…" (Rust has already shown the window).
+  const openSettingsRef = useRef(openSettings);
+  openSettingsRef.current = openSettings;
+  useEffect(() => {
+    const unlisten = api.onOpenSettings(() => openSettingsRef.current());
+    return () => void unlisten.then((f) => f());
+  }, []);
 
   // Opens row `index`. Each opened row is a new history entry, except that
   // stepping through the rows with the arrow keys (`replace`) updates the
@@ -244,11 +250,20 @@ export default function App() {
     setSelectedIndex(null);
     setOpening(null);
   };
-  const openEntry = (word: string) => {
+  const openEntry = (word: string, recorded = true) => {
     leaveResults();
     dispatchTabs({ type: "open", word, replace: false });
-    record(word);
+    if (recorded) record(word);
   };
+  // The lookup window's "Open in main window" (Rust has already shown this
+  // window): the word opens in the active tab as a new history entry,
+  // recorded unless it has no article.
+  const openEntryRef = useRef(openEntry);
+  openEntryRef.current = openEntry;
+  useEffect(() => {
+    const unlisten = api.onOpenInMain((word, recorded) => openEntryRef.current(word, recorded));
+    return () => void unlisten.then((f) => f());
+  }, []);
   const tabAction = (action: TabsAction) => {
     leaveResults();
     dispatchTabs(action);
@@ -338,8 +353,8 @@ export default function App() {
       items: [
         { label: strings.menuSettings, shortcut: SETTINGS_SHORTCUT, onSelect: () => openSettings() },
         SEPARATOR,
-        // Closing the main window closes the pop-outs too (lib.rs).
-        { label: strings.menuExit, onSelect: () => void getCurrentWindow().close() },
+        // Quits, closing the lookup window, even with close to tray on.
+        { label: strings.menuExit, onSelect: () => void api.exit() },
       ],
     },
     { label: strings.menuHelp, items: [{ label: strings.menuAbout, onSelect: () => setDialog("about") }] },

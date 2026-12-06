@@ -55,24 +55,7 @@ export function ResultsList({ id, results, query, resultKey, selectedIndex, onSe
       {message !== null ? (
         <>
           <p className="results-message">{message}</p>
-          {results.error === null && results.suggestions.length > 0 && (
-            <div className="suggestions">
-              <p className="results-message">{strings.didYouMean}</p>
-              <ul className="word-links">
-                {results.suggestions.map((word) => (
-                  <li key={word}>
-                    <button
-                      className="word-link"
-                      onMouseDown={(e) => e.preventDefault() /* keep focus in the search box */}
-                      onClick={() => onSuggestion(word)}
-                    >
-                      {word}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {results.error === null && <Suggestions words={results.suggestions} onChoose={onSuggestion} />}
         </>
       ) : (
         // Positioning comes from the virtualizer, so it stays inline.
@@ -96,6 +79,32 @@ export function ResultsList({ id, results, query, resultKey, selectedIndex, onSe
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * "Did you mean" and the suggested words (none: nothing at all). Also the
+ * lookup window's, under "No article for …".
+ */
+export function Suggestions({ words, onChoose }: { words: string[]; onChoose(word: string): void }) {
+  if (words.length === 0) return null;
+  return (
+    <div className="suggestions">
+      <p className="results-message">{strings.didYouMean}</p>
+      <ul className="word-links">
+        {words.map((word) => (
+          <li key={word}>
+            <button
+              className="word-link"
+              onMouseDown={(e) => e.preventDefault() /* keep focus where it is (the search box) */}
+              onClick={() => onChoose(word)}
+            >
+              {word}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

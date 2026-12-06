@@ -3,7 +3,7 @@
 //! result JSON and error strings included.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -15,6 +15,9 @@ use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
+use ultra_dict_lib::hotkey::{ActiveHotkey, HotkeyError, Watcher};
+use ultra_dict_lib::settings::{HotkeySettings, SettingsStore};
+use ultra_dict_lib::tray::{MainClose, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -39,11 +42,43 @@ impl TestApp {
         Self::with_context(tauri::generate_context!(test = true))
     }
 
+    /// An app on the app data folder `dir`, as a restart would open it.
+    fn in_dir(dir: TempDir) -> Self {
+        Self::with_context_in(mock_context(noop_assets()), dir)
+    }
+
+    /// Quits this app and starts a new one on the same app data folder.
+    fn restart(self) -> Self {
+        let Self { _dir: dir, app, .. } = self;
+        drop(app);
+        Self::in_dir(dir)
+    }
+
     fn with_context(context: Context<MockRuntime>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::with_context_in(context, tempfile::tempdir().unwrap())
+    }
+
+    /// An app whose hotkey is caught by `catch` instead of the system.
+    fn with_hotkey(
+        catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch))
+    }
+
+    fn with_context_in(context: Context<MockRuntime>, dir: TempDir) -> Self {
+        // Never the system's hotkey: that would install a real keyboard hook.
+        Self::build(context, dir, ActiveHotkey::new(|_| Ok(Watcher::new(()))))
+    }
+
+    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey) -> Self {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+        let settings = SettingsStore::load(dir.path().join("settings.json"));
+        // As `setup` does: catch the saved hotkey.
+        hotkey.apply(|| settings.get().hotkey.clone());
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
+            .manage(Mutex::new(settings))
+            .manage(hotkey)
             .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
@@ -397,67 +432,517 @@ fn history_commands() {
 }
 
 #[test]
-fn pop_out_opens_a_window_for_the_word() {
+fn pop_out_shows_the_word_in_the_lookup_window_unrecorded() {
+    // The main window's word was recorded when it was looked up there.
     let app = TestApp::new();
+    app.add("basic/basic.mdx");
     app.invoke("pop_out", json!({ "headword": "a b&c" })).unwrap();
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"));
+
     app.invoke("pop_out", json!({ "headword": "go" })).unwrap();
-    let mut popouts: Vec<_> = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .filter(|(label, _)| label.starts_with("popout-"))
-        .collect();
-    popouts.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(popouts.len(), 2, "one window per pop-out");
-    let urls: Vec<String> = popouts.iter().map(|(_, w)| w.url().unwrap().to_string()).collect();
-    assert!(urls[0].ends_with("/index.html?popout=a%20b%26c"), "{urls:?}");
-    assert!(urls[1].ends_with("/index.html?popout=go"), "{urls:?}");
+    look_up_clipboard(&app, "hello");
+    let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
+    assert_eq!(others, ["lookup"], "pop-outs and the hotkey share one window");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["go", "hello"]));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the hotkey's word");
+}
+
+/// The settings a fresh app data folder gives.
+fn default_settings() -> Value {
+    let hotkey = json!({
+        "enabled": true,
+        "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
+        "pressTwice": true,
+    });
+    json!({
+        "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
+        "hotkey": hotkey,
+        "hotkeyStatus": status("active"),
+        // For "Reset to default".
+        "defaultHotkey": hotkey,
+    })
+}
+
+/// The hotkey status reported on this platform for one that is `state` on
+/// Windows (the only platform with a hotkey yet).
+fn status(state: &str) -> Value {
+    if cfg!(windows) { json!({ "state": state }) } else { json!({ "state": "unsupported" }) }
+}
+
+/// The default hotkey with `change` applied.
+fn hotkey_with(change: impl FnOnce(&mut Value)) -> Value {
+    let mut hotkey = default_settings()["hotkey"].clone();
+    change(&mut hotkey);
+    hotkey
+}
+
+/// Ctrl+Alt+D, pressed once.
+fn ctrl_alt_d() -> Value {
+    hotkey_with(|h| {
+        h["shortcut"] = json!({ "ctrl": true, "alt": true, "shift": false, "win": false, "key": "KeyD" });
+        h["pressTwice"] = json!(false);
+    })
 }
 
 #[test]
-fn a_pop_out_may_only_read_articles_and_toggle_scripts() {
+fn the_settings_report_whether_the_hotkey_is_caught() {
+    let app = TestApp::new();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("active"));
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    let updated = app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(updated["hotkeyStatus"], status("off"));
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("off"));
+}
+
+#[test]
+fn a_hotkey_that_cant_be_caught_is_saved_and_reported_with_the_reason() {
+    let app = TestApp::with_hotkey(|_| {
+        Err(HotkeyError::Failed("Another app already uses this shortcut.".into()))
+    });
+    let updated = app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(updated["hotkey"], ctrl_alt_d());
+    let failed = if cfg!(windows) {
+        json!({ "state": "failed", "reason": "Another app already uses this shortcut." })
+    } else {
+        json!({ "state": "unsupported" })
+    };
+    assert_eq!(updated["hotkeyStatus"], failed);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkey"], ctrl_alt_d());
+}
+
+#[test]
+fn a_changed_hotkey_is_caught_at_once_and_the_old_one_let_go() {
+    /// Logs being let go, as dropping a real watcher stops catching.
+    struct Caught(String, Arc<Mutex<Vec<String>>>);
+    impl Drop for Caught {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("let go {}", self.0));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let catches = log.clone();
+    let app = TestApp::with_hotkey(move |hotkey| {
+        let twice = if hotkey.press_twice { " twice" } else { "" };
+        let name = format!("{}{twice}", hotkey.shortcut.key);
+        catches.lock().unwrap().push(format!("catch {name}"));
+        Ok(Watcher::new(Caught(name, catches.clone())))
+    });
+    let taken = || std::mem::take(&mut *log.lock().unwrap());
+    let expected = |events: &[&str]| -> Vec<String> {
+        // Nothing is caught where hotkeys aren't supported.
+        if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+    };
+    assert_eq!(taken(), expected(&["catch KeyC twice"]));
+
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(taken(), expected(&["let go KeyC twice", "catch KeyD"]));
+
+    app.invoke("update_settings", json!({ "interface": default_settings()["interface"] })).unwrap();
+    assert_eq!(taken(), expected(&[]), "an Interface change leaves the hotkey alone");
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(taken(), expected(&["let go KeyD"]));
+}
+
+#[test]
+fn the_settings_answer_while_a_hotkey_is_being_caught() {
+    // Registering a global shortcut waits for the main thread, which may
+    // itself be reading the hotkey's status: catching must not lock it.
+    let (started, catching) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    let finished = Mutex::new(finished);
+    let app = TestApp::with_hotkey(move |hotkey| {
+        if hotkey.shortcut.key == "KeyD" {
+            let _ = started.send(());
+            let _ = finished.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        }
+        Ok(Watcher::new(()))
+    });
+    let webview = app.webview.clone();
+    let update = std::thread::spawn(move || {
+        invoke_in(&webview, "update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    });
+    let mut update = Some(update);
+    if cfg!(windows) {
+        catching.recv_timeout(Duration::from_secs(10)).expect("catching starts");
+    } else if let Some(update) = update.take() {
+        // Nothing is caught here, so nothing blocks: let the update land first.
+        update.join().unwrap();
+    }
+
+    let (send, answered) = mpsc::channel();
+    let webview = app.webview.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(invoke_in(&webview, "settings", json!({})).unwrap());
+    });
+    let settings = answered.recv_timeout(Duration::from_secs(5)).expect("settings answer at once");
+    let _ = finish.send(());
+    if let Some(update) = update {
+        update.join().unwrap();
+    }
+    assert_eq!(settings["hotkey"], ctrl_alt_d(), "the new hotkey is already saved");
+}
+
+#[test]
+fn a_fresh_app_data_folder_gives_the_default_settings() {
+    let app = TestApp::new();
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn updated_settings_are_read_back_after_a_restart() {
+    let app = TestApp::new();
+    let interface = json!({ "trayIcon": false, "startToTray": false, "closeToTray": false });
+    let hotkey = json!({
+        "enabled": false,
+        "shortcut": { "ctrl": true, "alt": true, "shift": false, "win": false, "key": "KeyD" },
+        "pressTwice": false,
+    });
+    let updated = app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+    assert_eq!(updated["interface"], interface);
+    assert_eq!(updated["hotkey"], default_settings()["hotkey"]);
+    let updated = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap();
+    let expected = json!({
+        "interface": interface,
+        "hotkey": hotkey,
+        "hotkeyStatus": status("off"),
+        "defaultHotkey": default_settings()["hotkey"],
+    });
+    assert_eq!(updated, expected);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), expected);
+}
+
+#[test]
+fn a_malformed_settings_file_gives_the_defaults_and_is_replaced_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("settings.json"), "{ not json").unwrap();
+    let app = TestApp::in_dir(dir);
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+
+    let interface = json!({ "trayIcon": true, "startToTray": true, "closeToTray": true });
+    app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["interface"], interface);
+}
+
+#[test]
+fn an_incoherent_settings_file_is_made_coherent() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = json!({
+        "interface": { "trayIcon": false, "closeToTray": true },
+        "hotkey": {
+            "shortcut": { "ctrl": false, "alt": false, "shift": true, "win": false, "key": "KeyX" },
+            // Ctrl+C once, once the shortcut falls back to the default.
+            "pressTwice": false,
+        },
+    });
+    std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
+    let app = TestApp::in_dir(dir);
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(
+        settings["interface"],
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": false })
+    );
+    assert_eq!(settings["hotkey"], default_settings()["hotkey"]);
+}
+
+#[test]
+fn only_the_main_window_may_read_and_change_settings() {
     let app = TestApp::with_app_capabilities();
-    let id = app.add("basic/basic.mdx")["id"].clone();
-    app.invoke("pop_out", json!({ "headword": "hello" })).expect("the main window may pop out");
-    let (_, popout) = app
+    app.invoke("settings", json!({})).expect("the main window may read the settings");
+    let interface = default_settings()["interface"].clone();
+    app.invoke("update_settings", json!({ "interface": interface }))
+        .expect("the main window may change the settings");
+
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+    for (cmd, args) in [("settings", json!({})), ("update_settings", json!({ "interface": interface }))] {
+        let denied = invoke_in(&lookup, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+}
+
+#[test]
+fn incoherent_settings_are_rejected_with_a_message() {
+    let app = TestApp::new();
+    for interface in [
+        json!({ "trayIcon": false, "startToTray": true, "closeToTray": false }),
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": true }),
+    ] {
+        let error = app.invoke("update_settings", json!({ "interface": interface })).unwrap_err();
+        assert_eq!(error, "Start to system tray and Close to system tray need the system tray icon.");
+    }
+
+    let no_modifier = json!({
+        "enabled": true,
+        "shortcut": { "ctrl": false, "alt": false, "shift": true, "win": false, "key": "KeyC" },
+        "pressTwice": true,
+    });
+    let error = app.invoke("update_settings", json!({ "hotkey": no_modifier })).unwrap_err();
+    assert_eq!(error, "A shortcut needs Ctrl, Alt or Win.");
+
+    // Nothing was changed by the rejected updates.
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn a_shortcut_on_a_key_a_hotkey_cant_use_is_rejected() {
+    let app = TestApp::new();
+    for key in ["ControlLeft", "Fn", "KeyCC", ""] {
+        let hotkey = json!({
+            "enabled": true,
+            "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": key },
+            "pressTwice": true,
+        });
+        let error = app.invoke("update_settings", json!({ "hotkey": hotkey })).unwrap_err();
+        assert_eq!(error, "A shortcut can't use that key.", "{key}");
+    }
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+}
+
+#[test]
+fn ctrl_c_pressed_once_is_rejected_since_it_would_take_copy_away() {
+    let app = TestApp::new();
+    let once = hotkey_with(|h| h["pressTwice"] = json!(false));
+    let error = app.invoke("update_settings", json!({ "hotkey": once })).unwrap_err();
+    assert_eq!(error, "Ctrl+C can't be pressed once: that would stop copying everywhere. Turn on Press twice.");
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+
+    // With another modifier, it is an ordinary chord.
+    let ctrl_alt_c = hotkey_with(|h| {
+        h["pressTwice"] = json!(false);
+        h["shortcut"]["alt"] = json!(true);
+    });
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_c })).unwrap();
+}
+
+/// The lookup window, if it has been opened.
+fn lookup_window(app: &TestApp) -> Option<WebviewWindow<MockRuntime>> {
+    app.app.get_webview_window(ultra_dict_lib::lookup::LABEL)
+}
+
+/// Looks up `text` as if it had been copied and the hotkey pressed;
+/// returns the word the lookup window was given.
+fn look_up_clipboard(app: &TestApp, text: &str) -> Option<String> {
+    ultra_dict_lib::lookup::look_up_text(app.app.handle(), text).unwrap()
+}
+
+#[test]
+fn clipboard_text_is_trimmed_of_punctuation_and_spaces() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    for (text, word) in [
+        ("bank", "bank"),
+        ("  bank\t", "bank"),
+        ("\"bank,\"", "bank"),
+        ("«Bank»!", "bank"),
+        ("(hello)...", "hello"),
+        ("\u{201C}hello\u{201D}", "hello"),
+        ("¿hello?", "hello"),
+        ("\u{a0}take \t  off\u{a0}", "take off"),
+        ("rock 'n' roll", "rock 'n' roll"),
+    ] {
+        assert_eq!(look_up_clipboard(&app, text).as_deref(), Some(word), "{text:?}");
+    }
+}
+
+#[test]
+fn unusable_clipboard_text_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let long = "word ".repeat(17); // 84 characters once trimmed
+    for text in ["", "   ", "\"...\"", "!?", "hello\nworld", "hello\r\nworld", long.as_str()] {
+        assert_eq!(look_up_clipboard(&app, text), None, "{text:?}");
+    }
+    let eighty = "a".repeat(80);
+    assert_eq!(look_up_clipboard(&app, &eighty), Some(eighty.clone()), "80 characters are fine");
+    assert_eq!(look_up_clipboard(&app, &"a".repeat(81)), None, "81 aren't");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+}
+
+#[test]
+fn ignored_clipboard_text_opens_no_window() {
+    let app = TestApp::new();
+    assert_eq!(look_up_clipboard(&app, "a\nb"), None);
+    assert!(lookup_window(&app).is_none());
+}
+
+#[test]
+fn a_clipboard_lookup_opens_the_first_result_and_records_it() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert_eq!(look_up_clipboard(&app, "BANK").as_deref(), Some("bank"));
+    assert_eq!(look_up_clipboard(&app, "pol").as_deref(), Some("Polish"));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["Polish", "bank"]));
+}
+
+#[test]
+fn a_clipboard_lookup_that_finds_nothing_shows_the_text_unrecorded() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert_eq!(look_up_clipboard(&app, "helo,").as_deref(), Some("helo"));
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=helo"));
+}
+
+#[test]
+fn the_lookup_window_is_opened_once_and_then_given_each_word() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "a b&c");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    assert!(
+        window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"),
+        "{}",
+        window.url().unwrap()
+    );
+    let (send, words) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+
+    look_up_clipboard(&app, "hello");
+    look_up_clipboard(&app, "\"went\"");
+    let lookups: Vec<_> = app
         .app
         .webview_windows()
-        .into_iter()
-        .find(|(label, _)| label.starts_with("popout-"))
-        .expect("pop-out window");
+        .into_keys()
+        .filter(|label| label != "main")
+        .collect();
+    assert_eq!(lookups, ["lookup"], "one lookup window, reused");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["hello", "went"]), "sent while the page loaded");
 
-    let article = invoke_in(&popout, "article", json!({ "headword": "hello" })).unwrap();
+    look_up_clipboard(&app, "bank");
+    let received: Vec<Value> = words.try_iter().collect();
+    assert_eq!(received, [json!("bank")], "sent once it is ready");
+}
+
+#[test]
+fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    let (send, words) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+
+    // Still loading: its listener isn't up yet.
+    look_up_clipboard(&app, "went");
+    look_up_clipboard(&app, "bank");
+    assert_eq!(words.try_iter().count(), 0, "nothing sent before the page is ready");
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!(["went", "bank"]), "the page takes them once it listens");
+
+    look_up_clipboard(&app, "Polish");
+    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!("Polish")]);
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!([]), "each word is given once");
+}
+
+#[test]
+fn closing_the_lookup_window_asks_its_page_to_hide_it() {
+    // The page blanks itself before it hides the window, so the next word
+    // doesn't open on the last one's article.
+    let app = TestApp::new();
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    let (send, hides) = mpsc::channel();
+    window.listen(ultra_dict_lib::lookup::HIDE_EVENT, move |_| {
+        let _ = send.send(());
+    });
+    invoke_in(&window, "lookup_ready", json!({})).unwrap();
+
+    ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
+    hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    assert!(lookup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
+fn the_lookup_window_opens_its_word_in_the_main_window() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    let (send, opened) = mpsc::channel();
+    app.webview.listen(ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+    // Hidden, as in the tray.
+    app.webview.hide().unwrap();
+    look_up_clipboard(&app, "hello");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
+    // A word without an article opens unrecorded, as the lookup left it.
+    invoke_in(&lookup, "open_in_main_window", json!({ "headword": "zzzz" })).unwrap();
+    assert_eq!(
+        opened.try_iter().collect::<Vec<_>>(),
+        [json!({ "headword": "hello", "record": true }), json!({ "headword": "zzzz", "record": false })]
+    );
+
+}
+
+#[test]
+fn the_lookup_window_may_only_read_articles_and_record_lookups() {
+    let app = TestApp::with_app_capabilities();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    look_up_clipboard(&app, "hello");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    let article = invoke_in(&lookup, "article", json!({ "headword": "hello" })).unwrap();
     assert_eq!(article["sections"].as_array().unwrap().len(), 1);
-    invoke_in(&popout, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
+    let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
+    assert_eq!(page["suggestions"], json!(["hello"]));
+    invoke_in(&lookup, "record_lookup", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
+    invoke_in(&lookup, "plugin:window|hide", json!({ "label": "lookup" })).expect("Esc hides it");
 
     for (cmd, args) in [
         ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
         ("remove_dictionary", json!({ "dictionaryId": id })),
-        ("search", json!({ "query": "h", "offset": 0, "limit": 10 })),
-        ("record_lookup", json!({ "headword": "hello" })),
-        ("pop_out", json!({ "headword": "hello" })),
+        ("set_enabled", json!({ "dictionaryId": id, "enabled": false })),
         ("dictionary_details", json!({ "dictionaryId": id })),
+        ("recent_lookups", json!({})),
+        ("clear_history", json!({})),
+        ("pop_out", json!({ "headword": "hello" })),
+        ("plugin:window|close", json!({ "label": "lookup" })),
+        ("exit", json!({})),
     ] {
-        let denied = invoke_in(&popout, cmd, args).expect_err(cmd);
+        let denied = invoke_in(&lookup, cmd, args).expect_err(cmd);
         assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
     }
     assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
 }
 
 #[test]
-fn only_the_main_window_may_close_itself() {
-    let app = TestApp::with_app_capabilities();
-    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
-    let (label, popout) = app
-        .app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, _)| label.starts_with("popout-"))
-        .expect("pop-out window");
+fn closing_the_main_window_hides_it_to_the_tray_with_a_notice_the_first_time_only() {
+    let app = TestApp::new(); // the defaults: tray icon and close to tray on
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: true });
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: false });
 
-    // File > Exit: `getCurrentWindow().close()`.
-    let denied = invoke_in(&popout, "plugin:window|close", json!({ "label": label })).unwrap_err();
-    assert!(denied.to_string().contains("not allowed"), "{denied}");
-    app.invoke("plugin:window|close", json!({ "label": "main" }))
-        .expect("the main window may close itself");
+    // The notice is never shown again, after a restart either.
+    let app = app.restart();
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: false });
+}
+
+#[test]
+fn closing_the_main_window_quits_without_close_to_tray() {
+    let app = TestApp::new();
+    for interface in [
+        json!({ "trayIcon": true, "startToTray": false, "closeToTray": false }),
+        json!({ "trayIcon": false, "startToTray": false, "closeToTray": false }),
+    ] {
+        app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+        assert_eq!(close_main(app.app.handle()), MainClose::Quit, "{interface}");
+    }
 }
