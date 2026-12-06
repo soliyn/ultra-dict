@@ -16,6 +16,7 @@ use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
 use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
+use ultra_dict_lib::hover::Rect;
 use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
 use ultra_dict_lib::tray::{MainClose, close_main};
 
@@ -1064,4 +1065,45 @@ fn closing_the_main_window_quits_without_close_to_tray() {
         app.invoke("update_settings", json!({ "interface": interface })).unwrap();
         assert_eq!(close_main(app.app.handle()), MainClose::Quit, "{interface}");
     }
+}
+
+// --- hover lookup ------------------------------------------------------------
+
+/// Looks up `word` as the hover worker would with the pointer on it;
+/// returns the headword found and its dictionary's id.
+fn hover(app: &TestApp, word: &str) -> Option<(String, Value)> {
+    let rect = Rect { left: 100, top: 200, width: 60, height: 20 };
+    let found = ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap()?;
+    Some((found.headword, json!(found.section.dictionary_id.to_raw())))
+}
+
+#[test]
+fn a_hover_lookup_finds_the_folded_word_exactly() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    assert_eq!(hover(&app, "BANK"), Some(("bank".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "went"), Some(("went".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "ban"), None, "not a prefix match");
+}
+
+#[test]
+fn a_hover_lookup_takes_the_first_enabled_dictionary_in_list_order() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+    app.invoke("move_dictionary", json!({ "dictionaryId": dsl["id"], "position": 0 })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, dsl["id"]);
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+}
+
+#[test]
+fn a_hover_lookup_is_not_recorded_and_opens_no_lookup_window() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert!(hover(&app, "hello").is_some());
+    assert_eq!(hover(&app, "nope"), None);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    assert!(lookup_window(&app).is_none());
 }

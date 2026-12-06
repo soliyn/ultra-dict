@@ -643,6 +643,84 @@ fn failed_dictionaries_contribute_no_sections() {
     assert_eq!(library.article("alpha").unwrap(), no_article());
 }
 
+// --- hover lookup ---------------------------------------------------------
+
+/// The dictionary and headword `word`'s hover article comes from, if any.
+fn hover_source(library: &Library, word: &str) -> Option<(DictionaryId, String)> {
+    let found = library.hover_article(word).unwrap()?;
+    Some((found.section.dictionary_id, found.headword))
+}
+
+#[test]
+fn hover_matches_the_folded_word_exactly() {
+    let (_dir, library) = basic_library();
+    let found = library.hover_article("BANK").unwrap().expect("bank");
+    assert_eq!(found.headword, "bank");
+    assert_eq!(found.section.dictionary_title, "Basic Test Dictionary");
+    assert_eq!(found.section.entries, Ok(entries(&library, "bank")));
+    assert!(!found.has_icon);
+    assert_eq!(library.hover_article("ban").unwrap(), None, "not a prefix match");
+    assert_eq!(library.hover_article("banks").unwrap(), None);
+    assert_eq!(library.hover_article("").unwrap(), None);
+}
+
+#[test]
+fn hover_prefers_the_word_s_own_spelling() {
+    let (_dir, library) = basic_library();
+    let source = |word| hover_source(&library, word).map(|(_, headword)| headword);
+    assert_eq!(source("résumé").as_deref(), Some("résumé"));
+    assert_eq!(source("resume").as_deref(), Some("resume"));
+    assert_eq!(source("Polish").as_deref(), Some("Polish"));
+    assert_eq!(source("polish").as_deref(), Some("polish"));
+    assert_eq!(source("POLISH").as_deref(), Some("Polish"), "else the first spelling folding alike");
+    let polish = library.hover_article("POLISH").unwrap().unwrap();
+    assert_eq!(polish.section.entries, Ok(entries(&library, "Polish")), "that spelling's entries only");
+}
+
+#[test]
+fn hover_takes_the_first_dictionary_in_list_order() {
+    let (_dir, mut library, first, second) = two_basic_dictionaries();
+    assert_eq!(hover_source(&library, "bank"), Some((first.id, "bank".into())));
+    library.move_dictionary(second.id, 0).unwrap();
+    assert_eq!(hover_source(&library, "bank"), Some((second.id, "bank".into())));
+    library.set_enabled(second.id, false).unwrap();
+    assert_eq!(hover_source(&library, "bank"), Some((first.id, "bank".into())));
+    library.set_enabled(first.id, false).unwrap();
+    assert_eq!(hover_source(&library, "bank"), None);
+}
+
+#[test]
+fn hover_skips_sound_archives() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "lsa/tones.lsa");
+    assert_eq!(hover_source(&library, "Mid"), None, "an archive alone gives nothing");
+    let sounds = add(&mut library, "dsl-sounds/sounds.dsl");
+    assert_eq!(hover_source(&library, "high"), Some((sounds.id, "high".into())));
+}
+
+#[test]
+fn hover_follows_redirects() {
+    let (_dir, library) = basic_library();
+    let found = library.hover_article("went").unwrap().expect("went");
+    assert_eq!(found.headword, "went");
+    assert_eq!(found.section.redirect.as_deref(), Some("go"));
+    assert_eq!(found.section.entries, Ok(entries(&library, "go")));
+}
+
+#[test]
+fn hover_passes_over_a_dictionary_whose_entries_are_broken_redirects() {
+    let (_dir, library) = basic_library();
+    assert_eq!(library.hover_article("ping").unwrap(), None);
+    assert_eq!(library.hover_article("chain0").unwrap(), None);
+}
+
+#[test]
+fn hover_reports_the_dictionary_s_icon() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "icon/icon.mdx");
+    assert!(library.hover_article("icon").unwrap().expect("icon").has_icon);
+}
+
 // --- resources ------------------------------------------------------------
 
 fn resource(library: &Library, dict: &DictionaryInfo, path: &str) -> Option<Resource> {
