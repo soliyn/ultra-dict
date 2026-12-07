@@ -17,11 +17,24 @@
 //! and on to the [`popup`]. While the popup is shown, the pure
 //! [`Dismissal`] decides from the same polls (the pointer and the mouse
 //! buttons) when it hides, and any other key the hook sees hides it too.
-//! `uia.rs` and `win32.rs` are the only files using the `windows` crate.
+//!
+//! Where UI Automation's first reading at a spot finds no word, the
+//! [`Tracker`] calls for the OCR fallback once ([`Tracker::take_ocr`]):
+//! `recognise.rs` captures a band around the pointer and runs Windows' OCR
+//! engines, the pure `ocr.rs` picks the words to try from their readings,
+//! and the first that a dictionary has goes back through the `Tracker` like
+//! a UI Automation word. Whether OCR runs at all is [`ocr_enabled`].
+//! `uia.rs`, `recognise.rs` and `win32.rs` are the only files using the
+//! `windows` crate.
 
 mod dismiss;
+// Used by the Windows worker only, and by its tests everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod ocr;
 mod placement;
 pub mod popup;
+#[cfg(windows)]
+mod recognise;
 mod tracker;
 #[cfg(windows)]
 mod uia;
@@ -30,7 +43,7 @@ mod win32;
 mod word;
 
 pub use dismiss::Dismissal;
-pub use tracker::{Point, Reading, Rect, Tracker};
+pub use tracker::{Ocr, Point, Reading, Rect, Tracker};
 pub use word::{named_reading, reading, word_at};
 
 use tauri::{AppHandle, Manager, Runtime};
@@ -62,16 +75,27 @@ pub fn look_up_word<R: Runtime>(
     word: &str,
     rect: Rect,
 ) -> Result<Option<HoverArticle>, String> {
-    let found = {
-        let state = app.state::<SharedLibrary>();
-        let library = lock_library(&state);
-        library.hover_article(word).map_err(|e| e.to_string())?
-    };
+    let found = find(app, word)?;
     match &found {
         Some(found) => show(app, found, rect),
         None => tracing::debug!("hover lookup: no article for {word:?}"),
     }
     Ok(found)
+}
+
+/// The first dictionary's article for `word`, matched exactly.
+fn find<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<Option<HoverArticle>, String> {
+    let state = app.state::<SharedLibrary>();
+    let library = lock_library(&state);
+    library.hover_article(word).map_err(|e| e.to_string())
+}
+
+/// Whether the hover lookup reads the screen where UI Automation finds no
+/// word (docs/spec-v2.md, "OCR fallback"). Always, until the
+/// `hoverLookup.ocr` setting exists.
+#[cfg(windows)]
+fn ocr_enabled<R: Runtime>(_app: &AppHandle<R>) -> bool {
+    true
 }
 
 /// Shows `found` in the popup beside the word at `rect`.
@@ -106,7 +130,7 @@ pub(crate) fn start_worker<R: Runtime>(
                 }
             };
             let _ = ready.send(Ok(()));
-            run(&events, &mut Worker { app, reader });
+            run(&events, &mut Worker { app, reader, recogniser: None });
         })
         .map_err(|e| HotkeyError::Failed(e.to_string()))?;
     match started.recv() {
@@ -120,12 +144,34 @@ pub(crate) fn start_worker<R: Runtime>(
 struct Worker<R: Runtime> {
     app: AppHandle<R>,
     reader: uia::Reader,
+    /// The OCR engines, set up on first use (`None` inside if they can't
+    /// be).
+    recogniser: Option<Option<recognise::Recogniser>>,
 }
 
 #[cfg(windows)]
 impl<R: Runtime> Worker<R> {
     fn read(&self, at: Point) -> Reading {
         self.reader.read(at)
+    }
+
+    /// Reads the screen as `ocr` asks; returns the first word read there
+    /// that a dictionary has, with its box and article.
+    fn recognise(&mut self, ocr: &Ocr) -> Option<(String, Rect, HoverArticle)> {
+        let recogniser = self.recogniser.get_or_insert_with(|| {
+            recognise::Recogniser::new().inspect_err(|e| tracing::warn!("hover lookup: {e}")).ok()
+        });
+        let started = Instant::now();
+        let readings = recogniser.as_ref()?.read(ocr.at);
+        let candidates = ocr::candidates(&readings, ocr.at, ocr.text.as_deref());
+        tracing::trace!("hover OCR at {:?}: {candidates:?} in {:?}", ocr.at, started.elapsed());
+        candidates.into_iter().find_map(|(word, rect)| match find(&self.app, &word) {
+            Ok(found) => found.map(|found| (word, rect, found)),
+            Err(e) => {
+                tracing::error!("hover lookup failed: {e}");
+                None
+            }
+        })
     }
 
     fn look_up(&self, word: &str, rect: Rect) {
@@ -183,8 +229,18 @@ fn run<R: Runtime>(events: &Receiver<ChordEvent>, worker: &mut Worker<R>) {
             let reading = worker.read(at);
             tracing::trace!("hover reading at {at:?}: {reading:?} in {:?}", started.elapsed());
             let pointer = win32::pointer().unwrap_or(pointer);
+            let mut pointer = pointer;
             if let Some((word, rect)) = tracker.read(Instant::now(), at, pointer, reading) {
                 worker.look_up(&word, rect);
+            } else if let Some(ocr) = tracker.take_ocr()
+                && ocr_enabled(&worker.app)
+                && let Some((word, rect, found)) = worker.recognise(&ocr)
+            {
+                // The first word found wins, and a stale one is dropped.
+                pointer = win32::pointer().unwrap_or(pointer);
+                if tracker.read(Instant::now(), ocr.at, pointer, Reading::Word { word, rect }).is_some() {
+                    show(&worker.app, &found, rect);
+                }
             }
             next = match events.try_recv() {
                 Ok(event) => on_event(event, &mut tracker, pointer, worker),

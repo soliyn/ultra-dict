@@ -1,13 +1,15 @@
 //! The plain Win32 calls of the hover lookup: the pointer and the mouse
 //! buttons the worker polls, and showing and hiding the popup without
-//! activating it. With `uia.rs`, the only file using the `windows` crate.
+//! activating it, kept out of screen captures. With `uia.rs` and
+//! `recognise.rs`, the only files using the `windows` crate.
 
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow,
+    GWL_EXSTYLE, GetCursorPos, GetWindowDisplayAffinity, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
     WS_EX_NOACTIVATE,
 };
 
@@ -47,6 +49,14 @@ pub fn show_without_activating(hwnd: isize) {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if style & WS_EX_NOACTIVATE.0 as isize == 0 {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+        // Kept out of screen captures, so the OCR fallback never reads it.
+        let mut affinity = 0;
+        if GetWindowDisplayAffinity(hwnd, &mut affinity).is_ok()
+            && affinity != WDA_EXCLUDEFROMCAPTURE.0
+            && let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+        {
+            tracing::debug!("the hover popup can't be kept out of captures: {e}");
         }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }

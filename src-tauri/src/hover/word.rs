@@ -90,18 +90,37 @@ pub fn reading(at: Point, word: &[Rect], caret: &[Rect], before: &str, after: &s
 /// knows only by its whole text (`name`) and rectangle, as Qt WebEngine
 /// (Anki's cards) exposes text: with no way to tell which character is
 /// under the point, it counts only if the element covers the point and
-/// holds exactly one word by our rules.
+/// holds exactly one word by our rules. Holding more, its text goes to the
+/// OCR fallback ([`Reading::Words`]), whose word must be one of them.
 pub fn named_reading(at: Point, name: &str, rect: Rect) -> Reading {
     if !rect.contains(at) {
         return Reading::Nothing;
     }
-    match words(name)[..] {
-        [ref word] => match trim_edges(&name[word.clone()]) {
-            "" => Reading::Nothing,
-            word => Reading::Word { word: word.to_owned(), rect },
+    match words(name).len() {
+        0 => Reading::Nothing,
+        1 => match single_word(name) {
+            Some(word) => Reading::Word { word, rect },
+            None => Reading::Nothing,
         },
-        _ => Reading::Nothing,
+        _ => Reading::Words { text: name.to_owned() },
     }
+}
+
+/// The one word `text` holds by our rules, trimmed of punctuation and
+/// quotes; `None` if it holds none or more than one (an OCR word box, or a
+/// text element's whole text).
+pub fn single_word(text: &str) -> Option<String> {
+    match words(text)[..] {
+        [ref word] => Some(trim_edges(&text[word.clone()])).filter(|w| !w.is_empty()).map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// Every word in `text` by our rules, each trimmed of punctuation and
+/// quotes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn all_words(text: &str) -> impl Iterator<Item = &str> {
+    words(text).into_iter().map(move |word| trim_edges(&text[word])).filter(|w| !w.is_empty())
 }
 
 #[cfg(test)]
@@ -121,9 +140,15 @@ mod named_tests {
     }
 
     #[test]
-    fn nothing_if_it_holds_more_than_one_word() {
-        assert_eq!(named_reading(AT, "fish abound in the lake", RECT), Reading::Nothing);
-        assert_eq!(named_reading(AT, "abound\nabounded", RECT), Reading::Nothing);
+    fn its_text_for_ocr_if_it_holds_more_than_one_word() {
+        let words = |text: &str| Reading::Words { text: text.into() };
+        assert_eq!(named_reading(AT, "fish abound in the lake", RECT), words("fish abound in the lake"));
+        assert_eq!(named_reading(AT, "abound\nabounded", RECT), words("abound\nabounded"));
+    }
+
+    #[test]
+    fn nothing_for_ocr_if_the_element_misses_the_point() {
+        assert_eq!(named_reading(Point { x: 1800, y: 640 }, "fish abound", RECT), Reading::Nothing);
     }
 
     #[test]
@@ -242,6 +267,15 @@ mod tests {
     fn letters_of_any_script_and_diacritics() {
         assert_eq!(at("говорити українсь|кою мовою").as_deref(), Some("українською"));
         assert_eq!(at("my résu|mé.").as_deref(), Some("résumé"));
+    }
+
+    #[test]
+    fn an_image_s_object_replacement_character_is_no_word() {
+        // UI Automation answers over an image with U+FFFC and the image's
+        // rectangle, which passes the rectangle tests.
+        assert_eq!(at("|\u{FFFC}"), None);
+        assert_eq!(at("\u{FFFC}|"), None);
+        assert_eq!(at("text \u{FFFC}|\u{FFFC} more"), None);
     }
 
     #[test]

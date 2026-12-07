@@ -67,10 +67,20 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Ole",
   "Win32_UI_Input_KeyboardAndMouse",
 ] }
-# UI Automation, the pointer and the popup's window, for the hover lookup
-# (src/hover/uia.rs and win32.rs only). The version Tauri already uses.
+# UI Automation, text recognition, the pointer and the popup's window, for
+# the hover lookup (src/hover/uia.rs, recognise.rs and win32.rs only). The
+# version Tauri already uses.
 windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "System_UserProfile",
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
   "Win32_UI_Accessibility",
   "Win32_System_Com",
   "Win32_System_Ole",

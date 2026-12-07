@@ -44,9 +44,14 @@ pub enum Reading {
     /// No word there, or not yet: worth trying again while the pointer
     /// stays (Chromium answers late or wrongly at first).
     Nothing,
-    /// No word, and no point trying again: a password field, or the app
-    /// didn't answer in time.
+    /// No word yet, as [`Reading::Nothing`], from a text element known only
+    /// by its whole `text` holding more than one word (Qt WebEngine): OCR
+    /// may find a word there, which must be one of these.
+    Words { text: String },
+    /// No word, and no point trying again: the app didn't answer in time.
     Refused,
+    /// A password field, never read in any way.
+    Password,
 }
 
 impl Reading {
@@ -57,7 +62,7 @@ impl Reading {
     pub fn password_check(is_password: Option<bool>) -> Option<Reading> {
         match is_password {
             Some(false) => None,
-            Some(true) => Some(Reading::Refused),
+            Some(true) => Some(Reading::Password),
             None => Some(Reading::Nothing),
         }
     }
@@ -77,9 +82,20 @@ pub const RETRY_EVERY: Duration = Duration::from_millis(100);
 /// How long a spot that gives nothing keeps being tried.
 pub const RETRY_FOR: Duration = Duration::from_secs(3);
 
+/// A call for the OCR fallback (docs/spec-v2.md, "OCR fallback"): read the
+/// screen around `at`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ocr {
+    pub at: Point,
+    /// The whole text of the text element there, if UI Automation gave one
+    /// ([`Reading::Words`]): a word OCR finds must be one of its words.
+    pub text: Option<String>,
+}
+
 /// The hover worker's decisions: feed it the chord's presses and releases,
 /// the pointer at each poll, and each reading's outcome; it says where to
-/// read next and which words to look up.
+/// read next, when to read the screen instead ([`Tracker::take_ocr`]) and
+/// which words to look up.
 #[derive(Debug, Default)]
 pub struct Tracker {
     held: bool,
@@ -89,6 +105,8 @@ pub struct Tracker {
     retry: Option<Retry>,
     /// The last word looked up since the chord was pressed, and where.
     last: Option<(String, Rect)>,
+    /// The OCR fallback, called for and not taken yet.
+    ocr: Option<Ocr>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -97,6 +115,8 @@ struct Rest {
     since: Instant,
     /// Whether this spot has been read already.
     read: bool,
+    /// Whether a reading of this spot has come back.
+    answered: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -121,9 +141,10 @@ impl Tracker {
     pub fn press(&mut self, now: Instant, pointer: Point) -> Option<Point> {
         *self = Self {
             held: true,
-            rest: Some(Rest { at: pointer, since: now, read: true }),
+            rest: Some(Rest { at: pointer, since: now, read: true, answered: false }),
             retry: None,
             last: None,
+            ocr: None,
         };
         Some(pointer)
     }
@@ -133,6 +154,7 @@ impl Tracker {
         self.held = false;
         self.rest = None;
         self.retry = None;
+        self.ocr = None;
     }
 
     /// The pointer is at `pointer` at `now`. Returns where to read, if the
@@ -146,7 +168,8 @@ impl Tracker {
             _ => {
                 // Moved: a new spot to rest on, and nothing to retry.
                 self.retry = None;
-                self.rest.insert(Rest { at: pointer, since: now, read: false })
+                self.ocr = None;
+                self.rest.insert(Rest { at: pointer, since: now, read: false, answered: false })
             }
         };
         if !rest.read && now.duration_since(rest.since) >= REST {
@@ -161,6 +184,14 @@ impl Tracker {
         (now >= retry.next).then_some(retry.at)
     }
 
+    /// Where to read the screen, once per resting spot (or press) whose
+    /// first reading found no word, whatever the reason but a password
+    /// field. The retries go on meanwhile; a word OCR finds goes to
+    /// [`Tracker::read`] like any other, so the first word found wins.
+    pub fn take_ocr(&mut self) -> Option<Ocr> {
+        self.ocr.take()
+    }
+
     /// The reading started at `at` gave `reading`, and the pointer is now at
     /// `pointer`. Returns the word to look up and its rectangle, if any.
     pub fn read(&mut self, now: Instant, at: Point, pointer: Point, reading: Reading) -> Option<(String, Rect)> {
@@ -168,6 +199,16 @@ impl Tracker {
             // Stale: the pointer has left the spot.
             self.retry = None;
             return None;
+        }
+        if let Some(rest) = &mut self.rest
+            && rest.at == at
+            && !std::mem::replace(&mut rest.answered, true)
+        {
+            self.ocr = match &reading {
+                Reading::Nothing | Reading::Refused if self.held => Some(Ocr { at, text: None }),
+                Reading::Words { text } if self.held => Some(Ocr { at, text: Some(text.clone()) }),
+                _ => None,
+            };
         }
         match reading {
             Reading::Word { word, rect } => {
@@ -179,7 +220,7 @@ impl Tracker {
                 self.last = Some(found.clone());
                 Some(found)
             }
-            Reading::Nothing if self.held => {
+            Reading::Nothing | Reading::Words { .. } if self.held => {
                 self.retry = Some(match self.retry {
                     // The first retry comes at once.
                     None => Retry { at, first: now, next: now },
@@ -187,7 +228,7 @@ impl Tracker {
                 });
                 None
             }
-            Reading::Nothing | Reading::Refused => {
+            Reading::Nothing | Reading::Words { .. } | Reading::Refused | Reading::Password => {
                 self.retry = None;
                 None
             }
@@ -212,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_password_field_is_refused_and_a_failed_check_retried() {
-        assert_eq!(Reading::password_check(Some(true)), Some(Reading::Refused));
+        assert_eq!(Reading::password_check(Some(true)), Some(Reading::Password));
         assert_eq!(Reading::password_check(None), Some(Reading::Nothing));
         assert_eq!(Reading::password_check(Some(false)), None);
     }
@@ -349,6 +390,89 @@ mod tests {
         assert_eq!(found, None);
         assert_eq!(tracker.tick(t0 + ms(5), pt(10, 10)), None);
         assert_eq!(tracker.tick(t0 + ms(500), pt(10, 10)), None);
+    }
+
+    fn ocr_at(at: Point, text: Option<&str>) -> Option<Ocr> {
+        Some(Ocr { at, text: text.map(str::to_owned) })
+    }
+
+    #[test]
+    fn a_first_reading_with_no_word_calls_for_ocr_once() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        assert_eq!(tracker.take_ocr(), ocr_at(pt(10, 10), None));
+        assert_eq!(tracker.take_ocr(), None, "once");
+        let (mut tracker, _) = pressed(t0, Reading::Refused);
+        assert_eq!(tracker.take_ocr(), ocr_at(pt(10, 10), None), "the app didn't answer");
+    }
+
+    #[test]
+    fn ocr_gets_the_text_element_s_whole_text() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, Reading::Words { text: "fish abound in the lake".into() });
+        assert_eq!(tracker.take_ocr(), ocr_at(pt(10, 10), Some("fish abound in the lake")));
+    }
+
+    #[test]
+    fn no_ocr_after_a_word_or_over_a_password_field() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, word("brown", RECT));
+        assert_eq!(tracker.take_ocr(), None);
+        let (mut tracker, _) = pressed(t0, Reading::Password);
+        assert_eq!(tracker.take_ocr(), None);
+        assert_eq!(tracker.tick(t0 + ms(5), pt(10, 10)), None, "and no retry");
+    }
+
+    #[test]
+    fn retries_go_on_after_ocr_without_calling_for_it_again() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        assert!(tracker.take_ocr().is_some());
+        let here = pt(10, 10);
+        assert_eq!(tracker.tick(t0 + ms(30), here), Some(here), "the retry");
+        tracker.read(t0 + ms(35), here, here, Reading::Nothing);
+        assert_eq!(tracker.take_ocr(), None);
+        assert_eq!(tracker.read(t0 + ms(140), here, here, word("brown", RECT)), Some(("brown".into(), RECT)));
+    }
+
+    #[test]
+    fn a_word_from_ocr_ends_the_retries() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        let ocr = tracker.take_ocr().expect("ocr");
+        assert_eq!(tracker.read(t0 + ms(30), ocr.at, pt(11, 11), word("bank", RECT)), Some(("bank".into(), RECT)));
+        assert_eq!(tracker.tick(t0 + ms(40), pt(11, 11)), None);
+        assert_eq!(tracker.tick(t0 + ms(500), pt(11, 11)), None);
+    }
+
+    #[test]
+    fn each_new_rest_or_press_may_call_for_ocr_again() {
+        let t0 = Instant::now();
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        tracker.take_ocr();
+        tracker.tick(t0 + ms(50), pt(70, 10));
+        let at = tracker.tick(t0 + ms(400), pt(70, 10)).expect("rested");
+        tracker.read(t0 + ms(405), at, at, Reading::Nothing);
+        assert_eq!(tracker.take_ocr(), ocr_at(pt(70, 10), None));
+        tracker.release();
+        tracker.press(t0 + ms(600), pt(70, 10));
+        tracker.read(t0 + ms(605), pt(70, 10), pt(70, 10), Reading::Nothing);
+        assert_eq!(tracker.take_ocr(), ocr_at(pt(70, 10), None));
+    }
+
+    #[test]
+    fn no_ocr_once_the_pointer_moved_or_the_chord_was_let_go() {
+        let t0 = Instant::now();
+        let mut tracker = Tracker::new();
+        tracker.press(t0, pt(10, 10));
+        tracker.read(t0 + ms(20), pt(10, 10), pt(30, 10), Reading::Nothing);
+        assert_eq!(tracker.take_ocr(), None, "the reading was stale");
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        tracker.tick(t0 + ms(5), pt(30, 10));
+        assert_eq!(tracker.take_ocr(), None, "moved");
+        let (mut tracker, _) = pressed(t0, Reading::Nothing);
+        tracker.release();
+        assert_eq!(tracker.take_ocr(), None, "let go");
     }
 
     #[test]
