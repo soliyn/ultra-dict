@@ -34,6 +34,32 @@ impl Rect {
         (self.left..self.left + self.width).contains(&point.x)
             && (self.top..self.top + self.height).contains(&point.y)
     }
+
+    /// The first column right of the rectangle.
+    pub fn right(&self) -> i32 {
+        self.left + self.width
+    }
+
+    /// The first row below the rectangle.
+    pub fn bottom(&self) -> i32 {
+        self.top + self.height
+    }
+
+    /// The rectangle from `left`, `top` up to (not including) `right`,
+    /// `bottom`.
+    pub fn from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self { left, top, width: right - left, height: bottom - top }
+    }
+
+    /// The smallest rectangle holding both.
+    pub fn union(self, other: Rect) -> Rect {
+        Rect::from_edges(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right().max(other.right()),
+            self.bottom().max(other.bottom()),
+        )
+    }
 }
 
 /// What reading the text under a point gave.
@@ -186,17 +212,19 @@ impl Tracker {
 
     /// Where to read the screen, once per resting spot (or press) whose
     /// first reading found no word, whatever the reason but a password
-    /// field. The retries go on meanwhile; a word OCR finds goes to
-    /// [`Tracker::read`] like any other, so the first word found wins.
+    /// field. The retries resume after it; a word OCR finds goes to
+    /// [`Tracker::read`] like any other, so a stale one is dropped.
     pub fn take_ocr(&mut self) -> Option<Ocr> {
         self.ocr.take()
     }
 
     /// The reading started at `at` gave `reading`, and the pointer is now at
-    /// `pointer`. Returns the word to look up and its rectangle, if any.
+    /// `pointer`. Returns the word to look up and its rectangle, if any:
+    /// none once the chord has been let go (releasing it stops looking,
+    /// however late the reading comes back), or if the pointer has left the
+    /// spot.
     pub fn read(&mut self, now: Instant, at: Point, pointer: Point, reading: Reading) -> Option<(String, Rect)> {
-        if !at.near(pointer) {
-            // Stale: the pointer has left the spot.
+        if !self.held || !at.near(pointer) {
             self.retry = None;
             return None;
         }
@@ -205,8 +233,8 @@ impl Tracker {
             && !std::mem::replace(&mut rest.answered, true)
         {
             self.ocr = match &reading {
-                Reading::Nothing | Reading::Refused if self.held => Some(Ocr { at, text: None }),
-                Reading::Words { text } if self.held => Some(Ocr { at, text: Some(text.clone()) }),
+                Reading::Nothing | Reading::Refused => Some(Ocr { at, text: None }),
+                Reading::Words { text } => Some(Ocr { at, text: Some(text.clone()) }),
                 _ => None,
             };
         }
@@ -220,7 +248,7 @@ impl Tracker {
                 self.last = Some(found.clone());
                 Some(found)
             }
-            Reading::Nothing | Reading::Words { .. } if self.held => {
+            Reading::Nothing | Reading::Words { .. } => {
                 self.retry = Some(match self.retry {
                     // The first retry comes at once.
                     None => Retry { at, first: now, next: now },
@@ -228,7 +256,7 @@ impl Tracker {
                 });
                 None
             }
-            Reading::Nothing | Reading::Words { .. } | Reading::Refused | Reading::Password => {
+            Reading::Refused | Reading::Password => {
                 self.retry = None;
                 None
             }
@@ -330,6 +358,16 @@ mod tests {
         assert!(!tracker.held());
         tracker.tick(t0 + ms(50), pt(70, 10));
         assert_eq!(tracker.tick(t0 + ms(500), pt(70, 10)), None);
+    }
+
+    #[test]
+    fn a_word_found_after_the_chord_was_let_go_is_dropped() {
+        let t0 = Instant::now();
+        let mut tracker = Tracker::new();
+        tracker.press(t0, pt(10, 10));
+        tracker.release();
+        assert_eq!(tracker.read(t0 + ms(40), pt(10, 10), pt(10, 10), word("bank", RECT)), None);
+        assert_eq!(tracker.take_ocr(), None);
     }
 
     #[test]

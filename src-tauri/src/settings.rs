@@ -123,10 +123,12 @@ impl Default for HoverLookupSettings {
 }
 
 impl HoverLookupSettings {
-    /// Whether `other` differs from these settings in what catching the
-    /// chord depends on (everything but `ocr`).
-    pub fn catches_differently(&self, other: &Self) -> bool {
-        Self { ocr: other.ocr, ..*self } != *other
+    /// Whether replacing `old` with these settings needs the chord caught
+    /// anew: always, unless only `ocr` changed, which the worker reads as it
+    /// goes.
+    pub fn needs_apply(&self, old: &Self) -> bool {
+        let only_ocr = self.ocr != old.ocr && Self { ocr: old.ocr, ..*self } == *old;
+        !only_ocr
     }
 }
 

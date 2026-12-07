@@ -26,14 +26,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::Error;
 
-use super::ocr::{EngineReading, OcrLine, OcrWord, band};
+use super::ocr::{EngineReading, OcrLine, OcrWord, Script, band};
 use super::{Point, Rect};
 
 /// One OCR engine, for one language.
 struct Engine {
     engine: OcrEngine,
-    /// The language's script (ISO 15924), for [`EngineReading::script`].
-    script: String,
+    /// The language's script, for [`EngineReading::script`].
+    script: Script,
 }
 
 /// Windows' OCR engines for the user's languages, in their order.
@@ -49,9 +49,9 @@ impl Recogniser {
             .map_err(|e| format!("text recognition can't be started: {}", e.message()))?
             .into_iter()
             .map(|(engine, language)| {
-                let script = language.Script().map(|s| s.to_string()).unwrap_or_default();
-                tracing::debug!("text recognition in {} ({script})", tag_of(&engine, &language));
-                Engine { engine, script }
+                let code = language.Script().map(|s| s.to_string()).ok();
+                tracing::debug!("text recognition in {} ({code:?})", tag_of(&engine, &language));
+                Engine { engine, script: Script::from_code(code.as_deref()) }
             })
             .collect();
         Ok(Self { engines })
@@ -85,7 +85,7 @@ impl Recogniser {
                 let result = engine.engine.RecognizeAsync(&bitmap).and_then(|op| op.join());
                 match result.and_then(|result| lines(&result, band)) {
                     Ok(lines) => {
-                        tracing::trace!("hover lookup: OCR ({}) in {:?}", engine.script, started.elapsed());
+                        tracing::trace!("hover lookup: OCR ({:?}) in {:?}", engine.script, started.elapsed());
                         Some(EngineReading { script: engine.script.clone(), lines })
                     }
                     Err(e) => {
@@ -176,7 +176,7 @@ fn lines(result: &OcrResult, band: Rect) -> windows::core::Result<Vec<OcrLine>> 
             let (right, bottom) = ((r.X + r.Width).ceil() as i32, (r.Y + r.Height).ceil() as i32);
             words.push(OcrWord {
                 text: word.Text()?.to_string(),
-                rect: Rect { left: band.left + left, top: band.top + top, width: right - left, height: bottom - top },
+                rect: Rect::from_edges(band.left + left, band.top + top, band.left + right, band.top + bottom),
             });
         }
         lines.push(OcrLine { text: line.Text()?.to_string(), words });
@@ -200,7 +200,7 @@ fn monitor_at(at: Point) -> Option<(Rect, f64)> {
             Err(_) => 1.0,
         };
         let RECT { left, top, right, bottom } = info.rcMonitor;
-        Some((Rect { left, top, width: right - left, height: bottom - top }, scale))
+        Some((Rect::from_edges(left, top, right, bottom), scale))
     }
 }
 

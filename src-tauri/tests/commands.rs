@@ -763,8 +763,8 @@ fn hover_lookup_is_saved_caught_and_reported() {
 
 #[test]
 fn ocr_is_on_by_default_and_turned_off_and_on_without_catching_the_chord_anew() {
-    let log = Arc::new(Mutex::new(0));
-    let catches = log.clone();
+    let catch_count = Arc::new(Mutex::new(0));
+    let catches = catch_count.clone();
     let app = TestApp::with_hover(move |_| {
         *catches.lock().unwrap() += 1;
         Ok(Watcher::new(()))
@@ -772,13 +772,13 @@ fn ocr_is_on_by_default_and_turned_off_and_on_without_catching_the_chord_anew() 
     assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["ocr"], true);
     let on = json!({ "enabled": true, "chord": "ctrlShift", "ocr": true });
     app.invoke("update_settings", json!({ "hoverLookup": on })).unwrap();
-    let caught = *log.lock().unwrap();
+    let caught = *catch_count.lock().unwrap();
 
     let no_ocr = json!({ "enabled": true, "chord": "ctrlShift", "ocr": false });
     let updated = app.invoke("update_settings", json!({ "hoverLookup": no_ocr })).unwrap();
     assert_eq!(updated["hoverLookup"], no_ocr);
     assert_eq!(updated["hoverStatus"], status("active"));
-    assert_eq!(*log.lock().unwrap(), caught, "the worker keeps running: OCR is read as it goes");
+    assert_eq!(*catch_count.lock().unwrap(), caught, "the worker keeps running: OCR is read as it goes");
 
     let app = app.restart();
     assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"], no_ocr);
@@ -872,7 +872,7 @@ fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
 }
 
 #[test]
-fn a_hand_edited_hover_chord_falls_back_to_the_default_alone() {
+fn a_hand_edited_hover_chord_and_ocr_fall_back_to_their_defaults_alone() {
     let dir = tempfile::tempdir().unwrap();
     let file = json!({
         "hotkey": { "pressTwice": false, "shortcut": { "ctrl": true, "alt": true, "key": "KeyD" } },

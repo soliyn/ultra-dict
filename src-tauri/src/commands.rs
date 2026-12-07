@@ -342,8 +342,7 @@ pub async fn update_settings<R: Runtime>(
                 s.hotkey = hotkey;
             }
             if let Some(hover) = hover_lookup {
-                let only_ocr = hover.ocr != s.hover_lookup.ocr && !hover.catches_differently(&s.hover_lookup);
-                hover_changed = !only_ocr;
+                hover_changed = hover.needs_apply(&s.hover_lookup);
                 s.hover_lookup = hover;
             }
         })

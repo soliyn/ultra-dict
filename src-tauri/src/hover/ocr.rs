@@ -4,6 +4,8 @@
 //! over recorded readings; `recognise.rs` captures the screen and runs
 //! Windows' engines.
 
+use unicode_script::{Script as UnicodeScriptName, UnicodeScript};
+
 use super::word::{all_words, single_word};
 use super::{Point, Rect};
 
@@ -28,10 +30,64 @@ pub struct OcrLine {
 /// What one engine read in the band.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineReading {
-    /// The script the engine reads, as its language names it (ISO 15924:
-    /// `Latn`, `Cyrl`, ...).
-    pub script: String,
+    /// The script the engine reads.
+    pub script: Script,
     pub lines: Vec<OcrLine>,
+}
+
+/// The script an OCR engine reads, from its language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Script {
+    /// Latin, or a script that can't be determined: such an engine reads a
+    /// line only when no other engine claims it.
+    Latin,
+    /// Another script, as the Unicode scripts its letters are in (Japanese:
+    /// Han, Hiragana and Katakana).
+    Other(Vec<UnicodeScriptName>),
+}
+
+impl Script {
+    /// The script of a language whose script is `code` (ISO 15924, as
+    /// Windows' `Language::Script` gives it; `None` if it gives none). Any
+    /// script Unicode has works, and so do the codes for Han-based writing
+    /// (`Hans`, `Hant`, `Jpan`, `Kore`). One that can't be determined counts
+    /// as Latin, which is logged at debug.
+    pub fn from_code(code: Option<&str>) -> Self {
+        use UnicodeScriptName as U;
+        let mut scripts = match code {
+            Some("Hans" | "Hant") => vec![U::Han],
+            Some("Jpan") => vec![U::Han, U::Hiragana, U::Katakana],
+            Some("Kore") => vec![U::Han, U::Hangul],
+            Some(code) => U::from_short_name(code).into_iter().collect(),
+            None => Vec::new(),
+        };
+        scripts.retain(|s| !matches!(s, U::Latin | U::Common | U::Inherited | U::Unknown));
+        if scripts.is_empty() {
+            if code != Some("Latn") {
+                tracing::debug!("hover OCR: the script {code:?} is unknown, so its engine reads as a Latin one");
+            }
+            Self::Latin
+        } else {
+            Self::Other(scripts)
+        }
+    }
+
+    /// Whether an engine of this script claims a line it read as `text`:
+    /// more than half its letters are in the script. Latin claims nothing.
+    pub fn claims(&self, text: &str) -> bool {
+        let Self::Other(scripts) = self else {
+            return false;
+        };
+        let (mut letters, mut in_script) = (0, 0);
+        for c in text.chars().filter(|c| c.is_alphabetic()) {
+            letters += 1;
+            let of = c.script_extension();
+            if !of.is_common() && !of.is_inherited() && scripts.iter().any(|&s| of.contains_script(s)) {
+                in_script += 1;
+            }
+        }
+        in_script * 2 > letters
+    }
 }
 
 /// The band to read around `at`: [`BAND_WIDTH`] by [`BAND_HEIGHT`] logical
@@ -41,9 +97,9 @@ pub fn band(at: Point, monitor: Rect, scale: f64) -> Option<Rect> {
     let width = (BAND_WIDTH * scale).round() as i32;
     let height = (BAND_HEIGHT * scale).round() as i32;
     let (left, top) = ((at.x - width / 2).max(monitor.left), (at.y - height / 2).max(monitor.top));
-    let right = (at.x - width / 2 + width).min(monitor.left + monitor.width);
-    let bottom = (at.y - height / 2 + height).min(monitor.top + monitor.height);
-    (right > left && bottom > top).then(|| Rect { left, top, width: right - left, height: bottom - top })
+    let right = (at.x - width / 2 + width).min(monitor.right());
+    let bottom = (at.y - height / 2 + height).min(monitor.bottom());
+    (right > left && bottom > top).then(|| Rect::from_edges(left, top, right, bottom))
 }
 
 /// The words to try, in order, as the word under `at`, from each engine's
@@ -58,12 +114,11 @@ pub fn band(at: Point, monitor: Rect, scale: f64) -> Option<Rect> {
 /// text element there (`element_text`, from Qt WebEngine), only a word that
 /// is one of its words counts, in any letter case, which catches misreadings.
 pub fn candidates(readings: &[EngineReading], at: Point, element_text: Option<&str>) -> Vec<(String, Rect)> {
-    let claimed = readings.iter().find(|reading| {
-        reading.script != LATIN && line_at(reading, at).is_some_and(|line| mostly_in(&line.text, &reading.script))
-    });
+    let claimed =
+        readings.iter().find(|reading| line_at(reading, at).is_some_and(|line| reading.script.claims(&line.text)));
     let engines: Vec<&EngineReading> = match claimed {
         Some(reading) => vec![reading],
-        None => readings.iter().filter(|reading| reading.script == LATIN).collect(),
+        None => readings.iter().filter(|reading| reading.script == Script::Latin).collect(),
     };
     let allowed: Option<Vec<String>> = element_text.map(|text| all_words(text).map(str::to_lowercase).collect());
     let mut found: Vec<(String, Rect)> = Vec::new();
@@ -84,9 +139,6 @@ pub fn candidates(readings: &[EngineReading], at: Point, element_text: Option<&s
     found
 }
 
-/// The ISO 15924 code of the Latin script.
-const LATIN: &str = "Latn";
-
 /// The line of `reading` under `at`: of those whose words' boxes span the
 /// point's height, the one nearest it across, so a pointer between two words
 /// or just past a line's end still finds its line (the engines' boxes
@@ -97,47 +149,11 @@ fn line_at(reading: &EngineReading, at: Point) -> Option<&OcrLine> {
         .iter()
         .filter_map(|line| {
             let mut words = line.words.iter().map(|w| w.rect);
-            let span = words.next().map(|first| words.fold(first, union))?;
-            (span.top..span.top + span.height).contains(&at.y).then_some((line, span))
+            let span = words.next().map(|first| words.fold(first, Rect::union))?;
+            (span.top..span.bottom()).contains(&at.y).then_some((line, span))
         })
-        .min_by_key(|(_, span)| (span.left - at.x).max(at.x - (span.left + span.width - 1)).max(0))
+        .min_by_key(|(_, span)| (span.left - at.x).max(at.x - (span.right() - 1)).max(0))
         .map(|(line, _)| line)
-}
-
-fn union(a: Rect, b: Rect) -> Rect {
-    let (left, top) = (a.left.min(b.left), a.top.min(b.top));
-    let right = (a.left + a.width).max(b.left + b.width);
-    let bottom = (a.top + a.height).max(b.top + b.height);
-    Rect { left, top, width: right - left, height: bottom - top }
-}
-
-/// Whether more than half the letters of `text` are in `script` (ISO
-/// 15924). A script we don't know claims nothing.
-fn mostly_in(text: &str, script: &str) -> bool {
-    let (mut letters, mut in_script) = (0, 0);
-    for c in text.chars().filter(|c| c.is_alphabetic()) {
-        letters += 1;
-        if is_in(c, script) {
-            in_script += 1;
-        }
-    }
-    in_script * 2 > letters
-}
-
-/// Whether `c` is a letter of `script`, for the scripts Windows has OCR
-/// engines for.
-fn is_in(c: char, script: &str) -> bool {
-    let u = u32::from(c);
-    let han = matches!(u, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F);
-    match script {
-        "Cyrl" => matches!(u, 0x0400..=0x052F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F),
-        "Grek" => matches!(u, 0x0370..=0x03FF | 0x1F00..=0x1FFF),
-        "Arab" => matches!(u, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF),
-        "Hans" | "Hant" | "Hani" => han,
-        "Jpan" => han || matches!(u, 0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F),
-        "Kore" => han || matches!(u, 0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -180,7 +196,7 @@ mod tests {
     }
 
     fn engine(script: &str, lines: &[OcrLine]) -> EngineReading {
-        EngineReading { script: script.into(), lines: lines.to_vec() }
+        EngineReading { script: Script::from_code(Some(script)), lines: lines.to_vec() }
     }
 
     fn found(text: &str, rect: Rect) -> (String, Rect) {
@@ -286,5 +302,45 @@ mod tests {
         let shouted = engine("Latn", &[line(&[word("INTERMEDIATE,", deck)])]);
         assert_eq!(candidates(&[shouted], pt(1843, 705), text), vec![found("INTERMEDIATE", deck)], "in any case");
         assert_eq!(candidates(&[en], pt(1843, 705), None), vec![found("Intermediate", deck)]);
+    }
+
+    #[test]
+    fn a_script_is_known_by_its_iso_15924_code() {
+        assert_eq!(Script::from_code(Some("Latn")), Script::Latin);
+        assert!(matches!(Script::from_code(Some("Cyrl")), Script::Other(_)));
+        assert!(matches!(Script::from_code(Some("Jpan")), Script::Other(_)), "a Han-based code");
+        assert!(matches!(Script::from_code(Some("Thai")), Script::Other(_)), "any script Unicode knows");
+    }
+
+    #[test]
+    fn a_script_that_cant_be_determined_counts_as_latin() {
+        assert_eq!(Script::from_code(None), Script::Latin);
+        assert_eq!(Script::from_code(Some("")), Script::Latin);
+        assert_eq!(Script::from_code(Some("Qaaa")), Script::Latin);
+        assert_eq!(Script::from_code(Some("Zyyy")), Script::Latin, "Common is no script of its own");
+    }
+
+    #[test]
+    fn an_engine_of_an_unknown_script_reads_only_unclaimed_lines() {
+        let forest = rect(800, 625, 100, 36);
+        let unknown = engine("Qaaa", &[line(&[word("forest", forest)])]);
+        let ru = engine("Cyrl", &[line(&[word("лес", forest)])]);
+        assert_eq!(candidates(&[unknown.clone(), ru], pt(810, 640), None), vec![found("лес", forest)]);
+        let ru_on_latin = engine("Cyrl", &[line(&[word("fores", forest)])]);
+        assert_eq!(candidates(&[ru_on_latin, unknown], pt(810, 640), None), vec![found("forest", forest)]);
+    }
+
+    #[test]
+    fn a_line_is_claimed_by_more_than_half_its_letters() {
+        let cyrillic = Script::from_code(Some("Cyrl"));
+        let greek = Script::from_code(Some("Grek"));
+        assert!(cyrillic.claims("В этом лесу"));
+        assert!(cyrillic.claims("лесной (wood)"), "6 of 10 letters");
+        assert!(!cyrillic.claims("лесной (forest)"), "half is not enough");
+        assert!(!cyrillic.claims("δάσος"));
+        assert!(greek.claims("δάσος, 1821"));
+        assert!(!greek.claims("Fish abound in the lake."));
+        assert!(!Script::Latin.claims("Fish abound in the lake."), "Latin never claims a line");
+        assert!(!cyrillic.claims("1821 —"), "no letters");
     }
 }
