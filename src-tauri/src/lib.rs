@@ -232,6 +232,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::remove_dictionary,
         commands::settings,
         commands::update_settings,
+        commands::ocr_languages,
         commands::exit,
         commands::lookup_ready,
         commands::open_in_main_window,

@@ -4,9 +4,9 @@ v2 builds on the app [v1](spec-v1.md) delivered. That spec is closed: it stays t
 
 ## Scope
 
-**In v2:** hover lookup (below). v2 is open: new features join this list once their design is agreed.
+**In v2:** hover lookup (below), with its OCR fallback. v2 is open: new features join this list once their design is agreed.
 
-**Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); an OCR fallback for hover lookup (Windows' `Windows.Media.Ocr` on a capture around the pointer, for apps without UI Automation text); pinning the hover popup.
+**Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); pinning the hover popup.
 
 ## Hover lookup
 
@@ -67,16 +67,41 @@ The spike (#78) settled the two risky assumptions; the sections above already re
 - **The popup never takes focus** with `WS_EX_NOACTIVATE`, an unfocused webview and `SW_SHOWNOACTIVATE`; `MA_NOACTIVATE` alone doesn't help.
 - **AltGr:** with a layout that has AltGr (Ukrainian), the hook sees Left Ctrl with scan code `0x21D`, then Right Alt. Checked with injected input only, so the check mustn't depend on the injected flag.
 
+### OCR fallback
+
+Where UI Automation finds no word, hover lookup reads the screen instead, with Windows' own text recognition (`Windows.Media.Ocr`). It covers Anki's longer text, the Reddit feed in Firefox, text in images, and apps that draw their own text.
+
+- **When:** whenever UI Automation's first reading at a resting position (or the press) finds no word, whatever the reason (no text pattern, text that fails the rectangle tests, or an image, which UI Automation answers with the object replacement character U+FFFC and the image's rectangle; our word rules find no word in it), at most once per resting position; moving to rest elsewhere or a new press allows it again. It runs synchronously on the hover worker right after that first empty reading (a pass takes 15 to 80 ms), and UI Automation's retries resume after it. Over whitespace it finds nothing and shows nothing. Never over a password field: the privacy rule (see "The word and its article") covers OCR too, so a reading that finds a password field never calls for it.
+- **What is captured:** a band of 400×80 logical px centred on the pointer, clipped only to its monitor, read with GDI (`BitBlt` from the screen, which leaves out the mouse cursor) from the screen as it is, at its own size (upscaling doesn't help). Not clipped to the element under the pointer: on the Reddit feed that element is 2×2 px and away from the text. The popup is excluded from screen captures (`WDA_EXCLUDEFROMCAPTURE`), so it never reads itself. The capture stays in memory, is never saved or sent anywhere, and is taken only while the chord is held.
+- **Languages:** Windows OCR reads one language per engine, so the capture goes through an engine for each installed OCR language among the user's Windows languages. Every engine answers in its own script whatever the text: the English one reads Russian as Latin lookalikes (`лес` as `nec`), the Russian one reads English but turns short words into Cyrillic lookalikes (`game` as `дате`, `you` as `уои`), so a dictionary match alone can't pick the right reading. The line under the pointer decides: an engine for a non-Latin script (Russian) claims it when more than half the letters of its reading of that line are in its script, and then only its word is used; otherwise the Latin-script engines' words are tried, in the order of the language list. The word under the pointer (the one whose box contains it), by our word rules, is matched against the dictionaries (as in "The word and its article"); the first that matches wins.
+- **Checked against Qt's text:** where UI Automation gave a text element's whole text (Qt WebEngine, Anki), an OCR word counts only if it is one of that text's words, which catches misreadings. Elsewhere the OCR word is taken as read.
+- **The rectangle** for the popup's placement is the OCR word's box, in screen pixels. A result is dropped if the pointer moved more than 3 px while OCR ran.
+- **Setting:** in the Hotkeys page's "Look up word under pointer" section, "Recognise text in apps that don't expose it (OCR)", on by default (`hoverLookup.ocr`), with a line listing the installed OCR languages ("Text recognition: English, Russian") and how to add one: Windows Settings > Time & Language > Language > the language's options > Optical character recognition. Ultra Dict never installs them (that needs administrator rights).
+- **Where it runs:** on the hover worker thread, through the `windows` crate's WinRT bindings, confined to the hover module like the rest of its `windows` use.
+- **Limitations:** languages without an installed OCR pack aren't read, and Windows has none for Ukrainian (the Russian engine misreads і, ї, є and ґ, so it can't stand in); text under about 10 physical px isn't read, and stylised text may be misread; in a line mixing scripts, the words in the minority script go to the wrong engine; each pass costs 5 to 25 ms per language plus 5 to 35 ms for the capture, on top of UI Automation's time.
+
+### OCR spike findings
+
+The spike (#86) measured the fallback on a 4K screen at 175%; the section above already reflects it. Raw numbers are kept outside the repo, in the spike's notes.
+
+- **Speed:** an engine is created in under 1.5 ms. A pass over an 800×160 logical px band takes 8 to 25 ms per language, depending on how much text it holds, and 4 to 10 ms over 400×80, with the same accuracy as long as the band is about a third taller than the text line; a band no taller than the text reads nothing. The GDI capture takes 5 to 35 ms whatever the size. A 2× upscale costs two to three times as much and read no better: 12 px text was read right at its own size, 10 px only sometimes, 8 px not at all.
+- **Accuracy:** with the right engine nearly every word was read right: Anki's deck list (an OCR word was one of the Qt element's words 29 times out of 30, the miss being the test's own tokenizer), the Reddit feed's titles (22 of 22), English and Russian text in images (all of them), and Russian web text (26 of 28 with the Russian engine). The wrong engine reads garbage that can still be a word, hence the line rule in "Languages".
+- **Why UI Automation fails on the Reddit feed:** the text pattern is there, but the element under the pointer is the post's full-card link, a 2×2 px box at the card's corner, and `RangeFromPoint` returns the title's last word wherever the point is, with a rectangle above where it's drawn, so the rectangle tests reject it. A separate post page works through UI Automation, apart from its images.
+- **Images** answer UI Automation with U+FFFC and a rectangle that passes the tests, so the word rules must reject it for OCR to run.
+- **Ukrainian:** Microsoft's Features on Demand mapping table (linked from "Language and region Features on Demand") lists 35 OCR packs and none for Ukrainian, and `OcrEngine::IsLanguageSupported("uk")` is false here.
+- **Capture exclusion:** `WDA_EXCLUDEFROMCAPTURE` keeps a window out of a GDI capture from the moment it's set. Checked on a plain window, not on a WebView2 one.
+- Anki's card text wasn't tried (no card was open), so Russian Qt text wasn't checked against the element's own text.
+
 ### Known limitations
 
 - Elevated (admin) windows can't be read, and the hook can't see keys typed into them.
-- Firefox (its UI Automation text support is still behind a pref) and Adobe Reader probably won't work until the OCR fallback.
-- Apps that draw their own text (some PDF readers, games, custom controls) won't work. In Qt WebEngine apps such as Anki, only text elements holding a single word do (see "Text without the text pattern").
+- Firefox mostly works through UI Automation (separate Reddit posts do, the Reddit feed's titles don't: see "OCR spike findings"); where it doesn't, and over images in any browser, the OCR fallback reads it.
+- Apps that draw their own text (some PDF readers, games, custom controls) won't work through UI Automation; in Qt WebEngine apps such as Anki, only text elements holding a single word do (see "Text without the text pattern"). The OCR fallback reads the rest.
 - The first lookup in a Chromium app (Chrome, Edge, Electron, our own windows) takes a few retries, and up to about 2 s on a large page.
 
 ### Testing
 
-- **Automated:** `ChordDetector`, popup placement and the word rules (unit tests); in `tests/commands.rs`, the popup's commands, the settings validation, the popup capability file and `look_up_word`.
+- **Automated:** `ChordDetector`, popup placement and the word rules, U+FFFC finding no word (unit tests); for the OCR fallback, picking the word under the pointer from recorded OCR lines and boxes and the line's script choosing the engines (unit tests over recorded readings, such as a Russian line read by both engines); in `tests/commands.rs`, the popup's commands, the settings validation, the popup capability file and `look_up_word`.
 - **Manual checklist:** Edge or Chrome, an Electron app, Notepad, Word, Windows Terminal, our main window (a scripts-on and a scripts-off dictionary), the lookup window, the popup itself, and typing with AltGr on a Ukrainian or Polish layout (no popup).
 
 ## Build order
@@ -86,3 +111,9 @@ The spike (#78) settled the two risky assumptions; the sections above already re
 3. **Hover worker:** UI Automation, the word rules, retries and timeouts.
 4. **Popup:** the window, placement, content, back history, dismissal, "Open in main window".
 5. **Our own windows:** no separate path (UI Automation reaches them); check the main window (a scripts-on and a scripts-off dictionary), the lookup window and the chord over the popup's own text, which replaces its article with a back step.
+
+### OCR fallback build order
+
+1. **Spike** (throwaway, done; see "OCR spike findings"): the time per OCR pass and for all installed languages on the band; accuracy on Anki's longer text (English and Russian, against the element's text), the Reddit feed in Firefox (and why UI Automation fails there), text in an image on a web page, and small (about 12 px) text with and without a 2× upscale; the band size that reliably holds the line; whether Windows offers Ukrainian OCR (from Microsoft's docs); that `WDA_EXCLUDEFROMCAPTURE` keeps the popup out of a GDI capture. Its findings are written into this spec before step 2.
+2. **OCR reading in the worker:** the capture band, one pass per language, the line's script choosing the engines, then the headword match, the check against Qt's text, once per resting position, the popup excluded from captures.
+3. **Setting and languages line:** the checkbox, `hoverLookup.ocr`, and the installed-languages line with its hint.

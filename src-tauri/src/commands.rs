@@ -306,6 +306,14 @@ pub async fn settings(
     Ok(SettingsInfo::new(lock_settings(&settings).get(), statuses))
 }
 
+/// The installed OCR languages among the user's, by their display names, as
+/// the hover section's "Text recognition" line lists them. Empty off
+/// Windows.
+#[tauri::command]
+pub async fn ocr_languages() -> Vec<String> {
+    crate::hover::ocr_languages()
+}
+
 /// Replaces the groups given (Interface, Hotkeys, hover lookup), saves the
 /// settings, applies them (the tray icon appears or goes, the hotkey or the
 /// hover chord is caught anew) and returns them. Rejects an invalid
@@ -322,7 +330,9 @@ pub async fn update_settings<R: Runtime>(
     hover_lookup: Option<HoverLookupSettings>,
 ) -> Result<SettingsInfo, String> {
     let hotkey_changed = hotkey.is_some();
-    let hover_changed = hover_lookup.is_some();
+    // Sent again unchanged, the chord is caught anew (as after a failure);
+    // only an OCR switch leaves it be, since the worker reads that as it goes.
+    let mut hover_changed = false;
     let updated = lock_settings(&settings)
         .update(|s| {
             if let Some(interface) = interface {
@@ -332,6 +342,7 @@ pub async fn update_settings<R: Runtime>(
                 s.hotkey = hotkey;
             }
             if let Some(hover) = hover_lookup {
+                hover_changed = hover.needs_apply(&s.hover_lookup);
                 s.hover_lookup = hover;
             }
         })

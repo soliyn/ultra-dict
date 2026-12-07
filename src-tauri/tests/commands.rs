@@ -471,7 +471,7 @@ fn default_settings() -> Value {
         "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
         "pressTwice": true,
     });
-    let hover = json!({ "enabled": false, "chord": "ctrlAlt" });
+    let hover = json!({ "enabled": false, "chord": "ctrlAlt", "ocr": true });
     json!({
         "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
         "hotkey": hotkey,
@@ -749,7 +749,7 @@ fn ctrl_c_pressed_once_is_rejected_since_it_would_take_copy_away() {
 #[test]
 fn hover_lookup_is_saved_caught_and_reported() {
     let app = TestApp::new();
-    let hover = json!({ "enabled": true, "chord": "ctrlShift" });
+    let hover = json!({ "enabled": true, "chord": "ctrlShift", "ocr": true });
     let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
     assert_eq!(updated["hoverLookup"], hover);
     assert_eq!(updated["hoverStatus"], status("active"));
@@ -759,6 +759,48 @@ fn hover_lookup_is_saved_caught_and_reported() {
     let settings = app.invoke("settings", json!({})).unwrap();
     assert_eq!(settings["hoverLookup"], hover);
     assert_eq!(settings["hoverStatus"], status("active"), "caught again at start");
+}
+
+#[test]
+fn ocr_is_on_by_default_and_turned_off_and_on_without_catching_the_chord_anew() {
+    let catch_count = Arc::new(Mutex::new(0));
+    let catches = catch_count.clone();
+    let app = TestApp::with_hover(move |_| {
+        *catches.lock().unwrap() += 1;
+        Ok(Watcher::new(()))
+    });
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["ocr"], true);
+    let on = json!({ "enabled": true, "chord": "ctrlShift", "ocr": true });
+    app.invoke("update_settings", json!({ "hoverLookup": on })).unwrap();
+    let caught = *catch_count.lock().unwrap();
+
+    let no_ocr = json!({ "enabled": true, "chord": "ctrlShift", "ocr": false });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": no_ocr })).unwrap();
+    assert_eq!(updated["hoverLookup"], no_ocr);
+    assert_eq!(updated["hoverStatus"], status("active"));
+    assert_eq!(*catch_count.lock().unwrap(), caught, "the worker keeps running: OCR is read as it goes");
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"], no_ocr);
+    app.invoke("update_settings", json!({ "hoverLookup": on })).unwrap();
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"], on);
+}
+
+#[test]
+fn the_installed_ocr_languages_are_listed_by_name_for_the_main_window_only() {
+    let app = TestApp::with_app_capabilities();
+    let languages = app.invoke("ocr_languages", json!({})).unwrap();
+    let names = languages.as_array().expect("a list");
+    assert!(names.iter().all(|n| n.as_str().is_some_and(|n| !n.trim().is_empty())), "{languages}");
+    if !cfg!(windows) {
+        assert!(names.is_empty(), "no text recognition off Windows");
+    }
+
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+    let denied = invoke_in(&lookup, "ocr_languages", json!({})).expect_err("not for the lookup window");
+    assert!(denied.to_string().contains("not allowed"), "{denied}");
 }
 
 #[test]
@@ -774,13 +816,13 @@ fn every_chord_can_be_chosen_and_others_are_rejected() {
         app.invoke("update_settings", json!({ "hoverLookup": hover })).expect_err("unknown chord");
     }
     let settings = app.invoke("settings", json!({})).unwrap();
-    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlWin" }));
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlWin", "ocr": true }));
 }
 
 #[test]
 fn a_hover_chord_that_cant_be_caught_is_saved_and_reported_with_the_reason() {
     let app = TestApp::with_hover(|_| Err(HotkeyError::Failed("UI Automation is unavailable.".into())));
-    let hover = json!({ "enabled": true, "chord": "ctrlAlt" });
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
     let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
     assert_eq!(updated["hoverLookup"], hover);
     let failed = if cfg!(windows) {
@@ -830,17 +872,17 @@ fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
 }
 
 #[test]
-fn a_hand_edited_hover_chord_falls_back_to_the_default_alone() {
+fn a_hand_edited_hover_chord_and_ocr_fall_back_to_their_defaults_alone() {
     let dir = tempfile::tempdir().unwrap();
     let file = json!({
         "hotkey": { "pressTwice": false, "shortcut": { "ctrl": true, "alt": true, "key": "KeyD" } },
-        "hoverLookup": { "enabled": true, "chord": "ctrlAltShift" },
+        "hoverLookup": { "enabled": true, "chord": "ctrlAltShift", "ocr": "yes" },
         "hoverPopup": { "size": { "width": 700, "height": 500 } },
     });
     std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
     let app = TestApp::in_dir(dir);
     let settings = app.invoke("settings", json!({})).unwrap();
-    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlAlt" }));
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true }));
     assert_eq!(settings["hotkey"], ctrl_alt_d(), "the rest of the file is kept");
 }
 

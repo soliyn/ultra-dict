@@ -4,11 +4,12 @@
 // when clicked (Esc cancels); "Press twice" chooses between a double press
 // (Ctrl+C, Ctrl+C) and a single chord (Ctrl+Alt+D); Ctrl+C itself is refused
 // once, as it would swallow copy everywhere. Below it, hover lookup
-// (docs/spec-v2.md, "Hover lookup"). Changes apply at once. A shortcut or
+// (docs/spec-v2.md, "Hover lookup"), with its OCR fallback and the languages
+// that reads ("OCR fallback"). Changes apply at once. A shortcut or
 // chord the system refuses stays saved, with the reason shown inline.
 
-import { KeyboardEvent, useState } from "react";
-import { HOVER_CHORDS } from "./api";
+import { KeyboardEvent, useEffect, useState } from "react";
+import { HOVER_CHORDS, ocrLanguages } from "./api";
 import type { HotkeySettings, HoverChord, HoverLookupSettings, Shortcut } from "./api";
 import { NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
@@ -155,16 +156,33 @@ export function HotkeysPage({ appSettings }: { appSettings: AppSettingsState }) 
 /**
  * "Look up word under pointer" (docs/spec-v2.md, "Hover lookup"): on or off
  * (as the tray menu's checkbox), and the modifier chord, chosen from a list
- * since a modifier-only chord can't be recorded like a shortcut.
+ * since a modifier-only chord can't be recorded like a shortcut; and the OCR
+ * fallback, with the installed OCR languages it reads and how to add one.
  */
 function HoverSection({ appSettings }: { appSettings: AppSettingsState }) {
   const { settings, busy, update } = appSettings;
+  // Listed once per visit to the page: a language added meanwhile shows next time.
+  const [languages, setLanguages] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    ocrLanguages().then(
+      (names) => live && setLanguages(names),
+      () => live && setLanguages([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   if (settings === null) return null;
   const { hoverLookup: hover, defaultHoverLookup, hoverStatus: status } = settings;
   const unsupported = status.state === "unsupported";
   const off = unsupported || !hover.enabled;
   const set = (change: Partial<HoverLookupSettings>) => void update({ hoverLookup: { ...hover, ...change } });
-  const isDefault = hover.enabled === defaultHoverLookup.enabled && hover.chord === defaultHoverLookup.chord;
+  const isDefault =
+    hover.enabled === defaultHoverLookup.enabled &&
+    hover.chord === defaultHoverLookup.chord &&
+    hover.ocr === defaultHoverLookup.ocr;
 
   return (
     <fieldset className="settings-fieldset" disabled={unsupported}>
@@ -194,6 +212,23 @@ function HoverSection({ appSettings }: { appSettings: AppSettingsState }) {
           ))}
         </select>
       </label>
+      <label className="checkbox-label settings-dependent" title={strings.ocrHint}>
+        <input
+          type="checkbox"
+          checked={hover.ocr}
+          disabled={busy || off}
+          onChange={(e) => set({ ocr: e.target.checked })}
+        />
+        {strings.ocr}
+      </label>
+      {!unsupported && languages !== null && (
+        <>
+          <p className="settings-dependent settings-hint">
+            {languages.length > 0 ? strings.ocrLanguages(languages) : strings.ocrNoLanguages}
+          </p>
+          <p className="settings-dependent settings-hint">{strings.ocrAddLanguage}</p>
+        </>
+      )}
       {status.state === "failed" && (
         <p className="notice settings-dependent" role="alert">
           {strings.hoverFailed(status.reason)}
