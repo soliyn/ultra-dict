@@ -33,6 +33,7 @@
 		"allow-remove-dictionary",
 		"allow-settings",
 		"allow-update-settings",
+		"allow-ocr-languages",
 		"allow-exit"
 	]
 }

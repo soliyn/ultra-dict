@@ -220,6 +220,12 @@ export const strings = {
     "mouse",
     "chord",
     "ctrl+alt",
+    "ocr",
+    "text recognition",
+    "recognise text in apps that don't expose it",
+    "recognize",
+    "optical character recognition",
+    "language",
   ],
   clipboardSection: "Clipboard hotkey",
   hoverSection: "Look up word under pointer",
@@ -240,6 +246,13 @@ export const strings = {
   chordLabel: "Chord",
   chordNames: { ctrlAlt: "Ctrl+Alt", ctrlShift: "Ctrl+Shift", altShift: "Alt+Shift", ctrlWin: "Ctrl+Win" },
   hoverFailed: (reason: string) => `Hover lookup doesn't work: ${reason} It stays saved.`,
+  ocr: "Recognise text in apps that don't expose it (OCR)",
+  ocrHint: "Where an app gives no text under the pointer, read the screen around it with Windows' text recognition.",
+  /** The installed OCR languages, as "Text recognition: English, Russian". */
+  ocrLanguages: (names: string[]) => `Text recognition: ${names.join(", ")}`,
+  ocrNoLanguages: "Text recognition: no language installed, so none is read.",
+  ocrAddLanguage:
+    "To add a language: Windows Settings > Time & Language > Language > the language's options > Optical character recognition.",
   resetHover: "Reset to default",
   /** "Ctrl+C", or "Ctrl+C, Ctrl+C" for a double press. */
   pressedTwice: (chord: string) => `${chord}, ${chord}`,

@@ -370,6 +370,8 @@ export const HOVER_CHORDS: HoverChord[] = ["ctrlAlt", "ctrlShift", "altShift", "
 export interface HoverLookupSettings {
   enabled: boolean;
   chord: HoverChord;
+  /** "Recognise text in apps that don't expose it (OCR)": on by default. */
+  ocr: boolean;
 }
 
 export interface AppSettings {
@@ -380,7 +382,7 @@ export interface AppSettings {
   defaultHotkey: HotkeySettings;
   hoverLookup: HoverLookupSettings;
   hoverStatus: HotkeyStatus;
-  /** What the hover section's "Reset to default" restores (off, Ctrl+Alt). */
+  /** What the hover section's "Reset to default" restores (off, Ctrl+Alt, OCR on). */
   defaultHoverLookup: HoverLookupSettings;
 }
 
@@ -400,6 +402,14 @@ export function updateSettings(change: {
   hoverLookup?: HoverLookupSettings;
 }): Promise<AppSettings> {
   return invoke("update_settings", change);
+}
+
+/**
+ * The installed OCR languages among the user's, by their display names
+ * ("English", "Russian"), in the user's order. Empty off Windows.
+ */
+export function ocrLanguages(): Promise<string[]> {
+  return invoke("ocr_languages");
 }
 
 /** Calls `handler` when the settings were changed from the tray. */

@@ -49,6 +49,8 @@ pub use word::{named_reading, reading, word_at};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::library::HoverArticle;
+#[cfg(windows)]
+use crate::{SharedSettings, lock_settings};
 use crate::{SharedLibrary, lock_library};
 
 #[cfg(windows)]
@@ -91,11 +93,25 @@ fn find<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<Option<HoverArticl
 }
 
 /// Whether the hover lookup reads the screen where UI Automation finds no
-/// word (docs/spec-v2.md, "OCR fallback"). Always, until the
-/// `hoverLookup.ocr` setting exists.
+/// word (docs/spec-v2.md, "OCR fallback"): the saved `hoverLookup.ocr`,
+/// read each time, so turning it off or on needs no apply.
 #[cfg(windows)]
-fn ocr_enabled<R: Runtime>(_app: &AppHandle<R>) -> bool {
-    true
+fn ocr_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
+    lock_settings(&app.state::<SharedSettings>()).get().hover_lookup.ocr
+}
+
+/// The display names of the installed OCR languages among the user's
+/// Windows languages, in the user's order: the languages the OCR fallback
+/// reads. Empty off Windows.
+pub fn ocr_languages() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        recognise::languages()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
 }
 
 /// Shows `found` in the popup beside the word at `rect`.

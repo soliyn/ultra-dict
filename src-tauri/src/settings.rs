@@ -104,12 +104,30 @@ pub struct Modifiers {
 }
 
 /// Settings > Hotkeys, "Look up word under pointer".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoverLookupSettings {
     /// Off by default: reading other apps' text isn't switched on silently.
     pub enabled: bool,
     pub chord: HoverChord,
+    /// "Recognise text in apps that don't expose it (OCR)": the OCR
+    /// fallback (docs/spec-v2.md, "OCR fallback"). Read by the hover worker
+    /// as it goes, so it needs no apply.
+    pub ocr: bool,
+}
+
+impl Default for HoverLookupSettings {
+    fn default() -> Self {
+        Self { enabled: false, chord: HoverChord::default(), ocr: true }
+    }
+}
+
+impl HoverLookupSettings {
+    /// Whether `other` differs from these settings in what catching the
+    /// chord depends on (everything but `ocr`).
+    pub fn catches_differently(&self, other: &Self) -> bool {
+        Self { ocr: other.ocr, ..*self } != *other
+    }
 }
 
 /// The modifier chord held over a word to look it up. Alt means left Alt.
@@ -295,12 +313,15 @@ impl std::error::Error for SettingsError {}
 fn read(path: &Path) -> Option<Settings> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    // A chord this version doesn't know falls back to the default alone,
-    // rather than failing the whole file.
-    if let Some(hover) = value.get_mut("hoverLookup").and_then(|v| v.as_object_mut())
-        && !hover.get("chord").and_then(|c| c.as_str()).is_some_and(|c| HoverChord::NAMES.contains(&c))
-    {
-        hover.remove("chord");
+    // A chord this version doesn't know, or an OCR switch that isn't one,
+    // falls back to the default alone, rather than failing the whole file.
+    if let Some(hover) = value.get_mut("hoverLookup").and_then(|v| v.as_object_mut()) {
+        if !hover.get("chord").and_then(|c| c.as_str()).is_some_and(|c| HoverChord::NAMES.contains(&c)) {
+            hover.remove("chord");
+        }
+        if hover.get("ocr").is_some_and(|o| !o.is_boolean()) {
+            hover.remove("ocr");
+        }
     }
     serde_json::from_value(value).ok()
 }

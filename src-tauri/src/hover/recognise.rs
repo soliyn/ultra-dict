@@ -45,32 +45,15 @@ impl Recogniser {
     /// An engine for each of the user's Windows languages that has an OCR
     /// pack installed, in the user's order. The error is readable.
     pub fn new() -> Result<Self, String> {
-        let failed = |e: Error| format!("text recognition can't be started: {}", e.message());
-        let mut engines = Vec::new();
-        let mut tags: Vec<String> = Vec::new();
-        for tag in GlobalizationPreferences::Languages().map_err(failed)? {
-            let Ok(language) = Language::CreateLanguage(&tag) else {
-                continue;
-            };
-            if !OcrEngine::IsLanguageSupported(&language).unwrap_or(false) {
-                continue;
-            }
-            let Ok(engine) = OcrEngine::TryCreateFromLanguage(&language) else {
-                continue;
-            };
-            // Two of the user's languages may come down to one engine.
-            let engine_tag = engine
-                .RecognizerLanguage()
-                .and_then(|l| l.LanguageTag())
-                .map_or_else(|_| tag.to_string(), |t| t.to_string());
-            if tags.contains(&engine_tag) {
-                continue;
-            }
-            let script = language.Script().map(|s| s.to_string()).unwrap_or_default();
-            tracing::debug!("text recognition in {engine_tag} ({script})");
-            tags.push(engine_tag);
-            engines.push(Engine { engine, script });
-        }
+        let engines = engines()
+            .map_err(|e| format!("text recognition can't be started: {}", e.message()))?
+            .into_iter()
+            .map(|(engine, language)| {
+                let script = language.Script().map(|s| s.to_string()).unwrap_or_default();
+                tracing::debug!("text recognition in {} ({script})", tag_of(&engine, &language));
+                Engine { engine, script }
+            })
+            .collect();
         Ok(Self { engines })
     }
 
@@ -113,6 +96,72 @@ impl Recogniser {
             })
             .collect()
     }
+}
+
+/// The display names (in Windows' display language) of the languages a
+/// [`Recogniser`] would read, in the user's order; empty if none can be
+/// listed. A language is named without its region ("English", not "English
+/// (United States)") unless two engines would then share a name.
+pub fn languages() -> Vec<String> {
+    let engines = engines().inspect_err(|e| tracing::warn!("the OCR languages can't be listed: {e}"));
+    let names: Vec<(String, String)> = engines
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(engine, language)| {
+            let full = engine.RecognizerLanguage().unwrap_or(language);
+            let name = full.DisplayName().ok()?.to_string();
+            let tag = full.LanguageTag().map(|t| t.to_string()).unwrap_or_default();
+            let primary = tag.split('-').next().unwrap_or_default();
+            let short = Language::CreateLanguage(&primary.into())
+                .and_then(|l| l.DisplayName())
+                .map_or_else(|_| name.clone(), |n| n.to_string());
+            (!name.trim().is_empty()).then_some((short, name))
+        })
+        .collect();
+    names
+        .iter()
+        .map(|(short, full)| {
+            let shared = names.iter().filter(|(other, _)| other == short).count() > 1;
+            if shared || short.trim().is_empty() { full.clone() } else { short.clone() }
+        })
+        .collect()
+}
+
+/// An OCR engine, with the user's language it was made for, for each of the
+/// user's Windows languages that has an OCR pack installed, in the user's
+/// order, one per engine language.
+fn engines() -> windows::core::Result<Vec<(OcrEngine, Language)>> {
+    let mut engines = Vec::new();
+    let mut tags: Vec<String> = Vec::new();
+    for tag in GlobalizationPreferences::Languages()? {
+        let Ok(language) = Language::CreateLanguage(&tag) else {
+            continue;
+        };
+        if !OcrEngine::IsLanguageSupported(&language).unwrap_or(false) {
+            continue;
+        }
+        let Ok(engine) = OcrEngine::TryCreateFromLanguage(&language) else {
+            continue;
+        };
+        // Two of the user's languages may come down to one engine.
+        let engine_tag = tag_of(&engine, &language);
+        if tags.contains(&engine_tag) {
+            continue;
+        }
+        tags.push(engine_tag);
+        engines.push((engine, language));
+    }
+    Ok(engines)
+}
+
+/// The language tag of `engine`'s language, else of `language`, made for it.
+fn tag_of(engine: &OcrEngine, language: &Language) -> String {
+    engine
+        .RecognizerLanguage()
+        .and_then(|l| l.LanguageTag())
+        .or_else(|_| language.LanguageTag())
+        .map(|t| t.to_string())
+        .unwrap_or_default()
 }
 
 /// The lines and words of `result`, their boxes moved from the band's
