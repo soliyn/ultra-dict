@@ -22,7 +22,7 @@ Package manager is **bun** (Tauri's `beforeDevCommand`/`beforeBuildCommand` call
 - `tools/isolation-check/`: the script-isolation check against the running app (see its README). Rerun it after upgrading Tauri, wry or WebView2, or changing how article frames are built.
 - `bun run tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`: regenerate the app icons from their SVG source (then delete the `android/` and `ios/` sets it also writes).
 
-CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. On Windows, macOS and Linux it runs `bun run build`, then `cargo clippy -D warnings` and `cargo test` in `src-tauri/`, `crates/speex/`, `crates/dsl/` and `crates/lsa/`. On Linux it also runs `bun run notices --check` and `make-fixtures --check`. It doesn't run the frontend tests, and there is no JS linter yet.
+CI (`.github/workflows/ci.yml`) is disabled for now, by the owner's choice, so nothing checks a change on macOS or Linux: run the checks below locally before calling work done, and say in a PR that the other platforms are unchecked. When enabled, it runs on pushes to `main` and on pull requests. On Windows, macOS and Linux it runs `bun run build`, then `cargo clippy -D warnings` and `cargo test` in `src-tauri/`, `crates/speex/`, `crates/dsl/` and `crates/lsa/`. On Linux it also runs `bun run notices --check` and `make-fixtures --check`. It doesn't run the frontend tests, and there is no JS linter yet.
 
 ## Architecture
 
