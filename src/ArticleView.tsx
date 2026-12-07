@@ -37,8 +37,7 @@ type Loaded = { headword: string } & ({ article: api.Article } | { error: string
 export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryList, noArticle }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [settingError, setSettingError] = useState<string | null>(null);
-  // A pronunciation that couldn't play, until dismissed or the next one.
-  const [soundError, setSoundError] = useState<string | null>(null);
+  const { onLink, soundError, setSoundError } = useFrameLinks(onOpenEntry);
 
   useEffect(() => {
     let current = true; // responses for an older headword are dropped
@@ -66,27 +65,6 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryL
     if (!ids.delete(id)) ids.add(id);
     setCollapsedIds(ids);
   };
-
-  // A sound or entry link clicked in a frame. Anchors within the article
-  // (`entry://#name`) never get here: the frames scroll to them.
-  const latestOnOpenEntry = useLatest(onOpenEntry);
-  const onLink = useCallback(
-    (dictionaryId: number, href: string) => {
-      const link = entryLink(href);
-      if (link !== null) {
-        if ("word" in link) latestOnOpenEntry.current(link.word);
-        return;
-      }
-      const path = soundPath(href);
-      if (path === null) return;
-      setSoundError(null);
-      void playSound(dictionaryId, path).then((outcome) => {
-        if (outcome === "notFound") setSoundError(strings.soundNotFound(path));
-        else if (outcome === "unsupported") setSoundError(strings.soundUnsupported(path));
-      });
-    },
-    [latestOnOpenEntry],
-  );
 
   // The setting only changes how sections render, so update them in place
   // rather than refetching the article.
@@ -287,15 +265,50 @@ export function ArticleView({ headword, libraryVersion, onOpenEntry, dictionaryL
           <DictionaryList sections={sections} icons={dictionaryList.icons} active={active} onChoose={jump} />,
           dictionaryList.target,
         )}
-      {soundError !== null && (
-        <div className="notice sound-notice" role="alert">
-          <span>{soundError}</span>
-          <button className="notice-dismiss" onClick={() => setSoundError(null)} aria-label={strings.dismiss}>
-            ×
-          </button>
-        </div>
-      )}
+      <SoundNotice error={soundError} onDismiss={() => setSoundError(null)} />
     </article>
+  );
+}
+
+/**
+ * Handles the sound and entry links clicked in frames: an entry link calls
+ * `onOpenEntry` with its word, a sound plays (`soundError` says why one
+ * couldn't, until dismissed or the next one). Anchors within an article
+ * (`entry://#name`) never get here: the frames scroll to them.
+ */
+export function useFrameLinks(onOpenEntry: (word: string) => void) {
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const latestOnOpenEntry = useLatest(onOpenEntry);
+  const onLink = useCallback(
+    (dictionaryId: number, href: string) => {
+      const link = entryLink(href);
+      if (link !== null) {
+        if ("word" in link) latestOnOpenEntry.current(link.word);
+        return;
+      }
+      const path = soundPath(href);
+      if (path === null) return;
+      setSoundError(null);
+      void playSound(dictionaryId, path).then((outcome) => {
+        if (outcome === "notFound") setSoundError(strings.soundNotFound(path));
+        else if (outcome === "unsupported") setSoundError(strings.soundUnsupported(path));
+      });
+    },
+    [latestOnOpenEntry],
+  );
+  return { onLink, soundError, setSoundError };
+}
+
+/** A pronunciation that couldn't play, if any, with its dismiss button. */
+export function SoundNotice({ error, onDismiss }: { error: string | null; onDismiss: () => void }) {
+  if (error === null) return null;
+  return (
+    <div className="notice sound-notice" role="alert">
+      <span>{error}</span>
+      <button className="notice-dismiss" onClick={onDismiss} aria-label={strings.dismiss}>
+        ×
+      </button>
+    </div>
   );
 }
 
@@ -520,7 +533,7 @@ interface FrameProps {
  * Toggling renders the other component, so the frame is recreated: a
  * sandbox change only applies to a new document anyway.
  */
-function EntryFrame({ title, dictionaryId, entries, allowScripts, onLink }: FrameProps) {
+export function EntryFrame({ title, dictionaryId, entries, allowScripts, onLink }: FrameProps) {
   const srcDoc = useMemo(
     () => frameDocument(dictionaryId, entries, allowScripts),
     [dictionaryId, entries, allowScripts],

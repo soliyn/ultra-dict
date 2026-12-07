@@ -1,5 +1,6 @@
 //! The app's preferences, kept in `settings.json` in the app data folder
-//! (docs/spec-v1.md, "Clipboard hotkey, lookup window and tray").
+//! (docs/spec-v1.md, "Clipboard hotkey, lookup window and tray", and
+//! docs/spec-v2.md, "Hover lookup", "Settings and tray").
 //!
 //! They are not in the library database, so `ULTRA_DICT_LIBRARY` doesn't
 //! touch them. A missing or malformed file gives the defaults (a malformed
@@ -20,6 +21,8 @@ pub struct Settings {
     pub interface: InterfaceSettings,
     pub hotkey: HotkeySettings,
     pub lookup_window: LookupWindowPlacement,
+    pub hover_lookup: HoverLookupSettings,
+    pub hover_popup: HoverPopupSettings,
     /// Whether the one-time "still running in the system tray" notice was shown.
     pub tray_notice_shown: bool,
 }
@@ -98,6 +101,71 @@ pub struct Modifiers {
     pub shift: bool,
     /// The Windows key.
     pub win: bool,
+}
+
+/// Settings > Hotkeys, "Look up word under pointer".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HoverLookupSettings {
+    /// Off by default: reading other apps' text isn't switched on silently.
+    pub enabled: bool,
+    pub chord: HoverChord,
+    /// "Recognise text in apps that don't expose it (OCR)": the OCR
+    /// fallback (docs/spec-v2.md, "OCR fallback"). Read by the hover worker
+    /// as it goes, so it needs no apply.
+    pub ocr: bool,
+}
+
+impl Default for HoverLookupSettings {
+    fn default() -> Self {
+        Self { enabled: false, chord: HoverChord::default(), ocr: true }
+    }
+}
+
+impl HoverLookupSettings {
+    /// Whether replacing `old` with these settings needs the chord caught
+    /// anew: always, unless only `ocr` changed, which the worker reads as it
+    /// goes.
+    pub fn needs_apply(&self, old: &Self) -> bool {
+        let only_ocr = self.ocr != old.ocr && Self { ocr: old.ocr, ..*self } == *old;
+        !only_ocr
+    }
+}
+
+/// The modifier chord held over a word to look it up. Alt means left Alt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoverChord {
+    #[default]
+    CtrlAlt,
+    CtrlShift,
+    AltShift,
+    CtrlWin,
+}
+
+impl HoverChord {
+    /// The names `settings.json` gives the chords.
+    const NAMES: [&str; 4] = ["ctrlAlt", "ctrlShift", "altShift", "ctrlWin"];
+
+    /// Exactly the modifiers it needs.
+    pub fn modifiers(self) -> Modifiers {
+        let none = Modifiers::default();
+        match self {
+            Self::CtrlAlt => Modifiers { ctrl: true, alt: true, ..none },
+            Self::CtrlShift => Modifiers { ctrl: true, shift: true, ..none },
+            Self::AltShift => Modifiers { alt: true, shift: true, ..none },
+            Self::CtrlWin => Modifiers { ctrl: true, win: true, ..none },
+        }
+    }
+}
+
+/// The hover popup's last size, in logical pixels (so it looks the same at
+/// every monitor scale); absent until resized.
+/// Its position always follows the word, so it isn't kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HoverPopupSettings {
+    pub size: Option<Size>,
 }
 
 /// The lookup window's last size and position, in physical pixels. Each is
@@ -246,7 +314,18 @@ impl std::error::Error for SettingsError {}
 
 fn read(path: &Path) -> Option<Settings> {
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    let mut value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // A chord this version doesn't know, or an OCR switch that isn't one,
+    // falls back to the default alone, rather than failing the whole file.
+    if let Some(hover) = value.get_mut("hoverLookup").and_then(|v| v.as_object_mut()) {
+        if !hover.get("chord").and_then(|c| c.as_str()).is_some_and(|c| HoverChord::NAMES.contains(&c)) {
+            hover.remove("chord");
+        }
+        if hover.get("ocr").is_some_and(|o| !o.is_boolean()) {
+            hover.remove("ocr");
+        }
+    }
+    serde_json::from_value(value).ok()
 }
 
 /// Writes `settings` to a temporary file beside `path`, then renames it over
@@ -284,5 +363,17 @@ mod tests {
         assert!(with(true, false, true).closes_to_tray());
         assert!(!with(true, true, false).closes_to_tray());
         assert!(!with(false, true, true).closes_to_tray());
+    }
+
+    #[test]
+    fn the_chord_names_are_the_saved_ones() {
+        for (name, chord) in HoverChord::NAMES.iter().zip([
+            HoverChord::CtrlAlt,
+            HoverChord::CtrlShift,
+            HoverChord::AltShift,
+            HoverChord::CtrlWin,
+        ]) {
+            assert_eq!(serde_json::to_value(chord).unwrap(), *name);
+        }
     }
 }

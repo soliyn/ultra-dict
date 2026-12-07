@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod format;
 pub mod hotkey;
+pub mod hover;
 pub mod library;
 pub mod logging;
 pub mod lookup;
@@ -15,9 +16,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
-use crate::hotkey::{ActiveHotkey, HotkeyStatus};
+use crate::hotkey::{Active, ActiveHotkey, ActiveHover, HotkeyStatus, Switch};
 use crate::library::{Library, LibraryError};
-use crate::settings::SettingsStore;
+use crate::settings::{Settings, SettingsStore};
 
 /// The library as Tauri state, shared by the commands and the `dict` scheme.
 pub type SharedLibrary = Mutex<Library>;
@@ -61,7 +62,13 @@ pub fn run() {
     // Registered first, so a second copy of the app exits before anything
     // else starts: it shows the running copy's main window instead.
     let builder = Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
+        // No raw input. By default tao registers the keyboard for raw input
+        // while one of our windows has focus, and then our own low-level
+        // keyboard hook misses (at least injected) keys while our window is
+        // in front, so the hover chord never fired over our own windows.
+        // Nothing here uses device events.
+        .device_event_filter(tauri::DeviceEventFilter::Always);
     let builder = protocol::register(with_commands(builder))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -84,9 +91,12 @@ pub fn run() {
                         }
                     }
                 }
-                // The lookup window goes with the main window: the app quits
-                // when it closes.
-                WindowEvent::Destroyed => lookup::close(window.app_handle()),
+                // The lookup window and the hover popup go with the main
+                // window: the app quits when it closes.
+                WindowEvent::Destroyed => {
+                    lookup::close(window.app_handle());
+                    hover::popup::close(window.app_handle());
+                }
                 _ => {}
             }
         })
@@ -130,6 +140,9 @@ pub fn run() {
             // else can be waiting for the hotkey yet.
             app.manage(ActiveHotkey::system(app.handle()));
             apply_hotkey(app.handle());
+            // Likewise the hover chord.
+            app.manage(ActiveHover::system(app.handle()));
+            apply_hover(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -150,11 +163,28 @@ pub fn run() {
 /// runs: a global shortcut is registered on the main thread, and the tray
 /// menu changed there, so the call waits for it.
 pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
-    app.state::<ActiveHotkey>().apply(|| {
-        let hotkey = lock_settings(&app.state::<SharedSettings>()).get().hotkey.clone();
+    apply_switch(app, |s| &s.hotkey, tray::set_hotkey_checked)
+}
+
+/// Catches the saved hover chord (the app's [`ActiveHover`] lets go of the
+/// old one) and ticks the tray menu's "Look up word under pointer" to
+/// match. Called as [`apply_hotkey`] is.
+pub(crate) fn apply_hover<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
+    apply_switch(app, |s| &s.hover_lookup, tray::set_hover_checked)
+}
+
+/// Applies the saved settings `group` through the app's `Active<S>`, and
+/// ticks the tray checkbox `set_checked` ticks to match.
+fn apply_switch<R: Runtime, S: Switch + Clone + 'static>(
+    app: &AppHandle<R>,
+    group: fn(&Settings) -> &S,
+    set_checked: fn(&AppHandle<R>, bool),
+) -> HotkeyStatus {
+    app.state::<Active<S>>().apply(|| {
+        let saved = group(lock_settings(&app.state::<SharedSettings>()).get()).clone();
         // In the apply's turn, so racing applies tick it in order too.
-        tray::set_hotkey_checked(app, hotkey.enabled);
-        hotkey
+        set_checked(app, saved.enabled());
+        saved
     })
 }
 
@@ -174,7 +204,7 @@ pub fn start_indexer<R: Runtime>(app: &AppHandle<R>) -> Result<(), LibraryError>
 
 /// Registers every frontend-callable command. The app's state must include
 /// a [`SharedLibrary`], its indexer (see [`start_indexer`]), the
-/// [`SharedSettings`] and an [`ActiveHotkey`].
+/// [`SharedSettings`], an [`ActiveHotkey`] and an [`ActiveHover`].
 ///
 /// Adding a command: write it in [`commands`] and list it here.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -202,8 +232,13 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::remove_dictionary,
         commands::settings,
         commands::update_settings,
+        commands::ocr_languages,
         commands::exit,
         commands::lookup_ready,
         commands::open_in_main_window,
+        commands::popup_ready,
+        commands::popup_present,
+        commands::popup_hide,
+        commands::hover_article,
     ])
 }

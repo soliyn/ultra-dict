@@ -4,9 +4,9 @@ v2 builds on the app [v1](spec-v1.md) delivered. That spec is closed: it stays t
 
 ## Scope
 
-**In v2:** hover lookup (below). v2 is open: new features join this list once their design is agreed.
+**In v2:** hover lookup (below), with its OCR fallback. v2 is open: new features join this list once their design is agreed.
 
-**Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); an OCR fallback for hover lookup (Windows' `Windows.Media.Ocr` on a capture around the pointer, for apps without UI Automation text); pinning the hover popup.
+**Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); pinning the hover popup.
 
 ## Hover lookup
 
@@ -15,7 +15,7 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 ### Trigger
 
 - **The chord** is modifiers only: Ctrl+Alt (default), Ctrl+Shift, Alt+Shift or Ctrl+Win. It counts only while exactly its modifiers are down; any other key cancels it until it is released, so Ctrl+Alt+Del, Ctrl+Alt+D (even as the clipboard hotkey) and other shortcuts never trigger a lookup.
-- **Left Alt only.** AltGr reaches Windows as Left Ctrl + Right Alt, so with Alt counted from either side, typing ł, є, € or @ on Ukrainian, Polish, German and many other layouts would fire it. The synthetic Left Ctrl AltGr sends (scan code `0x21D`) is ignored, and Alt means left Alt with right Alt up.
+- **Left Alt only.** AltGr reaches Windows as Left Ctrl + Right Alt, so with Alt counted from either side, typing ł, є, € or @ on Ukrainian, Polish, German and many other layouts would fire it. The synthetic Left Ctrl AltGr sends just before the Right Alt (`KBDLLHOOKSTRUCT.scanCode` is `0x21D` itself, without the extended flag) is ignored, and Alt means left Alt with right Alt up.
 - **Pressing** the chord looks up the word under the pointer at once. **While it is held**, the pointer resting (within 3 px for 300 ms) on a different word looks that one up. Releasing it stops looking; the popup stays.
 - It works in every app, Ultra Dict's own windows included (the popup too: see Popup).
 
@@ -26,22 +26,22 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 - **Which article:** only the first enabled, `ready` dictionary in list order that has the word, sound archives skipped. "Open in main window" shows every dictionary's.
 - **Nothing found** (no text under the pointer, or no exact match): nothing is shown, and an open popup stays as it is. A "not found" note would flash over every word that isn't a headword.
 - **History:** hover lookups are not recorded. "Open in main window" records its word as a lookup.
-- **Privacy:** text is never read from a UI Automation element marked `IsPassword` nor from an `<input type=password>` in our own windows. Found words are logged at `debug`/`trace` only.
+- **Privacy:** text is never read from a UI Automation element marked `IsPassword` (Chromium, WebView2 included, marks `<input type=password>` so). Found words are logged at `debug`/`trace` only.
 
 ### Reading the word under the pointer
 
-- **Other apps: UI Automation.** `ElementFromPoint`, then the element or nearest ancestor with `TextPattern`, `RangeFromPoint`, a range around it, and our word rules. `RangeFromPoint` returns the range *nearest* the point, so a word counts only if one of its bounding rectangles (`GetBoundingRectangles`) contains the point; otherwise whitespace and margins would show articles.
-- **Our own windows: the page answers.** UI Automation may not reach into our sandboxed article frames, so when the pointer is over one of our windows, Rust sends it a `hover-probe` event with the point. The page finds the element there (inside an article frame, asking the frame by the existing channels: directly for a scripts-off frame, by `postMessage` to the injected script otherwise), takes `caretPositionFromPoint`, and returns the text node's text, the caret offset and the rectangles; Rust applies the word rules. This works anywhere in our windows, the results list and Settings included; text inside `<input>` fields doesn't count.
-- **Chromium's first answer** may be slow or empty while it builds its accessibility tree for a newly detected UI Automation client. If a query finds nothing while the chord is still held and the pointer hasn't moved, it is retried every 250 ms for up to 1 s, silently.
+- **Every window, ours included: UI Automation.** `ElementFromPoint`, then the element or nearest ancestor with `TextPattern` (raw view walker), `RangeFromPoint`, and our word rules. `RangeFromPoint` returns a degenerate range at the point, so two clones with an endpoint moved 30 characters back and forward give the text around the point and the caret offset in it. That range is the range *nearest* the point, so a word counts only if one of the bounding rectangles (`GetBoundingRectangles`) of UI Automation's word range there contains the point, and so does one of the characters either side of the range at the point (when the app gives their rectangles); otherwise whitespace, margins and line ends would show articles, and so would a Chromium warm-up that answers with a range at the start of the text whose word range spans the whole element, point included. Our own windows need no special path: UI Automation reaches the main window, its results list and inputs, and article frames with scripts on and off, also from the hover worker inside our process. Text in `<input>` fields counts, as in other apps.
+- **Text without the text pattern.** Qt WebEngine (Anki's cards) exposes web text only as text elements carrying their whole text as the name, with no `TextPattern` anywhere, so nothing tells which character is under the point. When no element above the point has the pattern and the one at the point is a text element, it counts only if its rectangle contains the point and its name holds exactly one word by our rules (a headword, or a word set apart by formatting); anything longer is left to the OCR fallback, since a guess would show the wrong article.
+- **Chromium's first answers** are empty or wrong while it builds its accessibility tree for a newly detected UI Automation client: on a small page the first query finds no `TextPattern` and the second returns a word elsewhere on the page (the rectangle test rejects it), however close together they are; on a large page (300 KB) answers stay empty for about 2 s. So a query that finds nothing while the chord is still held and the pointer hasn't moved is retried at once, then every 100 ms for up to 3 s, silently. A query costs about 5 ms in Notepad and 10 ms in Chromium.
 
 ### Popup
 
-- **Window:** its own window (`popup`, with its own capability file), not the lookup window: no frame, no taskbar entry, always on top, shown without taking focus so the app being read keeps its caret and keyboard. A click inside it may take focus (WebView2 activates on clicks; the spike decides whether returning `MA_NOACTIVATE` can stop that without breaking links, sounds, selection and scrolling). The mouse wheel scrolls it without focus. Created on first use, then hidden and reused until the app quits; it closes with the app (tray Exit, File > Exit, the main window quitting).
+- **Window:** its own window (`popup`, with its own capability file), not the lookup window: no frame, no taskbar entry, always on top, and it never takes focus, so the app being read keeps its caret and keyboard even while the popup is clicked. That takes three things: `WS_EX_NOACTIVATE` on the window (Chromium's child window answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` only when its root window has that style; returning `MA_NOACTIVATE` from our own window does nothing, since the click never reaches it), the webview created unfocused (`focused(false)`; by default it focuses itself at creation and activates the window while still hidden), and every show with `SW_SHOWNOACTIVATE`. Links, sounds, text selection (drag and double-click, inside the frame too), scrolling and the mouse wheel all work without focus. Copying a selection works through the webview's context menu; Ctrl+C goes to the other app. Created on first use, then hidden and reused until the app quits; it closes with the app (tray Exit, File > Exit, the main window quitting).
 - **Placement:** 420×300 logical px the first time, then its remembered size (resizable by a corner grip, `hoverPopup.size`). Just below the word's rectangle, its left edge at the word's; above the word if there is no room below; always clamped to the work area of the word's monitor. The position always follows the word and is never saved. A pure, unit-tested function, like the lookup window's.
-- **Content:** a compact header (back, the headword, the dictionary's icon and name, "Open in main window", ×) over one frame with that dictionary's section, rendered as `ArticleView` renders a section, its "Allow scripts" honoured. Entry links open in the popup; sounds play. No see-also, other dictionaries or collapse controls.
+- **Content:** a compact header (back, the headword, the dictionary's icon and name, "Open in main window", ×) over one frame with that dictionary's section, rendered as `ArticleView` renders a section, its "Allow scripts" honoured. Entry links open in the popup, as the hover lookup finds a word (the first dictionary having it), except that a clicked link that finds nothing shows "No article for …", since the click is the user's action; sounds play. No see-also, other dictionaries or collapse controls.
 - **Its own history:** an entry link, or the chord held over a word in the popup, replaces its article in place and adds a back step (session only, not recorded, like the lookup window's).
 - **"Open in main window":** shows, unminimises and focuses the main window and opens the word in the active tab as a new history entry, recorded; hides the popup.
-- **Dismissal:** it hides on any key press other than the chord's modifiers (seen by the hook; the key still reaches the app, so the hook stays passive), a mouse click outside it, the pointer staying away from both the word and the popup for 1.5 s after the chord is released (entering the popup cancels that), or its ×. Once a click has given it focus, Esc and focus moving to another window hide it too. Like the lookup window, it blanks itself before hiding, so the next word never shows on the last one's article.
+- **Dismissal:** it hides on any key press other than the chord's modifiers (seen by the hook; the key still reaches the app, so the hook stays passive), a mouse click outside it, the pointer staying away from both the word and the popup for 1.5 s after the chord is released (entering the popup cancels that), or its ×. Since it never has focus, Esc is just such a key press. Like the lookup window, it blanks itself before hiding, so the next word never shows on the last one's article.
 
 ### Settings and tray
 
@@ -52,28 +52,68 @@ Holding a modifier chord (Ctrl+Alt by default) with the mouse pointer on a word 
 
 ### How it's built
 
-- **One keyboard hook.** The existing passive `WH_KEYBOARD_LL` hook feeds both the clipboard `Detector` and a new pure `ChordDetector` (the chord rules above, AltGr's scan code included), unit-tested on every platform. The hook runs while either feature is on.
-- **A hover worker thread**, initialised `COINIT_MULTITHREADED` and owning no windows (Microsoft's rule for a UI Automation client that may query its own process's windows; otherwise calls can hang). It makes every UI Automation call, through the `windows` crate (`Win32_UI_Accessibility`, `Win32_System_Com`).
+- **One keyboard hook.** The existing passive `WH_KEYBOARD_LL` hook feeds both the clipboard `Detector` and a new pure `ChordDetector` (the chord rules above, AltGr's scan code included), unit-tested on every platform. The hook runs while either feature is on. The app registers no raw input (Tauri's `device_event_filter(Always)`): with tao's default raw keyboard registration, the hook got no injected key events while one of our windows was in front, so the chord never fired over our own windows (#82; a hook in another process got them, and physical keys weren't tried).
+- **A hover worker thread**, initialised `COINIT_MULTITHREADED` and owning no windows (Microsoft's rule for a UI Automation client that may query its own process's windows; otherwise calls can hang). It makes every UI Automation call, through the `windows` crate (`Win32_UI_Accessibility`, `Win32_System_Com`, `Win32_System_Ole` for the rectangles' `SAFEARRAY`). The process is per-monitor DPI aware, so the pointer and UI Automation's rectangles are both physical screen pixels. Our UI thread still answers for our top-level windows (the webview content is answered by the WebView2 process), so it must never wait on the worker.
 - **Pointer tracking:** the worker polls `GetCursorPos` (and, while the popup is visible, the mouse buttons for a click outside) every 50 ms, only while the chord is held or the popup is visible. No mouse hook.
 - **Queries:** at most one at a time; a result is dropped if the pointer has moved more than a few px since it started. `IUIAutomation2`'s connection and transaction timeouts are set to 500 ms (defaults 2 s and 20 s), so a hung app costs half a second and then nothing.
 - **Entry point:** `hover::look_up_word(app, word, rect)` matches the word and shows the popup, as `lookup::look_up_text` does for the clipboard; tests drive it directly, never needing UI Automation or the hook.
 
+### Spike findings
+
+The spike (#78) settled the two risky assumptions; the sections above already reflect it.
+
+- **UI Automation works** in Notepad, Edge and every part of our WebView2 windows, sandboxed article frames with scripts on and off included, from an outside process and from a worker inside ours. The `hover-probe` path the design had for our own windows is dropped. Word, Windows Terminal and Electron apps weren't tried: they stay on the manual checklist.
+- **The rectangle test is essential:** every Chromium warm-up, and the end of a Notepad line, returned a word that wasn't under the pointer. UI Automation's word unit differs by app (Edge splits `Well-known`), so our word rules decide.
+- **The popup never takes focus** with `WS_EX_NOACTIVATE`, an unfocused webview and `SW_SHOWNOACTIVATE`; `MA_NOACTIVATE` alone doesn't help.
+- **AltGr:** with a layout that has AltGr (Ukrainian), the hook sees Left Ctrl with scan code `0x21D`, then Right Alt. Checked with injected input only, so the check mustn't depend on the injected flag.
+
+### OCR fallback
+
+Where UI Automation finds no word, hover lookup reads the screen instead, with Windows' own text recognition (`Windows.Media.Ocr`). It covers Anki's longer text, the Reddit feed in Firefox, text in images, and apps that draw their own text.
+
+- **When:** whenever UI Automation's first reading at a resting position (or the press) finds no word, whatever the reason (no text pattern, text that fails the rectangle tests, or an image, which UI Automation answers with the object replacement character U+FFFC and the image's rectangle; our word rules find no word in it), at most once per resting position; moving to rest elsewhere or a new press allows it again. It runs synchronously on the hover worker right after that first empty reading (a pass takes 15 to 80 ms), and UI Automation's retries resume after it. Over whitespace it finds nothing and shows nothing. Never over a password field: the privacy rule (see "The word and its article") covers OCR too, so a reading that finds a password field never calls for it.
+- **What is captured:** a band of 400×80 logical px centred on the pointer, clipped only to its monitor, read with GDI (`BitBlt` from the screen, which leaves out the mouse cursor) from the screen as it is, at its own size (upscaling doesn't help). Not clipped to the element under the pointer: on the Reddit feed that element is 2×2 px and away from the text. The popup is excluded from screen captures (`WDA_EXCLUDEFROMCAPTURE`), so it never reads itself. The capture stays in memory, is never saved or sent anywhere, and is taken only while the chord is held.
+- **Languages:** Windows OCR reads one language per engine, so the capture goes through an engine for each installed OCR language among the user's Windows languages. Every engine answers in its own script whatever the text: the English one reads Russian as Latin lookalikes (`лес` as `nec`), the Russian one reads English but turns short words into Cyrillic lookalikes (`game` as `дате`, `you` as `уои`), so a dictionary match alone can't pick the right reading. The line under the pointer decides: an engine for a non-Latin script (Russian) claims it when more than half the letters of its reading of that line are in its script, and then only its word is used; otherwise the Latin-script engines' words are tried, in the order of the language list. The word under the pointer (the one whose box contains it), by our word rules, is matched against the dictionaries (as in "The word and its article"); the first that matches wins.
+- **Checked against Qt's text:** where UI Automation gave a text element's whole text (Qt WebEngine, Anki), an OCR word counts only if it is one of that text's words, which catches misreadings. Elsewhere the OCR word is taken as read.
+- **The rectangle** for the popup's placement is the OCR word's box, in screen pixels. A result is dropped if the pointer moved more than 3 px while OCR ran.
+- **Setting:** in the Hotkeys page's "Look up word under pointer" section, "Recognise text in apps that don't expose it (OCR)", on by default (`hoverLookup.ocr`), with a line listing the installed OCR languages ("Text recognition: English, Russian") and how to add one: Windows Settings > Time & Language > Language > the language's options > Optical character recognition. Ultra Dict never installs them (that needs administrator rights).
+- **Where it runs:** on the hover worker thread, through the `windows` crate's WinRT bindings, confined to the hover module like the rest of its `windows` use.
+- **Limitations:** languages without an installed OCR pack aren't read, and Windows has none for Ukrainian (the Russian engine misreads і, ї, є and ґ, so it can't stand in); text under about 10 physical px isn't read, and stylised text may be misread; in a line mixing scripts, the words in the minority script go to the wrong engine; each pass costs 5 to 25 ms per language plus 5 to 35 ms for the capture, on top of UI Automation's time.
+
+### OCR spike findings
+
+The spike (#86) measured the fallback on a 4K screen at 175%; the section above already reflects it. Raw numbers are kept outside the repo, in the spike's notes.
+
+- **Speed:** an engine is created in under 1.5 ms. A pass over an 800×160 logical px band takes 8 to 25 ms per language, depending on how much text it holds, and 4 to 10 ms over 400×80, with the same accuracy as long as the band is about a third taller than the text line; a band no taller than the text reads nothing. The GDI capture takes 5 to 35 ms whatever the size. A 2× upscale costs two to three times as much and read no better: 12 px text was read right at its own size, 10 px only sometimes, 8 px not at all.
+- **Accuracy:** with the right engine nearly every word was read right: Anki's deck list (an OCR word was one of the Qt element's words 29 times out of 30, the miss being the test's own tokenizer), the Reddit feed's titles (22 of 22), English and Russian text in images (all of them), and Russian web text (26 of 28 with the Russian engine). The wrong engine reads garbage that can still be a word, hence the line rule in "Languages".
+- **Why UI Automation fails on the Reddit feed:** the text pattern is there, but the element under the pointer is the post's full-card link, a 2×2 px box at the card's corner, and `RangeFromPoint` returns the title's last word wherever the point is, with a rectangle above where it's drawn, so the rectangle tests reject it. A separate post page works through UI Automation, apart from its images.
+- **Images** answer UI Automation with U+FFFC and a rectangle that passes the tests, so the word rules must reject it for OCR to run.
+- **Ukrainian:** Microsoft's Features on Demand mapping table (linked from "Language and region Features on Demand") lists 35 OCR packs and none for Ukrainian, and `OcrEngine::IsLanguageSupported("uk")` is false here.
+- **Capture exclusion:** `WDA_EXCLUDEFROMCAPTURE` keeps a window out of a GDI capture from the moment it's set. Checked on a plain window, not on a WebView2 one.
+- Anki's card text wasn't tried (no card was open), so Russian Qt text wasn't checked against the element's own text.
+
 ### Known limitations
 
 - Elevated (admin) windows can't be read, and the hook can't see keys typed into them.
-- Firefox (its UI Automation text support is still behind a pref) and Adobe Reader probably won't work until the OCR fallback.
-- Apps that draw their own text (some PDF readers, games, custom controls) won't work.
-- The first lookup in a Chromium app (Chrome, Edge, Electron) may take up to about 1 s.
+- Firefox mostly works through UI Automation (separate Reddit posts do, the Reddit feed's titles don't: see "OCR spike findings"); where it doesn't, and over images in any browser, the OCR fallback reads it.
+- Apps that draw their own text (some PDF readers, games, custom controls) won't work through UI Automation; in Qt WebEngine apps such as Anki, only text elements holding a single word do (see "Text without the text pattern"). The OCR fallback reads the rest.
+- The first lookup in a Chromium app (Chrome, Edge, Electron, our own windows) takes a few retries, and up to about 2 s on a large page.
 
 ### Testing
 
-- **Automated:** `ChordDetector`, popup placement and the word rules (unit tests); in `tests/commands.rs`, the popup's commands, the settings validation, the popup capability file and `look_up_word`.
+- **Automated:** `ChordDetector`, popup placement and the word rules, U+FFFC finding no word (unit tests); for the OCR fallback, picking the word under the pointer from recorded OCR lines and boxes and the line's script choosing the engines (unit tests over recorded readings, such as a Russian line read by both engines); in `tests/commands.rs`, the popup's commands, the settings validation, the popup capability file and `look_up_word`.
 - **Manual checklist:** Edge or Chrome, an Electron app, Notepad, Word, Windows Terminal, our main window (a scripts-on and a scripts-off dictionary), the lookup window, the popup itself, and typing with AltGr on a Ukrainian or Polish layout (no popup).
 
 ## Build order
 
-1. **Spike** (throwaway): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour with `MA_NOACTIVATE`. Its findings are written into this spec before step 2.
+1. **Spike** (throwaway, done): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour. See "Spike findings".
 2. **Chord and settings:** the settings fields, `ChordDetector` and the hook changes, the Hotkeys section, the tray item.
 3. **Hover worker:** UI Automation, the word rules, retries and timeouts.
 4. **Popup:** the window, placement, content, back history, dismissal, "Open in main window".
-5. **Our own windows:** `hover-probe`.
+5. **Our own windows:** no separate path (UI Automation reaches them); check the main window (a scripts-on and a scripts-off dictionary), the lookup window and the chord over the popup's own text, which replaces its article with a back step.
+
+### OCR fallback build order
+
+1. **Spike** (throwaway, done; see "OCR spike findings"): the time per OCR pass and for all installed languages on the band; accuracy on Anki's longer text (English and Russian, against the element's text), the Reddit feed in Firefox (and why UI Automation fails there), text in an image on a web page, and small (about 12 px) text with and without a 2× upscale; the band size that reliably holds the line; whether Windows offers Ukrainian OCR (from Microsoft's docs); that `WDA_EXCLUDEFROMCAPTURE` keeps the popup out of a GDI capture. Its findings are written into this spec before step 2.
+2. **OCR reading in the worker:** the capture band, one pass per language, the line's script choosing the engines, then the headword match, the check against Qt's text, once per resting position, the popup excluded from captures.
+3. **Setting and languages line:** the checkbox, `hoverLookup.ocr`, and the installed-languages line with its hint.

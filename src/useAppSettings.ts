@@ -14,7 +14,8 @@ export function useAppSettings() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Loaded once, and again when the tray's "Look up clipboard text" changes them.
+  // Loaded once, and again when the tray's "Look up clipboard text" or "Look
+  // up word under pointer" changes them.
   useEffect(() => {
     let live = true;
     const load = () =>

@@ -127,6 +127,56 @@ export interface Article {
   seeAlso: string[];
 }
 
+/** What a hover lookup shows: one dictionary's section for the headword. */
+export interface HoverArticle {
+  /** The headword found, in the dictionary's spelling. */
+  headword: string;
+  hasIcon: boolean;
+  section: ArticleSection;
+}
+
+/** A word for the hover popup (src-tauri/src/hover/popup.rs). */
+export interface PopupWord {
+  /** Numbers the words, newest highest; `popupPresent` and `popupHide` name one. */
+  seq: number;
+  /** Whether the popup opens afresh; otherwise the word is a back step. */
+  fresh: boolean;
+  article: HoverArticle;
+}
+
+/** Calls `handler` with each word sent to the hover popup. */
+export function onPopupWord(handler: (word: PopupWord) => void): Promise<UnlistenFn> {
+  return listen<PopupWord>("popup-show", (e) => handler(e.payload));
+}
+
+/** Calls `handler` when the popup is dismissed: blank, then `popupHide(seq)`. */
+export function onPopupHide(handler: (seq: number) => void): Promise<UnlistenFn> {
+  return listen<number>("popup-hide", (e) => handler(e.payload));
+}
+
+/**
+ * Tells Rust the popup listens for words (call once `onPopupWord`'s
+ * listener is up). Resolves to the word sent while the page was loading.
+ */
+export function popupReady(): Promise<PopupWord | null> {
+  return invoke("popup_ready");
+}
+
+/** Shows the popup, without focus, once word `seq` is rendered. */
+export function popupPresent(seq: number): Promise<void> {
+  return invoke("popup_present", { seq });
+}
+
+/** Hides the popup once it is blank, unless a word newer than `seq` came. */
+export function popupHide(seq: number): Promise<void> {
+  return invoke("popup_hide", { seq });
+}
+
+/** The hover lookup's article for `headword` (the first dictionary that has it exactly), or null. */
+export function hoverArticle(headword: string): Promise<HoverArticle | null> {
+  return invoke("hover_article", { headword });
+}
+
 // Each call rejects with a readable message string when the library fails.
 
 /** Resolves at once; the dictionary is indexed in the background. */
@@ -301,14 +351,28 @@ export interface HotkeySettings {
   pressTwice: boolean;
 }
 
-/** Whether the hotkey in the settings is being caught. */
+/** Whether the hotkey (or hover lookup) in the settings is being caught. */
 export type HotkeyStatus =
   | { state: "off" }
   | { state: "active" }
   /** Saved, but the system refused it. */
   | { state: "failed"; reason: string }
-  /** No hotkey on this platform yet, on or off. */
+  /** Not on this platform yet, on or off. */
   | { state: "unsupported" };
+
+/** The modifier chord held over a word to look it up. Alt means left Alt. */
+export type HoverChord = "ctrlAlt" | "ctrlShift" | "altShift" | "ctrlWin";
+
+/** Every chord, in the order the Hotkeys page lists them. */
+export const HOVER_CHORDS: HoverChord[] = ["ctrlAlt", "ctrlShift", "altShift", "ctrlWin"];
+
+/** Settings > Hotkeys, "Look up word under pointer". */
+export interface HoverLookupSettings {
+  enabled: boolean;
+  chord: HoverChord;
+  /** "Recognise text in apps that don't expose it (OCR)": on by default. */
+  ocr: boolean;
+}
 
 export interface AppSettings {
   interface: InterfaceSettings;
@@ -316,6 +380,10 @@ export interface AppSettings {
   hotkeyStatus: HotkeyStatus;
   /** The hotkey "Reset to default" restores (Ctrl+C, Ctrl+C). */
   defaultHotkey: HotkeySettings;
+  hoverLookup: HoverLookupSettings;
+  hoverStatus: HotkeyStatus;
+  /** What the hover section's "Reset to default" restores (off, Ctrl+Alt, OCR on). */
+  defaultHoverLookup: HoverLookupSettings;
 }
 
 export function settings(): Promise<AppSettings> {
@@ -324,12 +392,24 @@ export function settings(): Promise<AppSettings> {
 
 /**
  * Replaces the groups given, saves and applies them (the tray icon appears
- * or goes, the hotkey is caught anew). Rejects an invalid combination with a
- * readable message; a hotkey the system refuses is saved, `hotkeyStatus`
- * saying why.
+ * or goes, the hotkey or hover chord is caught anew). Rejects an invalid
+ * combination with a readable message; a hotkey or chord the system refuses
+ * is saved, `hotkeyStatus` or `hoverStatus` saying why.
  */
-export function updateSettings(change: { interface?: InterfaceSettings; hotkey?: HotkeySettings }): Promise<AppSettings> {
+export function updateSettings(change: {
+  interface?: InterfaceSettings;
+  hotkey?: HotkeySettings;
+  hoverLookup?: HoverLookupSettings;
+}): Promise<AppSettings> {
   return invoke("update_settings", change);
+}
+
+/**
+ * The installed OCR languages among the user's, by their display names
+ * ("English", "Russian"), in the user's order. Empty off Windows.
+ */
+export function ocrLanguages(): Promise<string[]> {
+  return invoke("ocr_languages");
 }
 
 /** Calls `handler` when the settings were changed from the tray. */

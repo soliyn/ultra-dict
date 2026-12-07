@@ -15,9 +15,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
-use crate::hotkey::{ActiveHotkey, HotkeyStatus};
+use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
-use crate::settings::{HotkeySettings, InterfaceSettings, Settings};
+use crate::settings::{HotkeySettings, HoverLookupSettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Name of the event the background indexer emits, with an
@@ -198,6 +198,38 @@ pub async fn open_in_main_window<R: Runtime>(app: AppHandle<R>, headword: String
     crate::lookup::open_in_main_window(&app, &headword)
 }
 
+/// Called by the hover popup's page once it listens for words: returns the
+/// word sent while it was still loading, if any.
+#[tauri::command]
+pub async fn popup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::hover::popup::PopupWord> {
+    crate::hover::popup::page_ready(&app)
+}
+
+/// Called by the hover popup's page once it has rendered word `seq`: shows
+/// the popup there, without taking focus.
+#[tauri::command]
+pub async fn popup_present<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::hover::popup::present(&app, seq);
+}
+
+/// Called by the hover popup's page once it has blanked itself (on ×,
+/// "Open in main window" or a dismissal): hides the popup, unless a newer
+/// word than `seq` has come since.
+#[tauri::command]
+pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::hover::popup::hide(&app, seq);
+}
+
+/// What a hover lookup finds for `headword` (the hover popup's entry
+/// links): the first dictionary's article, matched exactly. Not recorded.
+#[tauri::command]
+pub async fn hover_article(
+    library: State<'_, SharedLibrary>,
+    headword: String,
+) -> Result<Option<HoverArticle>, String> {
+    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(HoverArticle::from))
+}
+
 /// Every dictionary, in library order.
 #[tauri::command]
 pub async fn dictionaries(library: State<'_, SharedLibrary>) -> Result<Vec<DictionaryInfo>, String> {
@@ -262,29 +294,45 @@ pub async fn remove_dictionary(
     with_library(&library, |lib| lib.remove(id)).map(list)
 }
 
-/// The Interface and Hotkeys settings, and whether the hotkey is caught.
+/// The Interface and Hotkeys settings, and whether the hotkey and the
+/// hover chord are caught.
 #[tauri::command]
 pub async fn settings(
     settings: State<'_, SharedSettings>,
     hotkey: State<'_, ActiveHotkey>,
+    hover: State<'_, ActiveHover>,
 ) -> Result<SettingsInfo, String> {
-    let status = hotkey.status();
-    Ok(SettingsInfo::new(lock_settings(&settings).get(), status))
+    let statuses = Statuses { hotkey: hotkey.status(), hover: hover.status() };
+    Ok(SettingsInfo::new(lock_settings(&settings).get(), statuses))
 }
 
-/// Replaces the groups given (Interface, Hotkeys), saves the settings,
-/// applies them (the tray icon appears or goes, the hotkey is caught anew)
-/// and returns them. Rejects an invalid combination, changing nothing. A
-/// hotkey the system refuses stays saved, its status saying why.
+/// The installed OCR languages among the user's, by their display names, as
+/// the hover section's "Text recognition" line lists them. Empty off
+/// Windows.
+#[tauri::command]
+pub async fn ocr_languages() -> Vec<String> {
+    crate::hover::ocr_languages()
+}
+
+/// Replaces the groups given (Interface, Hotkeys, hover lookup), saves the
+/// settings, applies them (the tray icon appears or goes, the hotkey or the
+/// hover chord is caught anew) and returns them. Rejects an invalid
+/// combination, changing nothing. A hotkey or chord the system refuses
+/// stays saved, its status saying why.
 #[tauri::command]
 pub async fn update_settings<R: Runtime>(
     app: AppHandle<R>,
     settings: State<'_, SharedSettings>,
     active: State<'_, ActiveHotkey>,
+    active_hover: State<'_, ActiveHover>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
+    hover_lookup: Option<HoverLookupSettings>,
 ) -> Result<SettingsInfo, String> {
     let hotkey_changed = hotkey.is_some();
+    // Sent again unchanged, the chord is caught anew (as after a failure);
+    // only an OCR switch leaves it be, since the worker reads that as it goes.
+    let mut hover_changed = false;
     let updated = lock_settings(&settings)
         .update(|s| {
             if let Some(interface) = interface {
@@ -293,19 +341,28 @@ pub async fn update_settings<R: Runtime>(
             if let Some(hotkey) = hotkey {
                 s.hotkey = hotkey;
             }
+            if let Some(hover) = hover_lookup {
+                hover_changed = hover.needs_apply(&s.hover_lookup);
+                s.hover_lookup = hover;
+            }
         })
         .map_err(|e| e.to_string())?
         .clone();
     // Unlocked: the tray is built on the main thread, and a global shortcut
     // registered there, which may want the settings.
-    let status = if hotkey_changed {
+    let hotkey_status = if hotkey_changed {
         crate::apply_hotkey(&app)
     } else {
         active.status()
     };
+    let hover_status = if hover_changed {
+        crate::apply_hover(&app)
+    } else {
+        active_hover.status()
+    };
     crate::tray::apply(&app, updated.interface.tray_icon)
         .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(SettingsInfo::new(&updated, status))
+    Ok(SettingsInfo::new(&updated, Statuses { hotkey: hotkey_status, hover: hover_status }))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
@@ -553,7 +610,7 @@ pub struct Article {
 
 /// One dictionary's part of an [`Article`]: either `entries` (raw HTML, in
 /// file order) or `error`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArticleSection {
     pub dictionary_id: i64,
@@ -567,27 +624,44 @@ pub struct ArticleSection {
     pub error: Option<String>,
 }
 
+impl From<library::ArticleSection> for ArticleSection {
+    fn from(section: library::ArticleSection) -> Self {
+        let (entries, error) = match section.entries {
+            Ok(entries) => (entries, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
+        Self {
+            dictionary_id: section.dictionary_id.to_raw(),
+            dictionary_title: section.dictionary_title,
+            allow_scripts: section.allow_scripts,
+            redirect: section.redirect,
+            entries,
+            error,
+        }
+    }
+}
+
 impl From<library::Article> for Article {
     fn from(article: library::Article) -> Self {
-        let sections = article
-            .sections
-            .into_iter()
-            .map(|section| {
-                let (entries, error) = match section.entries {
-                    Ok(entries) => (entries, None),
-                    Err(message) => (Vec::new(), Some(message)),
-                };
-                ArticleSection {
-                    dictionary_id: section.dictionary_id.to_raw(),
-                    dictionary_title: section.dictionary_title,
-                    allow_scripts: section.allow_scripts,
-                    redirect: section.redirect,
-                    entries,
-                    error,
-                }
-            })
-            .collect();
+        let sections = article.sections.into_iter().map(ArticleSection::from).collect();
         Self { sections, see_also: article.see_also }
+    }
+}
+
+/// What a hover lookup shows: one dictionary's section for the headword.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HoverArticle {
+    /// The headword found, in the dictionary's spelling.
+    pub headword: String,
+    /// Whether the dictionary has an icon.
+    pub has_icon: bool,
+    pub section: ArticleSection,
+}
+
+impl From<library::HoverArticle> for HoverArticle {
+    fn from(found: library::HoverArticle) -> Self {
+        Self { headword: found.headword, has_icon: found.has_icon, section: found.section.into() }
     }
 }
 
@@ -601,15 +675,30 @@ pub struct SettingsInfo {
     pub hotkey_status: HotkeyStatus,
     /// The hotkey "Reset to default" restores.
     pub default_hotkey: HotkeySettings,
+    pub hover_lookup: HoverLookupSettings,
+    /// Whether `hover_lookup`'s chord is being caught.
+    pub hover_status: HotkeyStatus,
+    /// What the hover section's "Reset to default" restores.
+    pub default_hover_lookup: HoverLookupSettings,
+}
+
+/// The clipboard hotkey's and the hover chord's statuses.
+struct Statuses {
+    hotkey: HotkeyStatus,
+    hover: HotkeyStatus,
 }
 
 impl SettingsInfo {
-    fn new(settings: &Settings, hotkey_status: HotkeyStatus) -> Self {
+    /// The settings with the hotkey's and the hover chord's statuses.
+    fn new(settings: &Settings, statuses: Statuses) -> Self {
         Self {
             interface: settings.interface,
             hotkey: settings.hotkey.clone(),
-            hotkey_status,
+            hotkey_status: statuses.hotkey,
             default_hotkey: HotkeySettings::default(),
+            hover_lookup: settings.hover_lookup,
+            hover_status: statuses.hover,
+            default_hover_lookup: HoverLookupSettings::default(),
         }
     }
 }

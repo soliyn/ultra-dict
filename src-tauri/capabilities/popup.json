@@ -1,0 +1,16 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "popup",
+	"description": "Capability for the hover popup: events (the next word, hiding), taking the word sent while it loaded, showing and hiding itself once it has rendered or blanked, entry links' hover articles, \"Open in main window\" and resizing by its corner grip",
+	"windows": ["popup"],
+	"permissions": [
+		"core:event:allow-listen",
+		"core:event:allow-unlisten",
+		"core:window:allow-start-resize-dragging",
+		"allow-popup-ready",
+		"allow-popup-present",
+		"allow-popup-hide",
+		"allow-hover-article",
+		"allow-open-in-main-window"
+	]
+}

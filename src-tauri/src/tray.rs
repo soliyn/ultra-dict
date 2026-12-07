@@ -1,7 +1,8 @@
 //! The system tray icon (docs/spec-v1.md, "Clipboard hotkey, lookup window
 //! and tray"): there while "Enable system tray icon" is on. A left click
-//! shows the main window; its menu has Show Ultra Dict, Settings…, a "Look
-//! up clipboard text" checkbox kept in step with the hotkey setting, and Exit.
+//! shows the main window; its menu has Show Ultra Dict, Settings…, "Look up
+//! clipboard text" and "Look up word under pointer" checkboxes kept in step
+//! with the hotkey and hover lookup settings, and Exit.
 //! With "Close to system tray" on, × hides the main window here instead of
 //! quitting ([`close_main`]).
 //!
@@ -16,6 +17,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::window::MAIN_LABEL;
+use crate::settings::Settings;
 use crate::{SharedSettings, lock_settings};
 
 /// Name of the event that asks the main window to open Settings.
@@ -29,21 +31,36 @@ const TRAY_ID: &str = "tray";
 const SHOW_ID: &str = "tray-show";
 const SETTINGS_ID: &str = "tray-settings";
 const HOTKEY_ID: &str = "tray-hotkey";
+const HOVER_ID: &str = "tray-hover";
 const EXIT_ID: &str = "tray-exit";
 
 /// Tauri state that marks an app with a tray. Locked by [`apply`], so two
 /// calls can't both find the icon missing and build one each.
 struct HasTray(Mutex<()>);
 
-/// The menu's "Look up clipboard text" while the icon is there, as Tauri
-/// state, so it can be kept in step with the Hotkeys page.
-struct HotkeyItem<R: Runtime>(Mutex<Option<CheckMenuItem<R>>>);
+/// The menu's checkboxes while the icon is there, as Tauri state, so they
+/// can be kept in step with the Hotkeys page.
+struct Checkboxes<R: Runtime>(Mutex<Option<Items<R>>>);
+
+struct Items<R: Runtime> {
+    /// "Look up clipboard text".
+    hotkey: CheckMenuItem<R>,
+    /// "Look up word under pointer".
+    hover: CheckMenuItem<R>,
+}
+
+// Not derived: that would need `R: Clone`.
+impl<R: Runtime> Clone for Items<R> {
+    fn clone(&self) -> Self {
+        Self { hotkey: self.hotkey.clone(), hover: self.hover.clone() }
+    }
+}
 
 /// Gives the app a tray, showing the icon if `enabled`. Call once, with
 /// the settings managed.
 pub fn install<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()> {
     app.manage(HasTray(Mutex::new(())));
-    app.manage(HotkeyItem::<R>(Mutex::new(None)));
+    app.manage(Checkboxes::<R>(Mutex::new(None)));
     // Registered once for the app, so rebuilding the icon adds no listener.
     app.on_menu_event(on_menu_event);
     apply(app, enabled)
@@ -60,21 +77,28 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
     if !enabled {
         // The icon goes when its last handle is dropped.
         drop(app.remove_tray_by_id(TRAY_ID));
-        *hotkey_item(app) = None;
+        *checkboxes(app) = None;
         return Ok(());
     }
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
     }
-    let hotkey_on = lock_settings(&app.state::<SharedSettings>()).get().hotkey.enabled;
+    let (hotkey_on, hover_on) = {
+        let state = app.state::<SharedSettings>();
+        let settings = lock_settings(&state);
+        (settings.get().hotkey.enabled, settings.get().hover_lookup.enabled)
+    };
     let hotkey =
         CheckMenuItem::with_id(app, HOTKEY_ID, "Look up clipboard text", true, hotkey_on, None::<&str>)?;
+    let hover =
+        CheckMenuItem::with_id(app, HOVER_ID, "Look up word under pointer", true, hover_on, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, SHOW_ID, "Show Ultra Dict", true, None::<&str>)?,
             &MenuItem::with_id(app, SETTINGS_ID, "Settings…", true, None::<&str>)?,
             &hotkey,
+            &hover,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, EXIT_ID, "Exit", true, None::<&str>)?,
         ],
@@ -97,31 +121,80 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    *hotkey_item(app) = Some(hotkey);
+    *checkboxes(app) = Some(Items { hotkey, hover });
     Ok(())
 }
 
 /// Ticks or clears the menu's "Look up clipboard text". Does nothing
 /// without the icon.
 pub fn set_hotkey_checked<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    set_checked(app, |items| &items.hotkey, on);
+}
+
+/// Ticks or clears the menu's "Look up word under pointer". Does nothing
+/// without the icon.
+pub fn set_hover_checked<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    set_checked(app, |items| &items.hover, on);
+}
+
+fn set_checked<R: Runtime>(app: &AppHandle<R>, item: fn(&Items<R>) -> &CheckMenuItem<R>, on: bool) {
     if app.try_state::<HasTray>().is_none() {
         return;
     }
     // Unlocked while it changes, which happens on the main thread.
-    let item = hotkey_item(app).clone();
-    if let Some(item) = item {
-        let _ = item.set_checked(on);
+    let items = checkboxes(app).clone();
+    if let Some(items) = items {
+        let _ = item(&items).set_checked(on);
     }
 }
 
-fn hotkey_item<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Option<CheckMenuItem<R>>> {
-    app.state::<HotkeyItem<R>>().inner().0.lock().unwrap_or_else(PoisonError::into_inner)
+fn checkboxes<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Option<Items<R>>> {
+    app.state::<Checkboxes<R>>().inner().0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One of the menu's checkboxes: the setting it flips, how to apply that,
+/// and how to tick the checkbox.
+struct Toggle<R: Runtime> {
+    enabled: fn(&Settings) -> bool,
+    set_enabled: fn(&mut Settings, bool),
+    apply: fn(&AppHandle<R>),
+    set_checked: fn(&AppHandle<R>, bool),
+    what: &'static str,
 }
 
 /// "Look up clipboard text" chosen: turns the hotkey on or off.
 fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
+    toggle(
+        app,
+        Toggle {
+            enabled: |s| s.hotkey.enabled,
+            set_enabled: |s, on| s.hotkey.enabled = on,
+            apply: |app| drop(crate::apply_hotkey(app)),
+            set_checked: set_hotkey_checked,
+            what: "the clipboard hotkey",
+        },
+    );
+}
+
+/// "Look up word under pointer" chosen: turns hover lookup on or off.
+fn toggle_hover<R: Runtime>(app: &AppHandle<R>) {
+    toggle(
+        app,
+        Toggle {
+            enabled: |s| s.hover_lookup.enabled,
+            set_enabled: |s, on| s.hover_lookup.enabled = on,
+            apply: |app| drop(crate::apply_hover(app)),
+            set_checked: set_hover_checked,
+            what: "hover lookup",
+        },
+    );
+}
+
+/// Flips the saved setting, then applies it and tells the main window; if
+/// it can't be saved, puts the checkbox back.
+fn toggle<R: Runtime>(app: &AppHandle<R>, toggle: Toggle<R>) {
     let saved = lock_settings(&app.state::<SharedSettings>())
-        .update(|s| s.hotkey.enabled = !s.hotkey.enabled)
+        .update(|s| (toggle.set_enabled)(s, !(toggle.enabled)(s)))
         .map(|_| ());
     match saved {
         // Unlocked, and off the main thread this handler runs on: see
@@ -129,15 +202,15 @@ fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
         Ok(()) => {
             let app = app.clone();
             std::thread::spawn(move || {
-                crate::apply_hotkey(&app);
+                (toggle.apply)(&app);
                 let _ = app.emit_to(MAIN_LABEL, SETTINGS_CHANGED_EVENT, ());
             });
         }
         Err(e) => {
-            tracing::error!("cannot change the clipboard hotkey: {e}");
+            tracing::error!("cannot change {}: {e}", toggle.what);
             // The menu ticked itself; put it back.
-            let on = lock_settings(&app.state::<SharedSettings>()).get().hotkey.enabled;
-            set_hotkey_checked(app, on);
+            let on = (toggle.enabled)(lock_settings(&app.state::<SharedSettings>()).get());
+            (toggle.set_checked)(app, on);
         }
     }
 }
@@ -150,15 +223,18 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             let _ = app.emit_to(MAIN_LABEL, OPEN_SETTINGS_EVENT, ());
         }
         HOTKEY_ID => toggle_hotkey(app),
+        HOVER_ID => toggle_hover(app),
         EXIT_ID => quit(app),
         _ => {}
     }
 }
 
 /// Quits the app (the tray's Exit and File > Exit), whether the main window
-/// is shown or hidden in the tray, closing the lookup window.
+/// is shown or hidden in the tray, closing the lookup window and the hover
+/// popup.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     crate::lookup::close(app);
+    crate::hover::popup::close(app);
     app.exit(0);
 }
 

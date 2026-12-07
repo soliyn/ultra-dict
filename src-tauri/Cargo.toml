@@ -47,6 +47,10 @@ lsa = { path = "../crates/lsa" }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Strips Unicode punctuation from clipboard text (src/lookup.rs). Already in the tree through tauri-utils.
 regex = "1"
+# Unicode word boundaries for the hover lookup's word rules (src/hover/word.rs).
+unicode-segmentation = "1.13"
+# Which script an OCR reading is in, for the hover lookup's OCR fallback (src/hover/ocr.rs).
+unicode-script = "0.5.9"
 # Logging, to stderr and a daily file in the app log folder (src/logging.rs).
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
@@ -64,6 +68,26 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Memory",
   "Win32_System_Ole",
   "Win32_UI_Input_KeyboardAndMouse",
+] }
+# UI Automation, text recognition, the pointer and the popup's window, for
+# the hover lookup (src/hover/uia.rs, recognise.rs and win32.rs only). The
+# version Tauri already uses.
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "System_UserProfile",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Accessibility",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 

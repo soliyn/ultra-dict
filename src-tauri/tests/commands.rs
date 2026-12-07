@@ -15,8 +15,9 @@ use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
-use ultra_dict_lib::hotkey::{ActiveHotkey, HotkeyError, Watcher};
-use ultra_dict_lib::settings::{HotkeySettings, SettingsStore};
+use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
+use ultra_dict_lib::hover::{Rect, popup};
+use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
 use ultra_dict_lib::tray::{MainClose, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
@@ -62,23 +63,37 @@ impl TestApp {
     fn with_hotkey(
         catch: impl Fn(&HotkeySettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
     ) -> Self {
-        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch))
+        let hover = ActiveHover::new(|_| Ok(Watcher::new(())));
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), ActiveHotkey::new(catch), hover)
+    }
+
+    /// An app whose hover chord is caught by `catch` instead of the system.
+    fn with_hover(
+        catch: impl Fn(&HoverLookupSettings) -> Result<Watcher, HotkeyError> + Send + Sync + 'static,
+    ) -> Self {
+        let hotkey = ActiveHotkey::new(|_| Ok(Watcher::new(())));
+        Self::build(mock_context(noop_assets()), tempfile::tempdir().unwrap(), hotkey, ActiveHover::new(catch))
     }
 
     fn with_context_in(context: Context<MockRuntime>, dir: TempDir) -> Self {
-        // Never the system's hotkey: that would install a real keyboard hook.
-        Self::build(context, dir, ActiveHotkey::new(|_| Ok(Watcher::new(()))))
+        // Never the system's hotkey or chord: that would install a real
+        // keyboard hook.
+        let hotkey = ActiveHotkey::new(|_| Ok(Watcher::new(())));
+        let hover = ActiveHover::new(|_| Ok(Watcher::new(())));
+        Self::build(context, dir, hotkey, hover)
     }
 
-    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey) -> Self {
+    fn build(context: Context<MockRuntime>, dir: TempDir, hotkey: ActiveHotkey, hover: ActiveHover) -> Self {
         let library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
         let settings = SettingsStore::load(dir.path().join("settings.json"));
-        // As `setup` does: catch the saved hotkey.
+        // As `setup` does: catch the saved hotkey and hover chord.
         hotkey.apply(|| settings.get().hotkey.clone());
+        hover.apply(|| settings.get().hover_lookup);
         let app = ultra_dict_lib::with_commands(mock_builder())
             .manage(Mutex::new(library))
             .manage(Mutex::new(settings))
             .manage(hotkey)
+            .manage(hover)
             .build(context)
             .expect("build app");
         let (send, indexing) = mpsc::channel();
@@ -456,12 +471,16 @@ fn default_settings() -> Value {
         "shortcut": { "ctrl": true, "alt": false, "shift": false, "win": false, "key": "KeyC" },
         "pressTwice": true,
     });
+    let hover = json!({ "enabled": false, "chord": "ctrlAlt", "ocr": true });
     json!({
         "interface": { "trayIcon": true, "startToTray": false, "closeToTray": true },
         "hotkey": hotkey,
         "hotkeyStatus": status("active"),
         // For "Reset to default".
         "defaultHotkey": hotkey,
+        "hoverLookup": hover,
+        "hoverStatus": status("off"),
+        "defaultHoverLookup": hover,
     })
 }
 
@@ -613,6 +632,9 @@ fn updated_settings_are_read_back_after_a_restart() {
         "hotkey": hotkey,
         "hotkeyStatus": status("off"),
         "defaultHotkey": default_settings()["hotkey"],
+        "hoverLookup": default_settings()["hoverLookup"],
+        "hoverStatus": status("off"),
+        "defaultHoverLookup": default_settings()["hoverLookup"],
     });
     assert_eq!(updated, expected);
 
@@ -722,6 +744,146 @@ fn ctrl_c_pressed_once_is_rejected_since_it_would_take_copy_away() {
         h["shortcut"]["alt"] = json!(true);
     });
     app.invoke("update_settings", json!({ "hotkey": ctrl_alt_c })).unwrap();
+}
+
+#[test]
+fn hover_lookup_is_saved_caught_and_reported() {
+    let app = TestApp::new();
+    let hover = json!({ "enabled": true, "chord": "ctrlShift", "ocr": true });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(updated["hoverLookup"], hover);
+    assert_eq!(updated["hoverStatus"], status("active"));
+    assert_eq!(updated["hotkey"], default_settings()["hotkey"], "the hotkey is left as it was");
+
+    let app = app.restart();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], hover);
+    assert_eq!(settings["hoverStatus"], status("active"), "caught again at start");
+}
+
+#[test]
+fn ocr_is_on_by_default_and_turned_off_and_on_without_catching_the_chord_anew() {
+    let catch_count = Arc::new(Mutex::new(0));
+    let catches = catch_count.clone();
+    let app = TestApp::with_hover(move |_| {
+        *catches.lock().unwrap() += 1;
+        Ok(Watcher::new(()))
+    });
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["ocr"], true);
+    let on = json!({ "enabled": true, "chord": "ctrlShift", "ocr": true });
+    app.invoke("update_settings", json!({ "hoverLookup": on })).unwrap();
+    let caught = *catch_count.lock().unwrap();
+
+    let no_ocr = json!({ "enabled": true, "chord": "ctrlShift", "ocr": false });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": no_ocr })).unwrap();
+    assert_eq!(updated["hoverLookup"], no_ocr);
+    assert_eq!(updated["hoverStatus"], status("active"));
+    assert_eq!(*catch_count.lock().unwrap(), caught, "the worker keeps running: OCR is read as it goes");
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"], no_ocr);
+    app.invoke("update_settings", json!({ "hoverLookup": on })).unwrap();
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"], on);
+}
+
+#[test]
+fn the_installed_ocr_languages_are_listed_by_name_for_the_main_window_only() {
+    let app = TestApp::with_app_capabilities();
+    let languages = app.invoke("ocr_languages", json!({})).unwrap();
+    let names = languages.as_array().expect("a list");
+    assert!(names.iter().all(|n| n.as_str().is_some_and(|n| !n.trim().is_empty())), "{languages}");
+    if !cfg!(windows) {
+        assert!(names.is_empty(), "no text recognition off Windows");
+    }
+
+    app.invoke("pop_out", json!({ "headword": "hello" })).unwrap();
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+    let denied = invoke_in(&lookup, "ocr_languages", json!({})).expect_err("not for the lookup window");
+    assert!(denied.to_string().contains("not allowed"), "{denied}");
+}
+
+#[test]
+fn every_chord_can_be_chosen_and_others_are_rejected() {
+    let app = TestApp::new();
+    for chord in ["ctrlAlt", "ctrlShift", "altShift", "ctrlWin"] {
+        let hover = json!({ "enabled": true, "chord": chord });
+        let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+        assert_eq!(updated["hoverLookup"]["chord"], chord);
+    }
+    for chord in [json!("ctrlAltShift"), json!("CtrlAlt"), json!(1)] {
+        let hover = json!({ "enabled": false, "chord": chord });
+        app.invoke("update_settings", json!({ "hoverLookup": hover })).expect_err("unknown chord");
+    }
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlWin", "ocr": true }));
+}
+
+#[test]
+fn a_hover_chord_that_cant_be_caught_is_saved_and_reported_with_the_reason() {
+    let app = TestApp::with_hover(|_| Err(HotkeyError::Failed("UI Automation is unavailable.".into())));
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
+    let updated = app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(updated["hoverLookup"], hover);
+    let failed = if cfg!(windows) {
+        json!({ "state": "failed", "reason": "UI Automation is unavailable." })
+    } else {
+        json!({ "state": "unsupported" })
+    };
+    assert_eq!(updated["hoverStatus"], failed);
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverStatus"], failed);
+    assert_eq!(updated["hotkeyStatus"], status("active"), "the hotkey is still caught");
+}
+
+#[test]
+fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
+    /// Logs being let go, as dropping a real watcher stops catching.
+    struct Caught(String, Arc<Mutex<Vec<String>>>);
+    impl Drop for Caught {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("let go {}", self.0));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let catches = log.clone();
+    let app = TestApp::with_hover(move |hover| {
+        let name = format!("{:?}", hover.chord);
+        catches.lock().unwrap().push(format!("catch {name}"));
+        Ok(Watcher::new(Caught(name, catches.clone())))
+    });
+    let taken = || std::mem::take(&mut *log.lock().unwrap());
+    let expected = |events: &[&str]| -> Vec<String> {
+        if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+    };
+    assert_eq!(taken(), expected(&[]), "off by default");
+
+    let on = |chord: &str| json!({ "hoverLookup": { "enabled": true, "chord": chord } });
+    app.invoke("update_settings", on("ctrlAlt")).unwrap();
+    assert_eq!(taken(), expected(&["catch CtrlAlt"]));
+    app.invoke("update_settings", on("altShift")).unwrap();
+    assert_eq!(taken(), expected(&["let go CtrlAlt", "catch AltShift"]));
+
+    app.invoke("update_settings", json!({ "hotkey": ctrl_alt_d() })).unwrap();
+    assert_eq!(taken(), expected(&[]), "a hotkey change leaves the chord alone");
+
+    let off = json!({ "hoverLookup": { "enabled": false, "chord": "altShift" } });
+    app.invoke("update_settings", off).unwrap();
+    assert_eq!(taken(), expected(&["let go AltShift"]));
+}
+
+#[test]
+fn a_hand_edited_hover_chord_and_ocr_fall_back_to_their_defaults_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = json!({
+        "hotkey": { "pressTwice": false, "shortcut": { "ctrl": true, "alt": true, "key": "KeyD" } },
+        "hoverLookup": { "enabled": true, "chord": "ctrlAltShift", "ocr": "yes" },
+        "hoverPopup": { "size": { "width": 700, "height": 500 } },
+    });
+    std::fs::write(dir.path().join("settings.json"), file.to_string()).unwrap();
+    let app = TestApp::in_dir(dir);
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"], json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true }));
+    assert_eq!(settings["hotkey"], ctrl_alt_d(), "the rest of the file is kept");
 }
 
 /// The lookup window, if it has been opened.
@@ -945,4 +1107,216 @@ fn closing_the_main_window_quits_without_close_to_tray() {
         app.invoke("update_settings", json!({ "interface": interface })).unwrap();
         assert_eq!(close_main(app.app.handle()), MainClose::Quit, "{interface}");
     }
+}
+
+// --- hover lookup ------------------------------------------------------------
+
+/// Looks up `word` as the hover worker would with the pointer on it;
+/// returns the headword found and its dictionary's id.
+fn hover(app: &TestApp, word: &str) -> Option<(String, Value)> {
+    let rect = Rect { left: 100, top: 200, width: 60, height: 20 };
+    let found = ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap()?;
+    Some((found.headword, json!(found.section.dictionary_id.to_raw())))
+}
+
+#[test]
+fn a_hover_lookup_finds_the_folded_word_exactly() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    assert_eq!(hover(&app, "BANK"), Some(("bank".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "went"), Some(("went".into(), basic["id"].clone())));
+    assert_eq!(hover(&app, "ban"), None, "not a prefix match");
+}
+
+#[test]
+fn a_hover_lookup_takes_the_first_enabled_dictionary_in_list_order() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+    app.invoke("move_dictionary", json!({ "dictionaryId": dsl["id"], "position": 0 })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, dsl["id"]);
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(hover(&app, "bank").unwrap().1, basic["id"]);
+}
+
+#[test]
+fn a_hover_lookup_is_not_recorded_and_opens_no_lookup_window() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    assert!(hover(&app, "hello").is_some());
+    assert_eq!(hover(&app, "nope"), None);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+    assert!(lookup_window(&app).is_none());
+}
+
+// --- the hover popup ----------------------------------------------------------
+
+/// The hover popup, if it has been opened.
+fn popup_window(app: &TestApp) -> Option<WebviewWindow<MockRuntime>> {
+    app.app.get_webview_window(popup::LABEL)
+}
+
+/// Looks up `word` as the hover worker would with it at `rect`; returns the
+/// headword found.
+fn hover_at(app: &TestApp, word: &str, rect: Rect) -> Option<String> {
+    ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap().map(|found| found.headword)
+}
+
+/// Collects the payloads of `event` sent to `window`.
+fn listen_to(window: &WebviewWindow<MockRuntime>, event: &str) -> Receiver<Value> {
+    let (send, received) = mpsc::channel();
+    window.listen(event, move |event| {
+        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+    received
+}
+
+const WORD: Rect = Rect { left: 100, top: 200, width: 60, height: 20 };
+
+#[test]
+fn a_hover_lookup_opens_the_popup_once_and_sends_it_each_article() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    assert_eq!(hover_at(&app, "hello", WORD).as_deref(), Some("hello"));
+    let window = popup_window(&app).expect("the popup opens");
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?popup"), "{}", window.url().unwrap());
+    let shown = listen_to(&window, popup::SHOW_EVENT);
+
+    // Only the latest word waits while the page loads.
+    hover_at(&app, "BANK", WORD);
+    let waiting = invoke_in(&window, "popup_ready", json!({})).unwrap();
+    assert_eq!(waiting["seq"], 2);
+    assert_eq!(waiting["fresh"], true);
+    assert_eq!(waiting["article"]["headword"], "bank");
+    assert_eq!(waiting["article"]["hasIcon"], false);
+    assert_eq!(waiting["article"]["section"]["dictionaryId"], basic["id"]);
+    assert!(!waiting["article"]["section"]["entries"].as_array().unwrap().is_empty());
+    assert_eq!(shown.try_iter().count(), 0, "nothing sent before the page is ready");
+
+    hover_at(&app, "went", WORD);
+    let sent: Vec<Value> = shown.try_iter().collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["seq"], 3);
+    assert_eq!(sent[0]["article"]["section"]["redirect"], "go");
+    assert_eq!(hover_at(&app, "nope", WORD), None);
+    assert_eq!(shown.try_iter().count(), 0, "nothing found: the popup stays as it is");
+    let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
+    assert_eq!(others, ["popup"], "one popup, reused");
+}
+
+#[test]
+fn the_chord_over_the_popups_own_text_replaces_its_article_in_place() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    let shown = listen_to(&window, popup::SHOW_EVENT);
+    // Not shown yet (the page shows it once it has rendered the word), so
+    // a word anywhere opens afresh.
+    hover_at(&app, "bank", Rect { left: 150, top: 300, width: 40, height: 20 });
+    assert_eq!(shown.recv().unwrap()["fresh"], true);
+    invoke_in(&window, "popup_present", json!({ "seq": 2 })).unwrap();
+    let popup = popup::shown(app.app.handle()).expect("shown");
+    // Without monitors (the mock runtime has none), just below the word.
+    assert_eq!(popup.popup, Rect { left: 150, top: 320, width: 420, height: 300 });
+
+    hover_at(&app, "went", Rect { left: 200, top: 400, width: 40, height: 20 });
+    assert_eq!(shown.recv().unwrap()["fresh"], false, "inside the popup: a back step");
+    invoke_in(&window, "popup_present", json!({ "seq": 3 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).unwrap().popup, popup.popup, "it stays put");
+
+    hover_at(&app, "hello", WORD);
+    assert_eq!(shown.recv().unwrap()["fresh"], true, "outside it: a new popup");
+    invoke_in(&window, "popup_present", json!({ "seq": 4 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).unwrap().popup, Rect { left: 100, top: 220, width: 420, height: 300 });
+}
+
+#[test]
+fn an_outdated_present_or_hide_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    hover_at(&app, "bank", WORD);
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    assert!(popup::shown(app.app.handle()).is_none(), "a newer word is on its way");
+    invoke_in(&window, "popup_present", json!({ "seq": 2 })).unwrap();
+    invoke_in(&window, "popup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(popup::shown(app.app.handle()).map(|s| s.seq), Some(2), "hiding an older word");
+    invoke_in(&window, "popup_hide", json!({ "seq": 2 })).unwrap();
+    assert!(popup::shown(app.app.handle()).is_none(), "× hides it");
+}
+
+#[test]
+fn dismissing_the_popup_asks_its_page_to_blank_and_hide_it() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    let hides = listen_to(&window, popup::HIDE_EVENT);
+
+    popup::dismiss(app.app.handle(), 7);
+    assert!(popup::shown(app.app.handle()).is_some(), "not the word shown");
+    popup::dismiss(app.app.handle(), 1);
+    assert_eq!(hides.recv_timeout(Duration::from_secs(5)).unwrap(), json!(1));
+    assert!(popup::shown(app.app.handle()).is_none(), "the worker stops watching at once");
+    assert!(popup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
+fn the_popup_looks_up_entry_links_as_the_hover_lookup_does() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let found = app.invoke("hover_article", json!({ "headword": "BANK" })).unwrap();
+    assert_eq!(found["headword"], "bank");
+    assert_eq!(app.invoke("hover_article", json!({ "headword": "ban" })).unwrap(), Value::Null);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "not recorded");
+}
+
+#[test]
+fn the_popup_opens_its_word_in_the_main_window_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    let opened = listen_to(&app.webview, ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT);
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+    invoke_in(&window, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello", "record": true })]);
+}
+
+#[test]
+fn the_popup_may_only_show_hover_articles() {
+    let app = TestApp::with_app_capabilities();
+    let id = app.add("basic/basic.mdx")["id"].clone();
+    hover_at(&app, "hello", WORD);
+    let window = popup_window(&app).expect("the popup opens");
+
+    invoke_in(&window, "popup_ready", json!({})).unwrap();
+    invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
+    invoke_in(&window, "hover_article", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&window, "popup_hide", json!({ "seq": 1 })).unwrap();
+
+    for (cmd, args) in [
+        ("article", json!({ "headword": "hello" })),
+        ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
+        ("record_lookup", json!({ "headword": "bank" })),
+        ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
+        ("lookup_ready", json!({})),
+        ("pop_out", json!({ "headword": "hello" })),
+        ("settings", json!({})),
+        ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
+        ("plugin:window|hide", json!({ "label": "popup" })),
+        ("plugin:window|set_focus", json!({ "label": "popup" })),
+        ("plugin:window|close", json!({ "label": "popup" })),
+        ("exit", json!({})),
+    ] {
+        let denied = invoke_in(&window, cmd, args).expect_err(cmd);
+        assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
+    }
+    assert_eq!(app.dictionary(&id)["allowScripts"], false);
 }

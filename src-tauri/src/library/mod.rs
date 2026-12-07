@@ -637,6 +637,84 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The article a hover lookup shows for `word` (docs/spec-v2.md, "The
+    /// word and its article"): the first enabled, ready dictionary in list
+    /// order that has a headword folding exactly like `word` (no prefix
+    /// match), sound archives skipped. In that dictionary the headword is
+    /// `word`'s own spelling if it has it, else the first spelling folding
+    /// alike, with redirects followed as in [`article`](Self::article). A
+    /// dictionary that can't be read, or whose entries are all broken
+    /// redirects, is passed over. `None` if no dictionary has the word.
+    pub fn hover_article(&self, word: &str) -> Result<Option<HoverArticle>, LibraryError> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT d.id, COALESCE(d.user_title, d.title), d.path, d.allow_scripts,
+                    d.icon_path IS NOT NULL, h.headword, h.locator
+             FROM headwords h JOIN dictionaries d ON d.id = h.dictionary_id
+             WHERE h.folded = ?1 AND d.enabled AND d.status = 'ready'
+             ORDER BY d.position, d.id, h.headword <> ?2, h.headword, h.locator",
+        )?;
+        /// One dictionary's first spelling and its entries, before they are read.
+        struct Candidate {
+            id: DictionaryId,
+            title: String,
+            path: String,
+            allow_scripts: bool,
+            has_icon: bool,
+            headword: String,
+            locators: Vec<EntryLocator>,
+        }
+
+        // One row per entry, each as a candidate of its own.
+        let rows = stmt.query_map(params![fold(word), word], |row| {
+            Ok(Candidate {
+                id: DictionaryId(row.get(0)?),
+                title: row.get(1)?,
+                path: row.get(2)?,
+                allow_scripts: row.get(3)?,
+                has_icon: row.get(4)?,
+                headword: row.get(5)?,
+                locators: vec![EntryLocator::from_raw(row.get::<_, i64>(6)? as u64)],
+            })
+        })?;
+
+        // Rows arrive grouped by dictionary, its first spelling first.
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for row in rows {
+            let row = row?;
+            match candidates.last_mut() {
+                Some(last) if last.id == row.id => {
+                    if last.headword == row.headword {
+                        last.locators.extend(row.locators);
+                    }
+                }
+                _ if format::is_sound_archive(Path::new(&row.path)) => {}
+                _ => candidates.push(row),
+            }
+        }
+
+        for Candidate { id, title, path, allow_scripts, has_icon, headword, locators } in candidates {
+            let dict = match self.reader(id, Path::new(&path)) {
+                Ok(dict) => dict,
+                Err(e) => {
+                    tracing::warn!("hover lookup can't read {path}: {e}");
+                    continue;
+                }
+            };
+            let Ok(Resolved { entries, redirect, .. }) = self.resolve(id, dict.as_ref(), &headword, locators)? else {
+                continue;
+            };
+            let section = ArticleSection {
+                dictionary_id: id,
+                dictionary_title: title,
+                allow_scripts,
+                redirect,
+                entries: Ok(entries),
+            };
+            return Ok(Some(HoverArticle { headword, has_icon, section }));
+        }
+        Ok(None)
+    }
+
     /// Reads `headword`'s entries at `locators` from dictionary `id`,
     /// following redirects. The inner `Err` is the section's message: the
     /// file can't be read, or every entry is a broken redirect.
@@ -1221,6 +1299,17 @@ pub struct ArticleSection {
     /// could not be read (e.g. its file has gone) or its entries are all
     /// broken redirects.
     pub entries: Result<Vec<String>, String>,
+}
+
+/// What a hover lookup shows: see [`Library::hover_article`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoverArticle {
+    /// The headword found, in the dictionary's spelling.
+    pub headword: String,
+    /// Whether the dictionary has an icon (see [`Library::icon`]).
+    pub has_icon: bool,
+    /// The dictionary's section, its entries always readable.
+    pub section: ArticleSection,
 }
 
 /// A dictionary resource: see [`Library::resource`].
