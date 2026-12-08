@@ -250,18 +250,25 @@ export default function App() {
     setSelectedIndex(null);
     setOpening(null);
   };
-  const openEntry = (word: string, recorded = true) => {
+  const showEntry = (word: string) => {
     leaveResults();
     dispatchTabs({ type: "open", word, replace: false });
-    if (recorded) record(word);
   };
-  // The lookup window's "Open in main window" (Rust has already shown this
-  // window): the word opens in the active tab as a new history entry,
-  // recorded unless it has no article.
-  const openEntryRef = useRef(openEntry);
-  openEntryRef.current = openEntry;
+  const openEntry = (word: string) => {
+    showEntry(word);
+    record(word);
+  };
+  // "Open in main window" from the lookup window or the hover popup (Rust
+  // has already shown this window, and recorded the word if it has an
+  // article): the word opens in the active tab as a new history entry, and
+  // the recent lookups refetch.
+  const showEntryRef = useRef(showEntry);
+  showEntryRef.current = showEntry;
   useEffect(() => {
-    const unlisten = api.onOpenInMain((word, recorded) => openEntryRef.current(word, recorded));
+    const unlisten = api.onOpenInMain((word) => {
+      showEntryRef.current(word);
+      setRecentVersion((v) => v + 1);
+    });
     return () => void unlisten.then((f) => f());
   }, []);
   const tabAction = (action: TabsAction) => {

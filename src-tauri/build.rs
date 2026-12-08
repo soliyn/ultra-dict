@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "ocr_languages",
     "exit",
     "lookup_ready",
+    "choose_suggestion",
     "open_in_main_window",
     "popup_ready",
     "popup_present",
