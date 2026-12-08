@@ -5,19 +5,19 @@
 // being read keeps the keyboard; clicks, links, sounds, selection and the
 // wheel work without it.
 //
-// Words arrive as events. Each one renders first and only then asks Rust
-// to show the popup (`popupPresent`), so it never opens on the last word's
-// article; hiding blanks the page first, then asks Rust to hide it
-// (`popupHide`). A word read inside the popup, or an entry link, replaces
+// Words arrive as events, through `usePageHandshake` (src/pageHandshake.ts):
+// each one renders before the popup shows, so it never opens on the last
+// word's article, and hiding blanks the page before the popup hides. A word read inside the popup, or an entry link, replaces
 // the article with a back step; history is session-only and unrecorded.
 // Its capability (src-tauri/capabilities/popup.json) allows only what this
 // page calls.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { EntryFrame, SoundNotice, useFrameLinks } from "./ArticleView";
 import { DictionaryIcon } from "./DictionaryIcon";
+import { afterPaint, type HandshakePort, usePageHandshake } from "./pageHandshake";
 import { strings } from "./strings";
 import "./App.css";
 
@@ -30,65 +30,29 @@ interface Entry {
   article: api.PopupArticle | null;
 }
 
+const handshakePort: HandshakePort<api.PopupWord> = {
+  onWord: api.onPopupWord,
+  onHide: api.onPopupHide,
+  ready: api.popupReady,
+  present: api.popupPresent,
+  hide: api.popupHide,
+  afterPaint,
+};
+
 export default function PopupApp() {
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [blank, setBlank] = useState(true);
   const [failure, setFailure] = useState<string | null>(null);
-  // The latest word Rust sent, which `popupPresent` and `popupHide` name.
-  const seq = useRef(0);
-  // Bumped by each word and each hide, so a hide in progress is dropped.
-  const hides = useRef(0);
   // Bumped by each word and each entry link, so a late answer is dropped.
   const lookups = useRef(0);
-  const [toPresent, setToPresent] = useState<{ seq: number } | null>(null);
   const nextId = useRef(0);
 
-  const hide = useCallback((hideSeq: number) => {
-    const id = ++hides.current;
-    setBlank(true);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (id === hides.current) api.popupHide(hideSeq).catch(() => {});
-      }),
-    );
-  }, []);
-
-  const show = useCallback((word: api.PopupWord) => {
-    hides.current++;
+  // Each word Rust sends starts the history afresh or adds a back step.
+  const { blank, shown, hide } = usePageHandshake(handshakePort, (word) => {
     lookups.current++;
-    seq.current = word.seq;
     const entry = { id: nextId.current++, headword: word.article.headword, article: word.article };
     setEntries((list) => (word.fresh ? [entry] : [...list, entry]));
     setFailure(null);
-    setBlank(false);
-    setToPresent({ seq: word.seq });
-  }, []);
-
-  // Shown once rendered: after the frame for this word has been laid out.
-  useEffect(() => {
-    if (toPresent === null) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => void api.popupPresent(toPresent.seq).catch(() => {}));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [toPresent]);
-
-  // The next words, and dismissals. A word sent while the page was loading
-  // waits in Rust until it listens.
-  useEffect(() => {
-    let active = true;
-    const unlisten = api.onPopupWord(show);
-    void unlisten
-      .then(() => (active ? api.popupReady() : null))
-      .then((waiting) => waiting && show(waiting))
-      .catch(() => {});
-    const unlistenHide = api.onPopupHide(hide);
-    return () => {
-      active = false;
-      void unlisten.then((stop) => stop());
-      void unlistenHide.then((stop) => stop());
-    };
-  }, [show, hide]);
+  });
 
   const openEntry = useCallback((word: string) => {
     const id = ++lookups.current;
@@ -135,9 +99,11 @@ export default function PopupApp() {
           title={strings.openInMainHint}
           onClick={() => {
             setFailure(null);
+            // The word shown now: a newer one arriving meanwhile stays.
+            const shownSeq = shown();
             api
               .openInMainWindow(current.headword)
-              .then(() => hide(seq.current))
+              .then(() => hide(shownSeq))
               .catch((e) => setFailure(strings.openInMainFailed(String(e))));
           }}
         >
@@ -145,7 +111,7 @@ export default function PopupApp() {
         </button>
         <button
           className="popup-button popup-close"
-          onClick={() => hide(seq.current)}
+          onClick={() => hide(shown())}
           aria-label={strings.close}
           title={strings.close}
         >
