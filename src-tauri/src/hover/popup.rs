@@ -9,8 +9,9 @@
 //! the app quits ([`close`]). `capabilities/popup.json` grants its page
 //! only what it calls.
 //!
-//! Each word found ([`show`]) gets a sequence number and goes to the page
-//! ([`SHOW_EVENT`], or kept for [`page_ready`] while the page loads), with
+//! The exchange with the page is the shared [`Handshake`]. Each word found
+//! ([`show`]) gets a sequence number and goes to the page ([`SHOW_EVENT`],
+//! or kept for [`page_ready`] while the page loads), with
 //! where the popup should go: [`placement`] below the word, or where it is
 //! if the word is inside the popup itself (the chord over its own text,
 //! which the page adds as a back step). The page renders the word, then
@@ -36,7 +37,8 @@ use tauri::{
 
 use super::placement::{HEIGHT, WIDTH, placement, word_screen};
 use super::{Point, Rect};
-use crate::commands::HoverArticle;
+use crate::dto::ArticleSection;
+use crate::handshake::{Dismiss, Handshake, Sent};
 use crate::library;
 use crate::settings::Size;
 use crate::window::{self, Rect as WindowRect};
@@ -70,7 +72,25 @@ pub struct PopupWord {
     /// Whether the popup opens afresh; otherwise the word replaces the one
     /// shown, as a back step (it was read in the popup itself).
     pub fresh: bool,
-    pub article: HoverArticle,
+    pub article: PopupArticle,
+}
+
+/// What a hover lookup shows: one dictionary's section for the headword.
+/// Also what the `hover_article` command returns, for the popup's links.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PopupArticle {
+    /// The headword found, in the dictionary's spelling.
+    pub headword: String,
+    /// Whether the dictionary has an icon.
+    pub has_icon: bool,
+    pub section: ArticleSection,
+}
+
+impl From<library::HoverArticle> for PopupArticle {
+    fn from(found: library::HoverArticle) -> Self {
+        Self { headword: found.headword, has_icon: found.has_icon, section: found.section.into() }
+    }
 }
 
 /// The popup on screen, as the hover worker's dismissal rules see it.
@@ -94,16 +114,9 @@ struct PopupState {
 
 #[derive(Default)]
 struct Inner {
-    /// The latest word's number.
-    seq: u64,
-    /// Whether the page listens for words yet.
-    ready: bool,
-    /// The word sent while the page was loading.
-    waiting: Option<PopupWord>,
-    /// The latest word, until the page presents it.
-    pending: Option<Pending>,
-    /// The popup on screen, if it is.
-    shown: Option<Shown>,
+    /// The words sent to the page, the latest until the page presents it,
+    /// and the popup on screen.
+    page: Handshake<PopupWord, Pending, Shown>,
     /// The size the app last gave it, to tell the user's resizes from it.
     placed_size: Option<PhysicalSize<u32>>,
     /// The scale of the monitor the app last placed it on.
@@ -112,9 +125,9 @@ struct Inner {
     unsaved_size: Option<Size>,
 }
 
+/// What presenting a word needs.
 #[derive(Debug, Clone, Copy)]
 struct Pending {
-    seq: u64,
     word: Rect,
     /// Where it goes.
     at: WindowRect,
@@ -148,18 +161,16 @@ pub(super) fn show<R: Runtime>(app: &AppHandle<R>, found: &library::HoverArticle
     let screens = window::screens(&window)?;
     let state = state(app);
     let mut inner = lock(&state.inner);
-    inner.seq += 1;
-    let seq = inner.seq;
     let centre = Point { x: word.left + word.width / 2, y: word.top + word.height / 2 };
-    let in_place = inner.shown.is_some_and(|shown| shown.popup.contains(centre));
+    let in_place = inner.page.shown().is_some_and(|shown| shown.popup.contains(centre));
     let at = placement(word, size, &screens);
     let scale = word_screen(word, &screens).map_or(1.0, |screen| screen.scale);
-    inner.pending = Some(Pending { seq, word, at, scale, stay: in_place });
-    let payload = PopupWord { seq, fresh: !in_place, article: found.clone().into() };
-    if inner.ready {
+    let sent = inner.page.send(|seq| {
+        let payload = PopupWord { seq, fresh: !in_place, article: found.clone().into() };
+        (payload, Pending { word, at, scale, stay: in_place })
+    });
+    if let Sent::Emit(payload) = sent {
         app.emit_to(LABEL, SHOW_EVENT, payload)?;
-    } else {
-        inner.waiting = Some(payload);
     }
     Ok(())
 }
@@ -168,9 +179,7 @@ pub(super) fn show<R: Runtime>(app: &AppHandle<R>, found: &library::HoverArticle
 /// was loading, if any.
 pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Option<PopupWord> {
     let state = state(app);
-    let mut inner = lock(&state.inner);
-    inner.ready = true;
-    inner.waiting.take()
+    lock(&state.inner).page.page_ready()
 }
 
 /// The page has rendered word `seq`: moves the popup where it goes and
@@ -181,11 +190,10 @@ pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) {
     };
     let state = state(app);
     let mut inner = lock(&state.inner);
-    let Some(pending) = inner.pending.filter(|pending| pending.seq == seq && seq == inner.seq) else {
+    let Some(pending) = inner.page.present(seq) else {
         return;
     };
-    inner.pending = None;
-    let popup = match inner.shown {
+    let popup = match inner.page.shown() {
         Some(shown) if pending.stay => shown.popup,
         _ => {
             let at = pending.at;
@@ -198,7 +206,7 @@ pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) {
             rect_of(at)
         }
     };
-    inner.shown = Some(Shown { seq, word: pending.word, popup });
+    inner.page.showing(Shown { seq, word: pending.word, popup });
     drop(inner);
     show_window(&window);
 }
@@ -207,14 +215,8 @@ pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) {
 /// window" or a dismissal): hides the popup. Ignored if a newer word came
 /// since.
 pub fn hide<R: Runtime>(app: &AppHandle<R>, seq: u64) {
-    {
-        let state = state(app);
-        let mut inner = lock(&state.inner);
-        if seq != inner.seq {
-            return;
-        }
-        inner.shown = None;
-        inner.pending = None;
+    if !lock(&state(app).inner).page.hide(seq) {
+        return;
     }
     hide_window(app);
     save_size(app);
@@ -227,22 +229,27 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, seq: u64) {
     let Some(state) = app.try_state::<PopupState>() else {
         return;
     };
-    let ready = {
-        let mut inner = lock(&state.inner);
-        if seq != inner.seq || inner.shown.is_none() {
-            return;
+    let dismissed = lock(&state.inner).page.dismiss(seq);
+    hide_as(app, dismissed);
+}
+
+/// Hides the popup as `dismissed` says: through its page, or at once if the
+/// page can't be asked.
+fn hide_as<R: Runtime>(app: &AppHandle<R>, dismissed: Dismiss) {
+    match dismissed {
+        Dismiss::Ignored => {}
+        Dismiss::AskPage(seq) => {
+            if app.emit_to(LABEL, HIDE_EVENT, seq).is_err() {
+                hide_window(app);
+            }
         }
-        inner.shown = None;
-        inner.ready
-    };
-    if !ready || app.emit_to(LABEL, HIDE_EVENT, seq).is_err() {
-        hide_window(app);
+        Dismiss::HideNow => hide_window(app),
     }
 }
 
 /// The popup on screen, if it is.
 pub fn shown<R: Runtime>(app: &AppHandle<R>) -> Option<Shown> {
-    lock(&app.try_state::<PopupState>()?.inner).shown
+    lock(&app.try_state::<PopupState>()?.inner).page.shown().copied()
 }
 
 /// Destroys the popup, so a hidden one doesn't keep the app running once
@@ -281,8 +288,8 @@ fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let seq = lock(&state(&handle).inner).seq;
-            dismiss(&handle, seq);
+            let dismissed = lock(&state(&handle).inner).page.close();
+            hide_as(&handle, dismissed);
         }
         WindowEvent::Resized(size) => resized(&handle, *size),
         WindowEvent::Moved(position) => moved(&handle, *position),
@@ -298,7 +305,7 @@ fn resized<R: Runtime>(app: &AppHandle<R>, size: PhysicalSize<u32>) {
     let state = state(app);
     let by_user = {
         let mut inner = lock(&state.inner);
-        let Some(shown) = &mut inner.shown else {
+        let Some(shown) = inner.page.shown_mut() else {
             return;
         };
         shown.popup.width = size.width as i32;
@@ -322,7 +329,7 @@ fn resized<R: Runtime>(app: &AppHandle<R>, size: PhysicalSize<u32>) {
 fn moved<R: Runtime>(app: &AppHandle<R>, position: PhysicalPosition<i32>) {
     let state = state(app);
     let mut inner = lock(&state.inner);
-    if let Some(shown) = &mut inner.shown {
+    if let Some(shown) = inner.page.shown_mut() {
         shown.popup.left = position.x;
         shown.popup.top = position.y;
     }
