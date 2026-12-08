@@ -16,15 +16,15 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::preferences::{self, Change};
 use crate::window::MAIN_LABEL;
-use crate::settings::Settings;
 use crate::{SharedSettings, lock_settings};
 
 /// Name of the event that asks the main window to open Settings.
 pub const OPEN_SETTINGS_EVENT: &str = "open-settings";
 
-/// Name of the event that tells the main window the settings were changed
-/// from the tray, so the Settings pages show them anew.
+/// Name of the event that tells the windows the settings were changed
+/// (from the tray or Settings), so the Settings pages show them anew.
 pub const SETTINGS_CHANGED_EVENT: &str = "settings-changed";
 
 const TRAY_ID: &str = "tray";
@@ -56,11 +56,33 @@ impl<R: Runtime> Clone for Items<R> {
     }
 }
 
+/// One of the menu's checkboxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checkbox {
+    /// "Look up clipboard text": the clipboard hotkey.
+    ClipboardLookup,
+    /// "Look up word under pointer": hover lookup.
+    HoverLookup,
+}
+
+/// What ticks the menu's checkboxes, as Tauri state: [`install`] manages
+/// the real menu's, tests a fake. Without one, ticking does nothing.
+pub struct Ticks(Box<dyn Fn(Checkbox, bool) + Send + Sync>);
+
+impl Ticks {
+    /// Ticks with `tick(checkbox, on)`.
+    pub fn new(tick: impl Fn(Checkbox, bool) + Send + Sync + 'static) -> Self {
+        Self(Box::new(tick))
+    }
+}
+
 /// Gives the app a tray, showing the icon if `enabled`. Call once, with
 /// the settings managed.
 pub fn install<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()> {
     app.manage(HasTray(Mutex::new(())));
     app.manage(Checkboxes::<R>(Mutex::new(None)));
+    let handle = app.clone();
+    app.manage(Ticks::new(move |checkbox, on| tick_menu(&handle, checkbox, on)));
     // Registered once for the app, so rebuilding the icon adds no listener.
     app.on_menu_event(on_menu_event);
     apply(app, enabled)
@@ -125,26 +147,24 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
     Ok(())
 }
 
-/// Ticks or clears the menu's "Look up clipboard text". Does nothing
-/// without the icon.
-pub fn set_hotkey_checked<R: Runtime>(app: &AppHandle<R>, on: bool) {
-    set_checked(app, |items| &items.hotkey, on);
-}
-
-/// Ticks or clears the menu's "Look up word under pointer". Does nothing
-/// without the icon.
-pub fn set_hover_checked<R: Runtime>(app: &AppHandle<R>, on: bool) {
-    set_checked(app, |items| &items.hover, on);
-}
-
-fn set_checked<R: Runtime>(app: &AppHandle<R>, item: fn(&Items<R>) -> &CheckMenuItem<R>, on: bool) {
-    if app.try_state::<HasTray>().is_none() {
-        return;
+/// Ticks or clears `checkbox` through the app's [`Ticks`]. Does nothing
+/// without them. In the real app this waits for the main thread.
+pub fn set_checked<R: Runtime>(app: &AppHandle<R>, checkbox: Checkbox, on: bool) {
+    if let Some(ticks) = app.try_state::<Ticks>() {
+        (ticks.0)(checkbox, on);
     }
+}
+
+/// Ticks or clears the real menu's `checkbox`. Does nothing without the icon.
+fn tick_menu<R: Runtime>(app: &AppHandle<R>, checkbox: Checkbox, on: bool) {
     // Unlocked while it changes, which happens on the main thread.
     let items = checkboxes(app).clone();
     if let Some(items) = items {
-        let _ = item(&items).set_checked(on);
+        let item = match checkbox {
+            Checkbox::ClipboardLookup => &items.hotkey,
+            Checkbox::HoverLookup => &items.hover,
+        };
+        let _ = item.set_checked(on);
     }
 }
 
@@ -152,67 +172,16 @@ fn checkboxes<R: Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, Optio
     app.state::<Checkboxes<R>>().inner().0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One of the menu's checkboxes: the setting it flips, how to apply that,
-/// and how to tick the checkbox.
-struct Toggle<R: Runtime> {
-    enabled: fn(&Settings) -> bool,
-    set_enabled: fn(&mut Settings, bool),
-    apply: fn(&AppHandle<R>),
-    set_checked: fn(&AppHandle<R>, bool),
-    what: &'static str,
-}
-
-/// "Look up clipboard text" chosen: turns the hotkey on or off.
-fn toggle_hotkey<R: Runtime>(app: &AppHandle<R>) {
-    toggle(
-        app,
-        Toggle {
-            enabled: |s| s.hotkey.enabled,
-            set_enabled: |s, on| s.hotkey.enabled = on,
-            apply: |app| drop(crate::apply_hotkey(app)),
-            set_checked: set_hotkey_checked,
-            what: "the clipboard hotkey",
-        },
-    );
-}
-
-/// "Look up word under pointer" chosen: turns hover lookup on or off.
-fn toggle_hover<R: Runtime>(app: &AppHandle<R>) {
-    toggle(
-        app,
-        Toggle {
-            enabled: |s| s.hover_lookup.enabled,
-            set_enabled: |s, on| s.hover_lookup.enabled = on,
-            apply: |app| drop(crate::apply_hover(app)),
-            set_checked: set_hover_checked,
-            what: "hover lookup",
-        },
-    );
-}
-
-/// Flips the saved setting, then applies it and tells the main window; if
-/// it can't be saved, puts the checkbox back.
-fn toggle<R: Runtime>(app: &AppHandle<R>, toggle: Toggle<R>) {
-    let saved = lock_settings(&app.state::<SharedSettings>())
-        .update(|s| (toggle.set_enabled)(s, !(toggle.enabled)(s)))
-        .map(|_| ());
-    match saved {
-        // Unlocked, and off the main thread this handler runs on: see
-        // `crate::apply_hotkey`.
-        Ok(()) => {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                (toggle.apply)(&app);
-                let _ = app.emit_to(MAIN_LABEL, SETTINGS_CHANGED_EVENT, ());
-            });
+/// A checkbox chosen: flips its setting through [`preferences::change`] on
+/// a thread of its own, since this runs on the main thread (see
+/// [`preferences`]'s threading rules).
+fn choose<R: Runtime>(app: &AppHandle<R>, checkbox: Checkbox) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = preferences::change(&app, Change::Flip(checkbox)) {
+            tracing::error!("cannot change {checkbox:?} from the tray: {e}");
         }
-        Err(e) => {
-            tracing::error!("cannot change {}: {e}", toggle.what);
-            // The menu ticked itself; put it back.
-            let on = (toggle.enabled)(lock_settings(&app.state::<SharedSettings>()).get());
-            (toggle.set_checked)(app, on);
-        }
-    }
+    });
 }
 
 fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
@@ -222,8 +191,8 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             show_main(app);
             let _ = app.emit_to(MAIN_LABEL, OPEN_SETTINGS_EVENT, ());
         }
-        HOTKEY_ID => toggle_hotkey(app),
-        HOVER_ID => toggle_hover(app),
+        HOTKEY_ID => choose(app, Checkbox::ClipboardLookup),
+        HOVER_ID => choose(app, Checkbox::HoverLookup),
         EXIT_ID => quit(app),
         _ => {}
     }

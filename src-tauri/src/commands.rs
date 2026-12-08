@@ -19,6 +19,7 @@ use crate::dto::ArticleSection;
 use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
 use crate::hover::popup::PopupArticle;
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
+use crate::preferences::{self, Change};
 use crate::settings::{HotkeySettings, HoverLookupSettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
@@ -318,53 +319,19 @@ pub async fn ocr_languages() -> Vec<String> {
 
 /// Replaces the groups given (Interface, Hotkeys, hover lookup), saves the
 /// settings, applies them (the tray icon appears or goes, the hotkey or the
-/// hover chord is caught anew) and returns them. Rejects an invalid
-/// combination, changing nothing. A hotkey or chord the system refuses
-/// stays saved, its status saying why.
+/// hover chord is caught anew, the tray's checkboxes ticked) and returns
+/// them, through [`preferences::change`]. Rejects an invalid combination,
+/// changing nothing. A hotkey or chord the system refuses stays saved, its
+/// status saying why.
 #[tauri::command]
 pub async fn update_settings<R: Runtime>(
     app: AppHandle<R>,
-    settings: State<'_, SharedSettings>,
-    active: State<'_, ActiveHotkey>,
-    active_hover: State<'_, ActiveHover>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
     hover_lookup: Option<HoverLookupSettings>,
 ) -> Result<SettingsInfo, String> {
-    let hotkey_changed = hotkey.is_some();
-    // Sent again unchanged, the chord is caught anew (as after a failure);
-    // only an OCR switch leaves it be, since the worker reads that as it goes.
-    let mut hover_changed = false;
-    let updated = lock_settings(&settings)
-        .update(|s| {
-            if let Some(interface) = interface {
-                s.interface = interface;
-            }
-            if let Some(hotkey) = hotkey {
-                s.hotkey = hotkey;
-            }
-            if let Some(hover) = hover_lookup {
-                hover_changed = hover.needs_apply(&s.hover_lookup);
-                s.hover_lookup = hover;
-            }
-        })
-        .map_err(|e| e.to_string())?
-        .clone();
-    // Unlocked: the tray is built on the main thread, and a global shortcut
-    // registered there, which may want the settings.
-    let hotkey_status = if hotkey_changed {
-        crate::apply_hotkey(&app)
-    } else {
-        active.status()
-    };
-    let hover_status = if hover_changed {
-        crate::apply_hover(&app)
-    } else {
-        active_hover.status()
-    };
-    crate::tray::apply(&app, updated.interface.tray_icon)
-        .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(SettingsInfo::new(&updated, Statuses { hotkey: hotkey_status, hover: hover_status }))
+    let applied = preferences::change(&app, Change::Replace { interface, hotkey, hover_lookup })?;
+    Ok(SettingsInfo::new(&applied.settings, Statuses { hotkey: applied.hotkey, hover: applied.hover }))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {

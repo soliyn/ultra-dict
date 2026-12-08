@@ -18,7 +18,8 @@ use ultra_dict_lib::library::Library;
 use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
 use ultra_dict_lib::hover::{Rect, popup};
 use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
-use ultra_dict_lib::tray::{MainClose, close_main};
+use ultra_dict_lib::preferences::{self, Change};
+use ultra_dict_lib::tray::{Checkbox, MainClose, SETTINGS_CHANGED_EVENT, Ticks, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -30,6 +31,10 @@ struct TestApp {
     webview: WebviewWindow<MockRuntime>,
     /// Payloads of the indexer's events, as the frontend receives them.
     indexing: Receiver<Value>,
+    /// The tray checkboxes' ticks, in order, through a fake tray.
+    ticks: Arc<Mutex<Vec<(Checkbox, bool)>>>,
+    /// One message per `settings-changed` event the main window got.
+    settings_changed: Receiver<()>,
 }
 
 impl TestApp {
@@ -96,6 +101,9 @@ impl TestApp {
             .manage(hover)
             .build(context)
             .expect("build app");
+        let ticks = Arc::new(Mutex::new(Vec::new()));
+        let ticked = ticks.clone();
+        app.manage(Ticks::new(move |checkbox, on| ticked.lock().unwrap().push((checkbox, on))));
         let (send, indexing) = mpsc::channel();
         app.listen_any(INDEXING_EVENT, move |event| {
             let _ = send.send(serde_json::from_str(event.payload()).unwrap());
@@ -104,7 +112,28 @@ impl TestApp {
         let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        Self { _dir: dir, app, webview, indexing }
+        let (send, settings_changed) = mpsc::channel();
+        webview.listen(SETTINGS_CHANGED_EVENT, move |_| {
+            let _ = send.send(());
+        });
+        Self { _dir: dir, app, webview, indexing, ticks, settings_changed }
+    }
+
+    /// The tray checkboxes' ticks since the last call.
+    fn ticks(&self) -> Vec<(Checkbox, bool)> {
+        std::mem::take(&mut *self.ticks.lock().unwrap())
+    }
+
+    /// How many `settings-changed` events the main window got since the
+    /// last call.
+    fn settings_changes(&self) -> usize {
+        self.settings_changed.try_iter().count()
+    }
+
+    /// Chooses tray checkbox `checkbox`, as the menu's handler does (off the
+    /// main thread).
+    fn choose_in_tray(&self, checkbox: Checkbox) -> Result<(), String> {
+        preferences::change(self.app.handle(), Change::Flip(checkbox)).map(drop)
     }
 
     /// Waits for the indexer to finish with dictionary `id` and returns the
@@ -869,6 +898,155 @@ fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
     let off = json!({ "hoverLookup": { "enabled": false, "chord": "altShift" } });
     app.invoke("update_settings", off).unwrap();
     assert_eq!(taken(), expected(&["let go AltShift"]));
+}
+
+/// Logs catching and letting go of a trigger, as a stand-in for the system.
+struct CatchLog(Arc<Mutex<Vec<String>>>);
+
+impl CatchLog {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Vec::new())))
+    }
+
+    /// A stand-in catch that logs `catch <name>`, and `let go <name>` when
+    /// let go, as dropping a real watcher stops catching.
+    fn catcher<S>(
+        &self,
+        name: impl Fn(&S) -> String + Send + Sync + 'static,
+    ) -> impl Fn(&S) -> Result<Watcher, HotkeyError> + Send + Sync + 'static {
+        struct Caught(String, Arc<Mutex<Vec<String>>>);
+        impl Drop for Caught {
+            fn drop(&mut self) {
+                self.1.lock().unwrap().push(format!("let go {}", self.0));
+            }
+        }
+        let log = self.0.clone();
+        move |settings| {
+            let name = name(settings);
+            log.lock().unwrap().push(format!("catch {name}"));
+            Ok(Watcher::new(Caught(name, log.clone())))
+        }
+    }
+
+    /// The events since the last call.
+    fn taken(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// `events` where triggers are caught (Windows), none elsewhere.
+fn caught(events: &[&str]) -> Vec<String> {
+    if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+}
+
+#[test]
+fn the_tray_checkbox_turns_hover_lookup_on_and_off() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hover(log.catcher(|h: &HoverLookupSettings| format!("{:?}", h.chord)));
+    app.ticks();
+    app.settings_changes();
+
+    app.choose_in_tray(Checkbox::HoverLookup).unwrap();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"]["enabled"], true, "saved");
+    assert_eq!(settings["hoverStatus"], status("active"));
+    assert_eq!(log.taken(), caught(&["catch CtrlAlt"]));
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, true)]);
+    assert_eq!(app.settings_changes(), 1, "the Settings pages are told");
+
+    app.choose_in_tray(Checkbox::HoverLookup).unwrap();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["enabled"], false);
+    assert_eq!(log.taken(), caught(&["let go CtrlAlt"]));
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, false)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["enabled"], false);
+}
+
+#[test]
+fn the_tray_checkbox_turns_the_clipboard_hotkey_off_and_on() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hotkey(log.catcher(|h: &HotkeySettings| h.shortcut.key.clone()));
+    assert_eq!(log.taken(), caught(&["catch KeyC"]));
+    app.ticks();
+    app.settings_changes();
+
+    app.choose_in_tray(Checkbox::ClipboardLookup).unwrap();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hotkey"]["enabled"], false, "saved");
+    assert_eq!(settings["hotkeyStatus"], status("off"));
+    assert_eq!(log.taken(), caught(&["let go KeyC"]));
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, false)]);
+    assert_eq!(app.settings_changes(), 1, "the Settings pages are told");
+
+    app.choose_in_tray(Checkbox::ClipboardLookup).unwrap();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("active"));
+    assert_eq!(log.taken(), caught(&["catch KeyC"]));
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, true)]);
+    assert_eq!(app.settings_changes(), 1);
+}
+
+#[test]
+fn a_change_in_settings_ticks_the_tray_checkboxes_and_tells_the_windows() {
+    let app = TestApp::new();
+    app.ticks();
+    app.settings_changes();
+
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
+    app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, true)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, false)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    app.invoke("update_settings", json!({ "interface": default_settings()["interface"] })).unwrap();
+    assert_eq!(app.ticks(), [], "an Interface change leaves the checkboxes alone");
+}
+
+#[test]
+fn a_rejected_change_in_settings_leaves_everything_as_it_was() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hotkey(log.catcher(|h: &HotkeySettings| h.shortcut.key.clone()));
+    log.taken();
+    app.ticks();
+    app.settings_changes();
+
+    let mut hotkey = ctrl_alt_d();
+    hotkey["shortcut"]["key"] = json!("Fn");
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
+    app.invoke("update_settings", json!({ "hotkey": hotkey, "hoverLookup": hover })).unwrap_err();
+
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+    assert_eq!(log.taken(), caught(&[]), "the hotkey is still caught, untouched");
+    let ticks = app.ticks();
+    assert!(
+        ticks.iter().all(|t| matches!(t, (Checkbox::ClipboardLookup, true) | (Checkbox::HoverLookup, false))),
+        "the checkboxes stay as saved: {ticks:?}"
+    );
+    assert_eq!(app.settings_changes(), 0);
+}
+
+#[test]
+fn a_tray_change_that_cant_be_saved_puts_the_checkbox_back() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hover(log.catcher(|h: &HoverLookupSettings| format!("{:?}", h.chord)));
+    app.ticks();
+    app.settings_changes();
+    // The save writes this file first; a folder in its way makes it fail.
+    std::fs::create_dir(app._dir.path().join("settings.json.tmp")).unwrap();
+
+    app.choose_in_tray(Checkbox::HoverLookup).expect_err("cannot be saved");
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+    assert_eq!(log.taken(), caught(&[]), "the chord isn't caught");
+    let ticks = app.ticks();
+    assert!(ticks.contains(&(Checkbox::HoverLookup, false)), "the menu's own tick is undone: {ticks:?}");
+    assert!(!ticks.contains(&(Checkbox::HoverLookup, true)), "{ticks:?}");
+    assert!(!ticks.contains(&(Checkbox::ClipboardLookup, false)), "{ticks:?}");
+    assert_eq!(app.settings_changes(), 0);
 }
 
 #[test]
