@@ -65,6 +65,16 @@ pub enum Checkbox {
     HoverLookup,
 }
 
+impl Checkbox {
+    /// Its label in the menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ClipboardLookup => "Look up clipboard text",
+            Self::HoverLookup => "Look up word under pointer",
+        }
+    }
+}
+
 /// What ticks the menu's checkboxes, as Tauri state: [`install`] manages
 /// the real menu's, tests a fake. Without one, ticking does nothing.
 pub struct Ticks(Box<dyn Fn(Checkbox, bool) + Send + Sync>);
@@ -110,10 +120,9 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> tauri::Result<()>
         let settings = lock_settings(&state);
         (settings.get().hotkey.enabled, settings.get().hover_lookup.enabled)
     };
-    let hotkey =
-        CheckMenuItem::with_id(app, HOTKEY_ID, "Look up clipboard text", true, hotkey_on, None::<&str>)?;
-    let hover =
-        CheckMenuItem::with_id(app, HOVER_ID, "Look up word under pointer", true, hover_on, None::<&str>)?;
+    let item = |id, checkbox: Checkbox, on| CheckMenuItem::with_id(app, id, checkbox.label(), true, on, None::<&str>);
+    let hotkey = item(HOTKEY_ID, Checkbox::ClipboardLookup, hotkey_on)?;
+    let hover = item(HOVER_ID, Checkbox::HoverLookup, hover_on)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -179,7 +188,7 @@ fn choose<R: Runtime>(app: &AppHandle<R>, checkbox: Checkbox) {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = preferences::change(&app, Change::Flip(checkbox)) {
-            tracing::error!("cannot change {checkbox:?} from the tray: {e}");
+            tracing::error!("cannot change \"{}\" from the tray: {e}", checkbox.label());
         }
     });
 }

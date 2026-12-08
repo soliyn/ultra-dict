@@ -95,11 +95,12 @@ export function openInMainWindow(headword: string): Promise<void> {
 }
 
 /**
- * Records `headword`, a "did you mean" suggestion chosen in the lookup window,
- * as a lookup (the lookup window may record nothing else).
+ * Records `headword`, a "did you mean" suggestion for `query` chosen in the
+ * lookup window, as a lookup (the lookup window may record nothing else).
+ * Rejects unless `headword` is among `query`'s suggestions.
  */
-export function chooseSuggestion(headword: string): Promise<void> {
-  return invoke("choose_suggestion", { headword });
+export function chooseSuggestion(query: string, headword: string): Promise<void> {
+  return invoke("choose_suggestion", { query, headword });
 }
 
 /**
@@ -194,9 +195,13 @@ export function popupHide(seq: number): Promise<void> {
   return invoke("popup_hide", { seq });
 }
 
-/** The hover lookup's article for `headword` (the first dictionary that has it exactly), or null. */
-export function hoverArticle(headword: string): Promise<PopupArticle | null> {
-  return invoke("hover_article", { headword });
+/**
+ * The hover lookup's article for `headword` (the first dictionary that has it
+ * exactly), or null. With `dictionaryId`, that dictionary's first, if it
+ * still has the word (a popup step refetched).
+ */
+export function hoverArticle(headword: string, dictionaryId?: number): Promise<PopupArticle | null> {
+  return invoke("hover_article", { headword, dictionaryId: dictionaryId ?? null });
 }
 
 // Each call rejects with a readable message string when the library fails.

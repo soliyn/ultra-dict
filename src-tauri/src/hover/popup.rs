@@ -39,7 +39,7 @@ use super::{Point, Rect};
 use crate::dto::ArticleSection;
 use crate::handshake::{Dismiss, Handshake, Sent};
 use crate::library;
-use crate::placement_memory::{Change, Keep, Remembered, Shown as WindowShown};
+use crate::placement_memory::{Change, Keep, Remembered, WindowState};
 use crate::window::{self, Rect as WindowRect};
 use crate::{SharedSettings, lock_settings};
 
@@ -104,15 +104,15 @@ pub struct Shown {
 }
 
 /// The popup's state, managed when it is first needed.
-struct PopupState {
+struct PopupState<R: Runtime> {
     inner: Mutex<Inner>,
     /// How the user resized it, not saved yet. Locked after `inner`.
-    size: Remembered,
+    size: Remembered<R>,
 }
 
-impl Default for PopupState {
-    fn default() -> Self {
-        Self { inner: Mutex::default(), size: Remembered::new(Keep::LogicalSize) }
+impl<R: Runtime> PopupState<R> {
+    fn new() -> Self {
+        Self { inner: Mutex::default(), size: Remembered::new(Keep::LogicalSize, save_size) }
     }
 }
 
@@ -139,9 +139,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn state<R: Runtime>(app: &AppHandle<R>) -> State<'_, PopupState> {
-    if app.try_state::<PopupState>().is_none() {
-        app.manage(PopupState::default());
+fn state<R: Runtime>(app: &AppHandle<R>) -> State<'_, PopupState<R>> {
+    if app.try_state::<PopupState<R>>().is_none() {
+        app.manage(PopupState::<R>::new());
     }
     app.state()
 }
@@ -212,18 +212,19 @@ pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) {
 /// window" or a dismissal): hides the popup. Ignored if a newer word came
 /// since.
 pub fn hide<R: Runtime>(app: &AppHandle<R>, seq: u64) {
-    if !lock(&state(app).inner).page.hide(seq) {
+    let state = state(app);
+    if !lock(&state.inner).page.hide(seq) {
         return;
     }
     hide_window(app);
-    closing(app);
+    state.size.closing(app);
 }
 
 /// Hides the popup showing word `seq` (a dismissal rule fired): at once as
 /// far as [`shown`] goes, and on screen once its page has blanked itself.
 /// Ignored if it isn't showing the latest word.
 pub fn dismiss<R: Runtime>(app: &AppHandle<R>, seq: u64) {
-    let Some(state) = app.try_state::<PopupState>() else {
+    let Some(state) = app.try_state::<PopupState<R>>() else {
         return;
     };
     let dismissed = lock(&state.inner).page.dismiss(seq);
@@ -246,13 +247,15 @@ fn hide_as<R: Runtime>(app: &AppHandle<R>, dismissed: Dismiss) {
 
 /// The popup on screen, if it is.
 pub fn shown<R: Runtime>(app: &AppHandle<R>) -> Option<Shown> {
-    lock(&app.try_state::<PopupState>()?.inner).page.shown().copied()
+    lock(&app.try_state::<PopupState<R>>()?.inner).page.shown().copied()
 }
 
 /// Destroys the popup, so a hidden one doesn't keep the app running once
 /// the main window is gone. Its size is saved first.
 pub fn close<R: Runtime>(app: &AppHandle<R>) {
-    closing(app);
+    if let Some(state) = app.try_state::<PopupState<R>>() {
+        state.size.closing(app);
+    }
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.destroy();
     }
@@ -309,7 +312,7 @@ fn resized<R: Runtime>(app: &AppHandle<R>, size: PhysicalSize<u32>) {
         shown.popup.height = size.height as i32;
     }
     // Only resized while shown (above), and never minimised or maximised.
-    state.size.change(app, Change::Resized(size), WindowShown::NORMAL, save_size);
+    state.size.change(app, Change::Resized(size), WindowState::NORMAL);
 }
 
 /// The popup moved (placed, or by a change of monitor scale).
@@ -322,16 +325,10 @@ fn moved<R: Runtime>(app: &AppHandle<R>, position: PhysicalPosition<i32>) {
     }
 }
 
-/// Saves the popup's size at once, as it is hidden or closed.
-fn closing<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(state) = app.try_state::<PopupState>() {
-        state.size.change(app, Change::Closing, WindowShown::HIDDEN, save_size);
-    }
-}
 
 /// Saves the size the user gave the popup, if not saved yet.
 fn save_size<R: Runtime>(app: &AppHandle<R>) {
-    let Some(state) = app.try_state::<PopupState>() else {
+    let Some(state) = app.try_state::<PopupState<R>>() else {
         return;
     };
     let Some(size) = state.size.take().and_then(|saved| saved.size) else {

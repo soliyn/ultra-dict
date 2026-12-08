@@ -31,6 +31,7 @@ const handshakePort: HandshakePort<api.LookupWord> = {
   ready: api.lookupReady,
   present: api.lookupPresent,
   hide: api.lookupHide,
+  openInMain: api.openInMainWindow,
   afterPaint,
 };
 
@@ -57,7 +58,7 @@ export default function LookupApp() {
   const [openError, setOpenError] = useState<string | null>(null);
 
   // Each word Rust sends opens as a new history entry.
-  const { blank, shown, hide } = usePageHandshake(handshakePort, (next) => open(next.word));
+  const { blank, shown, hide, openInMain } = usePageHandshake(handshakePort, (next) => open(next.word));
 
   // Esc hides the window.
   useEffect(() => {
@@ -70,10 +71,12 @@ export default function LookupApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hide, shown]);
 
+  // `query` is the word that found nothing: Rust records `suggestion` only
+  // if it is one of that word's suggestions.
   const chooseSuggestion = useCallback(
-    (suggestion: string) => {
+    (query: string, suggestion: string) => {
       open(suggestion);
-      api.chooseSuggestion(suggestion).catch(() => {});
+      api.chooseSuggestion(query, suggestion).catch(() => {});
     },
     [open],
   );
@@ -102,12 +105,7 @@ export default function LookupApp() {
             onClick={() => {
               if (current === null) return;
               setOpenError(null);
-              // The word shown now: a newer one arriving meanwhile stays.
-              const shownSeq = shown();
-              api
-                .openInMainWindow(current)
-                .then(() => hide(shownSeq))
-                .catch((e) => setOpenError(strings.openInMainFailed(String(e))));
+              openInMain(current).catch((e) => setOpenError(strings.openInMainFailed(String(e))));
             }}
           >
             {strings.openInMain}
@@ -133,7 +131,7 @@ function NoArticle({
 }: {
   headword: string;
   libraryVersion: number;
-  onChoose: (word: string) => void;
+  onChoose: (query: string, word: string) => void;
 }) {
   const [suggestions, setSuggestions] = useState<{ headword: string; words: string[] } | null>(null);
   useEffect(() => {
@@ -151,7 +149,7 @@ function NoArticle({
   return (
     <div>
       <p className="placeholder">{strings.noArticleFor(headword)}</p>
-      <Suggestions words={words} onChoose={onChoose} />
+      <Suggestions words={words} onChoose={(word) => onChoose(headword, word)} />
     </div>
   );
 }

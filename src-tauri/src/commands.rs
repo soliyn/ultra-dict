@@ -198,7 +198,7 @@ pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::lookup
 /// newer word has come since.
 #[tauri::command]
 pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(), String> {
-    crate::lookup::present(&app, seq).map_err(|e| format!("cannot show the lookup window: {e}"))
+    crate::lookup::present(&app, seq)
 }
 
 /// Called by the lookup window's page once it has blanked itself (on Esc,
@@ -206,14 +206,17 @@ pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(
 /// `seq` has come since.
 #[tauri::command]
 pub async fn lookup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
-    crate::lookup::hide_word(&app, seq);
+    crate::lookup::hide(&app, seq);
 }
 
-/// Records `headword`, a "did you mean" suggestion chosen in the lookup
-/// window: the only lookup that window records itself.
+/// Records `headword`, a "did you mean" suggestion for `query` chosen in
+/// the lookup window: the only lookup that window records itself, and only
+/// if `headword` is among `query`'s suggestions. A command of its own,
+/// rather than `record_lookup`, so the lookup window's capability can allow
+/// it without letting the page record any word it likes.
 #[tauri::command]
-pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
-    crate::lookup::choose_suggestion(&app, &headword)
+pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, query: String, headword: String) -> Result<(), String> {
+    crate::lookup::choose_suggestion(&app, &query, &headword)
 }
 
 /// Shows the main window (from the tray too) and opens `headword` in its
@@ -247,13 +250,18 @@ pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
 }
 
 /// What a hover lookup finds for `headword` (the hover popup's entry
-/// links): the first dictionary's article, matched exactly. Not recorded.
+/// links): the first dictionary's article, matched exactly. With
+/// `dictionary_id` (a step the popup showed, refetched), that dictionary's
+/// first, if it still gives the word. Not recorded.
 #[tauri::command]
 pub async fn hover_article(
     library: State<'_, SharedLibrary>,
     headword: String,
+    dictionary_id: Option<i64>,
 ) -> Result<Option<PopupArticle>, String> {
-    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(PopupArticle::from))
+    let preferred = dictionary_id.map(DictionaryId::from_raw);
+    with_library(&library, |lib| lib.hover_article_preferring(&headword, preferred))
+        .map(|found| found.map(PopupArticle::from))
 }
 
 /// Every dictionary, in library order.

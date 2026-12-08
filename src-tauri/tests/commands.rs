@@ -1196,7 +1196,7 @@ fn closing_the_lookup_window_asks_its_page_to_hide_it() {
     invoke_in(&window, "lookup_ready", json!({})).unwrap();
     invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
 
-    ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
+    ultra_dict_lib::lookup::dismiss(app.app.handle()); // as × does
     let hide = hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
     assert_eq!(hide, json!(1), "the word shown");
     invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
@@ -1256,8 +1256,24 @@ fn a_suggestion_chosen_in_the_lookup_window_is_recorded() {
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "the miss isn't recorded");
     let lookup = lookup_window(&app).expect("the lookup window opens");
 
-    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "hello" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
+}
+
+#[test]
+fn a_word_that_isnt_among_the_querys_suggestions_is_not_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "helo");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    // "bank" is a headword, but not a "did you mean" for "helo".
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "bank" }));
+    assert!(refused.is_err(), "{refused:?}");
+    // A query that finds something has no suggestions at all.
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "hello", "headword": "hello" }));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
 }
 
 #[test]
@@ -1271,7 +1287,7 @@ fn the_lookup_window_may_only_read_articles_and_choose_suggestions() {
     assert_eq!(article["sections"].as_array().unwrap().len(), 1);
     let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
     assert_eq!(page["suggestions"], json!(["hello"]));
-    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
     invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
     invoke_in(&lookup, "lookup_ready", json!({})).unwrap();
     invoke_in(&lookup, "lookup_present", json!({ "seq": 1 })).unwrap();
@@ -1490,6 +1506,24 @@ fn the_popup_looks_up_entry_links_as_the_hover_lookup_does() {
 }
 
 #[test]
+fn the_popup_refetches_a_step_from_the_dictionary_it_showed() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    let from = |dictionary: &Value| {
+        let found = app.invoke("hover_article", json!({ "headword": "bank", "dictionaryId": dictionary })).unwrap();
+        found["section"]["dictionaryId"].clone()
+    };
+    // The second in list order, as the step showed it.
+    assert_eq!(from(&dsl["id"]), dsl["id"]);
+    // Gone from the lookup since: the hover lookup's own choice.
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+    app.invoke("remove_dictionary", json!({ "dictionaryId": dsl["id"] })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+}
+
+#[test]
 fn the_popup_opens_its_word_in_the_main_window_recorded() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");
@@ -1517,7 +1551,7 @@ fn the_popup_may_only_show_hover_articles() {
         ("article", json!({ "headword": "hello" })),
         ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
         ("record_lookup", json!({ "headword": "bank" })),
-        ("choose_suggestion", json!({ "headword": "bank" })),
+        ("choose_suggestion", json!({ "query": "helo", "headword": "hello" })),
         ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
         ("lookup_ready", json!({})),
         ("lookup_present", json!({ "seq": 1 })),

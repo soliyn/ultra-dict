@@ -31,6 +31,8 @@ export interface HandshakePort<W extends { seq: number }> {
   present(seq: number): Promise<void>;
   /** Has Rust hide the window, blank, unless a newer word than `seq` came. */
   hide(seq: number): Promise<void>;
+  /** Opens `headword` in the main window ("Open in main window"). */
+  openInMain(headword: string): Promise<void>;
   /** Runs `callback` once what the page rendered has painted; returns a cancel. */
   afterPaint(callback: () => void): Unlisten;
 }
@@ -88,6 +90,17 @@ export class PageHandshake<W extends { seq: number }> {
     this.wait(() => this.port.hide(seq));
   }
 
+  /**
+   * "Open in main window": opens `headword` there, then hides the word shown
+   * now (a newer one arriving meanwhile stays). Rejects, leaving the word
+   * shown, if it can't be opened.
+   */
+  async openInMain(headword: string) {
+    const seq = this.latest;
+    await this.port.openInMain(headword);
+    this.hide(seq);
+  }
+
   private show(word: W) {
     if (word.seq <= this.latest) return;
     this.latest = word.seq;
@@ -121,14 +134,20 @@ export function afterPaint(callback: () => void): Unlisten {
 
 /**
  * A page's side of the handshake over `port` (stable across renders):
- * `onWord` gets each new word, `blank` says whether to render nothing, and
+ * `onWord` gets each new word, `blank` says whether to render nothing,
  * `hide(seq)` hides the window if `seq` is still the latest word, which
- * `shown()` returns.
+ * `shown()` returns, and `openInMain(headword)` is "Open in main window"
+ * (see `PageHandshake.openInMain`).
  */
 export function usePageHandshake<W extends { seq: number }>(
   port: HandshakePort<W>,
   onWord: (word: W) => void,
-): { blank: boolean; shown: () => number; hide: (seq: number) => void } {
+): {
+  blank: boolean;
+  shown: () => number;
+  hide: (seq: number) => void;
+  openInMain: (headword: string) => Promise<void>;
+} {
   const [blank, setBlank] = useState(true);
   // The word to present once React has rendered it.
   const [toPresent, setToPresent] = useState<number | null>(null);
@@ -153,5 +172,6 @@ export function usePageHandshake<W extends { seq: number }>(
 
   const shown = useCallback(() => handshake.shown, [handshake]);
   const hide = useCallback((seq: number) => handshake.hide(seq), [handshake]);
-  return { blank, shown, hide };
+  const openInMain = useCallback((headword: string) => handshake.openInMain(headword), [handshake]);
+  return { blank, shown, hide, openInMain };
 }
