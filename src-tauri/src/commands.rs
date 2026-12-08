@@ -209,11 +209,14 @@ pub async fn lookup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
     crate::lookup::hide_word(&app, seq);
 }
 
-/// Records `headword`, a "did you mean" suggestion chosen in the lookup
-/// window: the only lookup that window records itself.
+/// Records `headword`, a "did you mean" suggestion for `query` chosen in
+/// the lookup window: the only lookup that window records itself, and only
+/// if `headword` is among `query`'s suggestions. A command of its own,
+/// rather than `record_lookup`, so the lookup window's capability can allow
+/// it without letting the page record any word it likes.
 #[tauri::command]
-pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
-    crate::lookup::choose_suggestion(&app, &headword)
+pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, query: String, headword: String) -> Result<(), String> {
+    crate::lookup::choose_suggestion(&app, &query, &headword)
 }
 
 /// Shows the main window (from the tray too) and opens `headword` in its

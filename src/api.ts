@@ -95,11 +95,12 @@ export function openInMainWindow(headword: string): Promise<void> {
 }
 
 /**
- * Records `headword`, a "did you mean" suggestion chosen in the lookup window,
- * as a lookup (the lookup window may record nothing else).
+ * Records `headword`, a "did you mean" suggestion for `query` chosen in the
+ * lookup window, as a lookup (the lookup window may record nothing else).
+ * Rejects unless `headword` is among `query`'s suggestions.
  */
-export function chooseSuggestion(headword: string): Promise<void> {
-  return invoke("choose_suggestion", { headword });
+export function chooseSuggestion(query: string, headword: string): Promise<void> {
+  return invoke("choose_suggestion", { query, headword });
 }
 
 /**

@@ -340,11 +340,17 @@ struct OpenInMain<'a> {
     headword: &'a str,
 }
 
-/// Records `word`, a "did you mean" suggestion chosen in the lookup window:
-/// it counts as found.
-pub fn choose_suggestion<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
+/// Records `word`, a "did you mean" suggestion chosen in the lookup window
+/// for `query`, the word that found nothing: it counts as found. Refused
+/// unless `word` is among `query`'s suggestions, so the page can't record
+/// any word it likes.
+pub fn choose_suggestion<R: Runtime>(app: &AppHandle<R>, query: &str, word: &str) -> Result<(), String> {
     let state = app.state::<SharedLibrary>();
     let mut library = lock_library(&state);
+    let page = library.search(query, 0, 1).map_err(|e| e.to_string())?;
+    if !page.suggestions.iter().any(|suggestion| suggestion == word) {
+        return Err(format!("\"{word}\" isn't a suggestion for \"{query}\""));
+    }
     library.record_lookup(word).map_err(|e| e.to_string())
 }
 

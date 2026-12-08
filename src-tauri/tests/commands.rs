@@ -1256,8 +1256,24 @@ fn a_suggestion_chosen_in_the_lookup_window_is_recorded() {
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "the miss isn't recorded");
     let lookup = lookup_window(&app).expect("the lookup window opens");
 
-    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "hello" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
+}
+
+#[test]
+fn a_word_that_isnt_among_the_querys_suggestions_is_not_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "helo");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    // "bank" is a headword, but not a "did you mean" for "helo".
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "bank" }));
+    assert!(refused.is_err(), "{refused:?}");
+    // A query that finds something has no suggestions at all.
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "hello", "headword": "hello" }));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
 }
 
 #[test]
@@ -1271,7 +1287,7 @@ fn the_lookup_window_may_only_read_articles_and_choose_suggestions() {
     assert_eq!(article["sections"].as_array().unwrap().len(), 1);
     let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
     assert_eq!(page["suggestions"], json!(["hello"]));
-    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
     invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
     invoke_in(&lookup, "lookup_ready", json!({})).unwrap();
     invoke_in(&lookup, "lookup_present", json!({ "seq": 1 })).unwrap();
@@ -1517,7 +1533,7 @@ fn the_popup_may_only_show_hover_articles() {
         ("article", json!({ "headword": "hello" })),
         ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
         ("record_lookup", json!({ "headword": "bank" })),
-        ("choose_suggestion", json!({ "headword": "bank" })),
+        ("choose_suggestion", json!({ "query": "helo", "headword": "hello" })),
         ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
         ("lookup_ready", json!({})),
         ("lookup_present", json!({ "seq": 1 })),
