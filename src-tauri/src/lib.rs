@@ -7,6 +7,7 @@ pub mod hover;
 pub mod library;
 pub mod logging;
 pub mod lookup;
+mod placement_memory;
 pub mod window;
 pub mod preferences;
 pub mod protocol;
