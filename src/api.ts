@@ -418,7 +418,7 @@ export function ocrLanguages(): Promise<string[]> {
   return invoke("ocr_languages");
 }
 
-/** Calls `handler` when the settings were changed from the tray. */
+/** Calls `handler` when the settings were changed (from the tray or Settings). */
 export function onSettingsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("settings-changed", () => handler());
 }
