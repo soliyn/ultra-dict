@@ -1,12 +1,15 @@
 // The lookup window (src-tauri/src/lookup.rs): one reusable window that
 // shows the word the clipboard hotkey sends, or the main window's word on
-// Pop out, kept open while the main window looks up other words. It loads
-// with its first word in the query string (main.tsx); later words arrive
-// as events, each adding an entry to its own session history. Links
-// followed here stay in it and aren't recorded as recent lookups.
+// Pop out, kept open while the main window looks up other words. Words
+// arrive as events (the one sent while the page loaded from `lookupReady`),
+// each adding an entry to its own session history. Links followed here stay
+// in it and aren't recorded as recent lookups.
 //
-// Esc, × and "Open in main window" hide it, and it blanks itself first, so
-// the next word doesn't open on the last one's article. When nothing
+// Each word renders first and only then asks Rust to show the window
+// (`lookupPresent`). Esc, × and "Open in main window" hide it, and it blanks
+// itself first, then asks Rust to hide it (`lookupHide`), so the next word
+// doesn't open on the last one's article. Both name the word by its
+// sequence number, so Rust ignores them once a newer word has come. When nothing
 // matches it offers the "did you mean" suggestions, a chosen one being
 // recorded as a lookup. Its capability (src-tauri/capabilities/lookup.json)
 // allows only what this view needs.
@@ -22,16 +25,10 @@ import { strings } from "./strings";
 import { useHistory } from "./useHistory";
 import "./App.css";
 
-interface Props {
-  /** The word the window was opened on. */
-  word: string;
-}
-
-export default function LookupApp({ word }: Props) {
+export default function LookupApp() {
   const history = useHistory();
   const { open, back, forward } = history;
-  useEffect(() => open(word), [open, word]);
-  const current = history.current ?? word;
+  const current = history.current;
 
   // Changes made in the main window don't reach this one, except that a
   // dictionary finishing indexing may change the article.
@@ -43,6 +40,7 @@ export default function LookupApp({ word }: Props) {
 
   // The window is named after the word it shows.
   useEffect(() => {
+    if (current === null) return;
     getCurrentWindow()
       .setTitle(current)
       .catch(() => {});
@@ -53,46 +51,59 @@ export default function LookupApp({ word }: Props) {
   // "Open in main window" that failed, until dismissed or tried again.
   const [openError, setOpenError] = useState<string | null>(null);
 
-  // Hiding: blank the page, let that paint, then hide the window, so it
-  // shows again blank rather than on this article. A word arriving in the
-  // meantime cancels the hide.
+  // The latest word Rust sent, which `lookupPresent` and `lookupHide` name.
+  const seq = useRef(0);
+
+  // Hiding: blank the page, let that paint, then have Rust hide the window,
+  // so it shows again blank rather than on this article. A word arriving in
+  // the meantime cancels the hide (and Rust would ignore it anyway).
   const [blank, setBlank] = useState(false);
   const hides = useRef(0);
-  const hideWindow = useCallback(() => {
+  const hideWindow = useCallback((hideSeq: number) => {
+    if (hideSeq !== seq.current) return; // a newer word is showing
     const hide = ++hides.current;
     setBlank(true);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (hide !== hides.current) return;
-        getCurrentWindow()
-          .hide()
-          .catch(() => {});
+        if (hide === hides.current) api.lookupHide(hideSeq).catch(() => {});
       }),
     );
   }, []);
+  const [toPresent, setToPresent] = useState<{ seq: number } | null>(null);
   const show = useCallback(
-    (next: string) => {
+    (next: api.LookupWord) => {
       hides.current++;
+      seq.current = next.seq;
       setBlank(false);
-      open(next);
+      open(next.word);
+      setToPresent({ seq: next.seq });
     },
     [open],
   );
 
-  // The next words, and Esc or × to hide the window. Words sent while the
-  // page was loading wait in Rust until it listens.
+  // Shown once rendered: after the article for this word has been laid out.
+  useEffect(() => {
+    if (toPresent === null) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void api.lookupPresent(toPresent.seq).catch(() => {}));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [toPresent]);
+
+  // The next words, and Esc or × to hide the window. The word sent while
+  // the page was loading waits in Rust until it listens.
   useEffect(() => {
     let active = true;
     const unlisten = api.onLookup(show);
     void unlisten
-      .then(() => (active ? api.lookupReady() : []))
-      .then((waiting) => waiting.forEach(show))
+      .then(() => (active ? api.lookupReady() : null))
+      .then((waiting) => waiting && show(waiting))
       .catch(() => {});
     const unlistenHide = api.onLookupHide(hideWindow);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      hideWindow();
+      hideWindow(seq.current);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -131,11 +142,15 @@ export default function LookupApp({ word }: Props) {
           <button
             className="button"
             title={strings.openInMainHint}
+            disabled={current === null}
             onClick={() => {
+              if (current === null) return;
               setOpenError(null);
+              // The word shown now: a newer one arriving meanwhile stays.
+              const shownSeq = seq.current;
               api
                 .openInMainWindow(current)
-                .then(hideWindow)
+                .then(() => hideWindow(shownSeq))
                 .catch((e) => setOpenError(strings.openInMainFailed(String(e))));
             }}
           >
@@ -146,7 +161,7 @@ export default function LookupApp({ word }: Props) {
           notice={openError === null ? null : { message: openError, error: true }}
           onDismiss={() => setOpenError(null)}
         />
-        {!blank && (
+        {!blank && current !== null && (
           <ArticleView headword={current} libraryVersion={libraryVersion} onOpenEntry={open} noArticle={noArticle} />
         )}
       </main>

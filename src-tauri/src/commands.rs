@@ -186,10 +186,26 @@ pub async fn exit<R: Runtime>(app: AppHandle<R>) {
 }
 
 /// Called by the lookup window's page once it listens for words: returns
-/// the words sent while it was still loading, oldest first.
+/// the latest word sent while it was still loading, if any.
 #[tauri::command]
-pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
+pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::lookup::LookupWord> {
     crate::lookup::page_ready(&app)
+}
+
+/// Called by the lookup window's page once it has rendered word `seq`:
+/// shows the window (placed if it was hidden) and focuses it, unless a
+/// newer word has come since.
+#[tauri::command]
+pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(), String> {
+    crate::lookup::present(&app, seq).map_err(|e| format!("cannot show the lookup window: {e}"))
+}
+
+/// Called by the lookup window's page once it has blanked itself (on Esc,
+/// × or "Open in main window"): hides the window, unless a newer word than
+/// `seq` has come since.
+#[tauri::command]
+pub async fn lookup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::lookup::hide_word(&app, seq);
 }
 
 /// Shows the main window (from the tray too) and opens `headword` in its

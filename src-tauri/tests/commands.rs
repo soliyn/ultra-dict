@@ -453,14 +453,14 @@ fn pop_out_shows_the_word_in_the_lookup_window_unrecorded() {
     app.add("basic/basic.mdx");
     app.invoke("pop_out", json!({ "headword": "a b&c" })).unwrap();
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"));
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup"));
 
     app.invoke("pop_out", json!({ "headword": "go" })).unwrap();
     look_up_clipboard(&app, "hello");
     let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
     assert_eq!(others, ["lookup"], "pop-outs and the hotkey share one window");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["go", "hello"]));
+    assert_eq!(waiting, json!({ "seq": 3, "word": "hello" }));
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the hotkey's word");
 }
 
@@ -953,7 +953,8 @@ fn a_clipboard_lookup_that_finds_nothing_shows_the_text_unrecorded() {
     assert_eq!(look_up_clipboard(&app, "helo,").as_deref(), Some("helo"));
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=helo"));
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!({ "seq": 1, "word": "helo" }));
 }
 
 #[test]
@@ -962,15 +963,8 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
     app.add("basic/basic.mdx");
     look_up_clipboard(&app, "a b&c");
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(
-        window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"),
-        "{}",
-        window.url().unwrap()
-    );
-    let (send, words) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
-        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
-    });
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup"), "{}", window.url().unwrap());
+    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     look_up_clipboard(&app, "hello");
     look_up_clipboard(&app, "\"went\"");
@@ -982,11 +976,11 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
         .collect();
     assert_eq!(lookups, ["lookup"], "one lookup window, reused");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["hello", "went"]), "sent while the page loaded");
+    assert_eq!(waiting, json!({ "seq": 3, "word": "went" }), "the latest sent while the page loaded");
 
     look_up_clipboard(&app, "bank");
     let received: Vec<Value> = words.try_iter().collect();
-    assert_eq!(received, [json!("bank")], "sent once it is ready");
+    assert_eq!(received, [json!({ "seq": 4, "word": "bank" })], "sent once it is ready");
 }
 
 #[test]
@@ -995,22 +989,22 @@ fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
     app.add("basic/basic.mdx");
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let (send, words) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
-        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
-    });
+    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     // Still loading: its listener isn't up yet.
     look_up_clipboard(&app, "went");
     look_up_clipboard(&app, "bank");
     assert_eq!(words.try_iter().count(), 0, "nothing sent before the page is ready");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["went", "bank"]), "the page takes them once it listens");
+    assert_eq!(waiting, json!({ "seq": 3, "word": "bank" }), "the page takes the latest once it listens");
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None, "shown once presented");
+    invoke_in(&window, "lookup_present", json!({ "seq": 3 })).unwrap();
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), Some(3));
 
     look_up_clipboard(&app, "Polish");
-    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!("Polish")]);
+    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!({ "seq": 4, "word": "Polish" })]);
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!([]), "each word is given once");
+    assert_eq!(waiting, Value::Null, "each word is given once");
 }
 
 #[test]
@@ -1020,15 +1014,35 @@ fn closing_the_lookup_window_asks_its_page_to_hide_it() {
     let app = TestApp::new();
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let (send, hides) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::HIDE_EVENT, move |_| {
-        let _ = send.send(());
-    });
+    let hides = listen_to(&window, ultra_dict_lib::lookup::HIDE_EVENT);
     invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
 
     ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
-    hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    let hide = hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    assert_eq!(hide, json!(1), "the word shown");
+    invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None);
     assert!(lookup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
+fn an_outdated_present_or_hide_of_the_lookup_window_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let shown = || ultra_dict_lib::lookup::shown(app.app.handle());
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    look_up_clipboard(&app, "bank");
+    invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
+    assert_eq!(shown(), None, "a newer word is on its way");
+    invoke_in(&window, "lookup_present", json!({ "seq": 2 })).unwrap();
+    assert_eq!(shown(), Some(2));
+    invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(shown(), Some(2), "hiding an older word");
+    invoke_in(&window, "lookup_hide", json!({ "seq": 2 })).unwrap();
+    assert_eq!(shown(), None, "Esc hides it");
 }
 
 #[test]
@@ -1067,9 +1081,13 @@ fn the_lookup_window_may_only_read_articles_and_record_lookups() {
     assert_eq!(page["suggestions"], json!(["hello"]));
     invoke_in(&lookup, "record_lookup", json!({ "headword": "bank" })).unwrap();
     invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
-    invoke_in(&lookup, "plugin:window|hide", json!({ "label": "lookup" })).expect("Esc hides it");
+    invoke_in(&lookup, "lookup_ready", json!({})).unwrap();
+    invoke_in(&lookup, "lookup_present", json!({ "seq": 1 })).unwrap();
+    invoke_in(&lookup, "lookup_hide", json!({ "seq": 1 })).expect("Esc hides it");
 
     for (cmd, args) in [
+        ("plugin:window|hide", json!({ "label": "lookup" })),
+        ("popup_present", json!({ "seq": 1 })),
         ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
         ("remove_dictionary", json!({ "dictionaryId": id })),
         ("set_enabled", json!({ "dictionaryId": id, "enabled": false })),
@@ -1307,6 +1325,8 @@ fn the_popup_may_only_show_hover_articles() {
         ("record_lookup", json!({ "headword": "bank" })),
         ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
         ("lookup_ready", json!({})),
+        ("lookup_present", json!({ "seq": 1 })),
+        ("lookup_hide", json!({ "seq": 1 })),
         ("pop_out", json!({ "headword": "hello" })),
         ("settings", json!({})),
         ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
