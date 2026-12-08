@@ -237,6 +237,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::ocr_languages,
         commands::exit,
         commands::lookup_ready,
+        commands::choose_suggestion,
         commands::open_in_main_window,
         commands::popup_ready,
         commands::popup_present,

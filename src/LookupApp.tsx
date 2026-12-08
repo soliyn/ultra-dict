@@ -106,7 +106,7 @@ export default function LookupApp({ word }: Props) {
   const chooseSuggestion = useCallback(
     (suggestion: string) => {
       open(suggestion);
-      api.recordLookup(suggestion).catch(() => {});
+      api.chooseSuggestion(suggestion).catch(() => {});
     },
     [open],
   );
