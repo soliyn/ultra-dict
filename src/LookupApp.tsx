@@ -5,25 +5,33 @@
 // each adding an entry to its own session history. Links followed here stay
 // in it and aren't recorded as recent lookups.
 //
-// Each word renders first and only then asks Rust to show the window
-// (`lookupPresent`). Esc, × and "Open in main window" hide it, and it blanks
-// itself first, then asks Rust to hide it (`lookupHide`), so the next word
-// doesn't open on the last one's article. Both name the word by its
-// sequence number, so Rust ignores them once a newer word has come. When nothing
-// matches it offers the "did you mean" suggestions, a chosen one being
-// recorded as a lookup. Its capability (src-tauri/capabilities/lookup.json)
-// allows only what this view needs.
+// Showing and hiding go through `usePageHandshake` (src/pageHandshake.ts):
+// each word renders before the window shows, and Esc, × and "Open in main
+// window" blank the page before it hides, so the next word doesn't open on
+// the last one's article. When nothing matches it offers the "did you mean"
+// suggestions, a chosen one being recorded as a lookup. Its capability
+// (src-tauri/capabilities/lookup.json) allows only what this view needs.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "./api";
 import { ArticleView } from "./ArticleView";
 import { BackForward, useHistoryKeys } from "./HistoryNav";
 import { NoticeBox } from "./LibraryPages";
+import { afterPaint, type HandshakePort, usePageHandshake } from "./pageHandshake";
 import { Suggestions } from "./ResultsList";
 import { strings } from "./strings";
 import { useHistory } from "./useHistory";
 import "./App.css";
+
+const handshakePort: HandshakePort<api.LookupWord> = {
+  onWord: api.onLookup,
+  onHide: api.onLookupHide,
+  ready: api.lookupReady,
+  present: api.lookupPresent,
+  hide: api.lookupHide,
+  afterPaint,
+};
 
 export default function LookupApp() {
   const history = useHistory();
@@ -51,68 +59,19 @@ export default function LookupApp() {
   // "Open in main window" that failed, until dismissed or tried again.
   const [openError, setOpenError] = useState<string | null>(null);
 
-  // The latest word Rust sent, which `lookupPresent` and `lookupHide` name.
-  const seq = useRef(0);
+  // Each word Rust sends opens as a new history entry.
+  const { blank, shown, hide } = usePageHandshake(handshakePort, (next) => open(next.word));
 
-  // Hiding: blank the page, let that paint, then have Rust hide the window,
-  // so it shows again blank rather than on this article. A word arriving in
-  // the meantime cancels the hide (and Rust would ignore it anyway).
-  const [blank, setBlank] = useState(false);
-  const hides = useRef(0);
-  const hideWindow = useCallback((hideSeq: number) => {
-    if (hideSeq !== seq.current) return; // a newer word is showing
-    const hide = ++hides.current;
-    setBlank(true);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (hide === hides.current) api.lookupHide(hideSeq).catch(() => {});
-      }),
-    );
-  }, []);
-  const [toPresent, setToPresent] = useState<{ seq: number } | null>(null);
-  const show = useCallback(
-    (next: api.LookupWord) => {
-      hides.current++;
-      seq.current = next.seq;
-      setBlank(false);
-      open(next.word);
-      setToPresent({ seq: next.seq });
-    },
-    [open],
-  );
-
-  // Shown once rendered: after the article for this word has been laid out.
+  // Esc hides the window.
   useEffect(() => {
-    if (toPresent === null) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => void api.lookupPresent(toPresent.seq).catch(() => {}));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [toPresent]);
-
-  // The next words, and Esc or × to hide the window. The word sent while
-  // the page was loading waits in Rust until it listens.
-  useEffect(() => {
-    let active = true;
-    const unlisten = api.onLookup(show);
-    void unlisten
-      .then(() => (active ? api.lookupReady() : null))
-      .then((waiting) => waiting && show(waiting))
-      .catch(() => {});
-    const unlistenHide = api.onLookupHide(hideWindow);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      hideWindow(seq.current);
+      hide(shown());
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      active = false;
-      window.removeEventListener("keydown", onKeyDown);
-      void unlisten.then((stop) => stop());
-      void unlistenHide.then((stop) => stop());
-    };
-  }, [show, hideWindow]);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hide, shown]);
 
   const chooseSuggestion = useCallback(
     (suggestion: string) => {
@@ -147,10 +106,10 @@ export default function LookupApp() {
               if (current === null) return;
               setOpenError(null);
               // The word shown now: a newer one arriving meanwhile stays.
-              const shownSeq = seq.current;
+              const shownSeq = shown();
               api
                 .openInMainWindow(current)
-                .then(() => hideWindow(shownSeq))
+                .then(() => hide(shownSeq))
                 .catch((e) => setOpenError(strings.openInMainFailed(String(e))));
             }}
           >
