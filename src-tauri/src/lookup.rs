@@ -27,7 +27,6 @@
 //! "Open in main window" is [`open_in_main_window`].
 //! `capabilities/lookup.json` grants it only what that view needs.
 
-use std::sync::mpsc::Sender;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use regex::Regex;
@@ -38,9 +37,10 @@ use tauri::{
 };
 
 use crate::handshake::{Dismiss, Handshake, Sent};
+use crate::placement_memory::{Change, Keep, Remembered, Shown};
 pub use crate::window::{Rect, Screen};
 use crate::window::{self, MAIN_LABEL, clamped, screen_near};
-use crate::settings::{LookupWindowPlacement, Position, Size};
+use crate::settings::LookupWindowPlacement;
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Label of the lookup window, matched by its capability.
@@ -173,7 +173,7 @@ pub fn hide_word<R: Runtime>(app: &AppHandle<R>, seq: u64) {
     if !lock(&state.page).hide(seq) {
         return;
     }
-    save_placement(app);
+    closing(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
@@ -209,7 +209,8 @@ fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWi
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> tauri::Result<()> {
     let saved = lock_settings(&app.state::<SharedSettings>()).get().lookup_window;
     let rect = placement(saved, &window::screens(window)?, window.cursor_position()?);
-    lock(&app.state::<LookupState>().tracker).placed(rect);
+    // Its sizes are kept physical, so the scale doesn't count.
+    app.state::<LookupState>().placement.placed(rect, window.scale_factor()?);
     // Position first: moving to a monitor with another scale may resize it.
     window.set_position(rect.position)?;
     window.set_size(rect.size)
@@ -283,85 +284,19 @@ fn centred_in(area: &PhysicalRect<i32, u32>, size: PhysicalSize<u32>) -> Physica
     )
 }
 
-/// The window's state when it reports a move or resize.
-#[derive(Debug, Clone, Copy)]
-struct Shown {
-    visible: bool,
-    minimized: bool,
-    maximized: bool,
-}
-
-/// What the user changed since the last save: each `None` if unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct PendingPlacement {
-    size: Option<Size>,
-    position: Option<Position>,
-}
-
-/// Tells the user's moves and resizes of the lookup window from the app's
-/// own placement and from minimising or maximising, and keeps them until
-/// they are saved.
-#[derive(Debug, Default)]
-struct Tracker {
-    /// Where the app last put the window.
-    placed: Option<Rect>,
-    pending: PendingPlacement,
-}
-
-/// Where Windows reports a minimised window to be.
-const MINIMIZED_AT: i32 = -32000;
-
-impl Tracker {
-    /// Notes that the app put the window at `rect`.
-    fn placed(&mut self, rect: Rect) {
-        self.placed = Some(rect);
-    }
-
-    /// Notes a move; `true` if it was the user's.
-    fn moved(&mut self, position: PhysicalPosition<i32>, shown: Shown) -> bool {
-        let user = Self::by_user(shown)
-            && position.x > MINIMIZED_AT
-            && self.placed.is_none_or(|placed| placed.position != position);
-        if user {
-            self.pending.position = Some(Position { x: position.x, y: position.y });
-        }
-        user
-    }
-
-    /// Notes a resize; `true` if it was the user's.
-    fn resized(&mut self, size: PhysicalSize<u32>, shown: Shown) -> bool {
-        let user = Self::by_user(shown)
-            && size.width > 0
-            && size.height > 0
-            && self.placed.is_none_or(|placed| placed.size != size);
-        if user {
-            self.pending.size = Some(Size { width: size.width, height: size.height });
-        }
-        user
-    }
-
-    /// Only a visible window in its normal state is moved by the user: the
-    /// app places it while hidden.
-    fn by_user(shown: Shown) -> bool {
-        shown.visible && !shown.minimized && !shown.maximized
-    }
-
-    /// The changes not saved yet, if any; they count as saved from now on.
-    fn take(&mut self) -> Option<PendingPlacement> {
-        let pending = std::mem::take(&mut self.pending);
-        (pending != PendingPlacement::default()).then_some(pending)
-    }
-}
-
 /// The lookup window's state, managed when the window is first created.
-#[derive(Default)]
 struct LookupState {
-    tracker: Mutex<Tracker>,
-    /// Wakes the thread that saves the placement once the window is still.
-    saver: Mutex<Option<Sender<()>>>,
+    /// Where the user moved and how they resized it, not saved yet.
+    placement: Remembered,
     /// The words sent to the page, the latest until the page presents it,
     /// and the word on screen (its sequence number).
     page: Mutex<Handshake<LookupWord, (), u64>>,
+}
+
+impl Default for LookupState {
+    fn default() -> Self {
+        Self { placement: Remembered::new(Keep::PositionAndSize), page: Mutex::default() }
+    }
 }
 
 /// A word for the lookup window's page.
@@ -380,7 +315,7 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<LookupState>() else {
         return;
     };
-    save_placement(app);
+    closing(app);
     let dismissed = lock(&state.page).close();
     let hide_now = match dismissed {
         Dismiss::Ignored => false,
@@ -431,29 +366,29 @@ pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result
         .map_err(|e| format!("cannot open the main window: {e}"))
 }
 
-/// Tracks the user's moves and resizes of `window` and saves them: once it
-/// has been still for [`window::SAVE_DELAY`], and at once when it loses focus (as
-/// when it is hidden).
+/// Feeds the window's moves, resizes and focus loss to its placement
+/// memory, which has them saved once it is still for
+/// [`placement_memory::SAVE_DELAY`](crate::placement_memory::SAVE_DELAY),
+/// and at once when it loses focus (as when it is hidden).
 fn track_placement<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, event: &WindowEvent) {
-    let state = app.state::<LookupState>();
-    let shown = || Shown {
+    let change = match event {
+        WindowEvent::Moved(position) => Change::Moved(*position),
+        WindowEvent::Resized(size) => Change::Resized(*size),
+        WindowEvent::Focused(false) => Change::FocusLost,
+        _ => return,
+    };
+    let shown = Shown {
         visible: window.is_visible().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
         maximized: window.is_maximized().unwrap_or(false),
     };
-    let changed = match event {
-        WindowEvent::Moved(position) => lock(&state.tracker).moved(*position, shown()),
-        WindowEvent::Resized(size) => lock(&state.tracker).resized(*size, shown()),
-        WindowEvent::Focused(false) => {
-            save_placement(app);
-            false
-        }
-        _ => false,
-    };
-    if changed {
-        let mut saver = lock(&state.saver);
-        let saver = saver.get_or_insert_with(|| window::spawn_saver(app.clone(), save_placement));
-        let _ = saver.send(());
+    app.state::<LookupState>().placement.change(app, change, shown, save_placement);
+}
+
+/// Saves the lookup window's placement at once, as it is hidden or closed.
+fn closing<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<LookupState>() {
+        state.placement.change(app, Change::Closing, Shown::HIDDEN, save_placement);
     }
 }
 
@@ -464,7 +399,7 @@ pub fn save_placement<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<LookupState>() else {
         return;
     };
-    let Some(pending) = lock(&state.tracker).take() else {
+    let Some(pending) = state.placement.take() else {
         return;
     };
     let settings = app.state::<SharedSettings>();
@@ -486,7 +421,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Destroys the lookup window, so a hidden one doesn't keep the app
 /// running once the main window is gone. Its placement is saved first.
 pub fn close<R: Runtime>(app: &AppHandle<R>) {
-    save_placement(app);
+    closing(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.destroy();
     }
@@ -495,6 +430,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{Position, Size};
 
     fn screen(x: i32, y: i32, width: u32, height: u32, scale: f64) -> Screen {
         Screen {
@@ -587,62 +523,5 @@ mod tests {
     fn without_monitors_the_saved_placement_or_the_default_is_used() {
         let unset = LookupWindowPlacement::default();
         assert_eq!(placement(unset, &[], PhysicalPosition::new(0.0, 0.0)), rect(0, 0, 500, 600));
-    }
-
-    const SHOWN: Shown = Shown { visible: true, minimized: false, maximized: false };
-
-    /// A tracker for a window placed by the app at (710, 240), 500x600.
-    fn placed_tracker() -> Tracker {
-        let mut tracker = Tracker::default();
-        tracker.placed(rect(710, 240, 500, 600));
-        tracker
-    }
-
-    #[test]
-    fn a_move_by_the_user_is_remembered_and_a_resize_separately() {
-        let mut tracker = placed_tracker();
-        assert!(tracker.resized(PhysicalSize::new(700, 650), SHOWN));
-        assert_eq!(
-            tracker.take(),
-            Some(PendingPlacement { size: Some(Size { width: 700, height: 650 }), position: None }),
-            "the position stays unset until the window is moved"
-        );
-        assert_eq!(tracker.take(), None, "taken once");
-        assert!(tracker.moved(PhysicalPosition::new(20, 30), SHOWN));
-        assert!(tracker.moved(PhysicalPosition::new(-25, 35), SHOWN));
-        assert_eq!(
-            tracker.take(),
-            Some(PendingPlacement { size: None, position: Some(Position { x: -25, y: 35 }) }),
-            "the last position"
-        );
-    }
-
-    #[test]
-    fn the_apps_own_placement_is_not_remembered() {
-        let mut tracker = Tracker::default();
-        let hidden = Shown { visible: false, ..SHOWN };
-        // Created hidden, then placed, maybe resized by a change of scale on the way.
-        assert!(!tracker.moved(PhysicalPosition::new(100, 100), hidden));
-        assert!(!tracker.resized(PhysicalSize::new(750, 900), hidden));
-        tracker.placed(rect(710, 240, 500, 600));
-        // Shown: events reporting the placement itself.
-        assert!(!tracker.moved(PhysicalPosition::new(710, 240), SHOWN));
-        assert!(!tracker.resized(PhysicalSize::new(500, 600), SHOWN));
-        assert_eq!(tracker.take(), None);
-    }
-
-    #[test]
-    fn minimising_and_maximising_are_not_remembered() {
-        let mut tracker = placed_tracker();
-        let minimized = Shown { minimized: true, ..SHOWN };
-        assert!(!tracker.moved(PhysicalPosition::new(-32000, -32000), minimized));
-        assert!(!tracker.resized(PhysicalSize::new(0, 0), minimized));
-        // Some events come before the window reports itself minimised.
-        assert!(!tracker.moved(PhysicalPosition::new(-32000, -32000), SHOWN));
-        assert!(!tracker.resized(PhysicalSize::new(0, 0), SHOWN));
-        let maximized = Shown { maximized: true, ..SHOWN };
-        assert!(!tracker.moved(PhysicalPosition::new(-8, -8), maximized));
-        assert!(!tracker.resized(PhysicalSize::new(1920, 1000), maximized));
-        assert_eq!(tracker.take(), None);
     }
 }

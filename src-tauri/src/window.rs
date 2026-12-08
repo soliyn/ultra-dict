@@ -2,9 +2,6 @@
 //! configuration the lookup window and the hover popup copy from it, and
 //! the geometry their placements use.
 
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::Duration;
-
 use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, PhysicalPosition, PhysicalRect, PhysicalSize, Runtime, WebviewUrl, WebviewWindow};
 
@@ -85,28 +82,6 @@ pub(crate) fn screen_near(screens: &[Screen], point: PhysicalPosition<f64>) -> O
 /// `size`, no larger than `area`.
 pub(crate) fn clamped(size: PhysicalSize<u32>, area: &PhysicalRect<i32, u32>) -> PhysicalSize<u32> {
     PhysicalSize::new(size.width.min(area.size.width), size.height.min(area.size.height))
-}
-
-/// How long a window must stay still before its placement is saved.
-pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
-
-/// Starts a thread that calls `save` [`SAVE_DELAY`] after the last change
-/// it is told of (by a send on the result), until the sender is dropped.
-pub(crate) fn spawn_saver<R: Runtime>(app: AppHandle<R>, save: fn(&AppHandle<R>)) -> Sender<()> {
-    let (send, changes) = mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        while changes.recv().is_ok() {
-            loop {
-                match changes.recv_timeout(SAVE_DELAY) {
-                    Ok(()) => {}
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            }
-            save(&app);
-        }
-    });
-    send
 }
 
 #[cfg(test)]
