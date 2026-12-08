@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     "lookup_ready",
     "lookup_present",
     "lookup_hide",
+    "choose_suggestion",
     "open_in_main_window",
     "popup_ready",
     "popup_present",

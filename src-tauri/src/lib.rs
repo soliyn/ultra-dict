@@ -239,6 +239,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::lookup_ready,
         commands::lookup_present,
         commands::lookup_hide,
+        commands::choose_suggestion,
         commands::open_in_main_window,
         commands::popup_ready,
         commands::popup_present,

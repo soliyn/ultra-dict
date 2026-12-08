@@ -9,7 +9,7 @@
 		"core:window:allow-set-title",
 		"allow-article",
 		"allow-search",
-		"allow-record-lookup",
+		"allow-choose-suggestion",
 		"allow-set-allow-scripts",
 		"allow-lookup-ready",
 		"allow-lookup-present",

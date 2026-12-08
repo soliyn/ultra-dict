@@ -95,13 +95,19 @@ export function openInMainWindow(headword: string): Promise<void> {
 }
 
 /**
- * Calls `handler` with each word "Open in main window" sends the main window,
- * and whether to record it as a lookup (not when it has no article).
+ * Records `headword`, a "did you mean" suggestion chosen in the lookup window,
+ * as a lookup (the lookup window may record nothing else).
  */
-export function onOpenInMain(handler: (word: string, record: boolean) => void): Promise<UnlistenFn> {
-  return listen<{ headword: string; record: boolean }>("open-in-main", (e) =>
-    handler(e.payload.headword, e.payload.record),
-  );
+export function chooseSuggestion(headword: string): Promise<void> {
+  return invoke("choose_suggestion", { headword });
+}
+
+/**
+ * Calls `handler` with each word "Open in main window" sends the main window.
+ * Rust has already recorded it as a lookup if it has an article.
+ */
+export function onOpenInMain(handler: (word: string) => void): Promise<UnlistenFn> {
+  return listen<{ headword: string }>("open-in-main", (e) => handler(e.payload.headword));
 }
 
 export interface FolderInfo {

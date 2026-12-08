@@ -56,7 +56,7 @@ pub const LOOKUP_EVENT: &str = "lookup";
 pub const HIDE_EVENT: &str = "lookup-hide";
 
 /// Event asking the main window to open a word in its active tab, sent by
-/// "Open in main window" (`{ headword, record }`, see [`open_in_main_window`]).
+/// "Open in main window" (`{ headword }`, see [`open_in_main_window`]).
 pub const OPEN_IN_MAIN_EVENT: &str = "open-in-main";
 
 /// The app page in lookup mode.
@@ -403,21 +403,31 @@ pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Option<LookupWord> {
 #[derive(Clone, Serialize)]
 struct OpenInMain<'a> {
     headword: &'a str,
-    /// Whether to record it as a lookup: not when it has no article, as
-    /// copied text that found nothing stays out of the recent lookups.
-    record: bool,
+}
+
+/// Records `word`, a "did you mean" suggestion chosen in the lookup window:
+/// it counts as found.
+pub fn choose_suggestion<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
+    let state = app.state::<SharedLibrary>();
+    let mut library = lock_library(&state);
+    library.record_lookup(word).map_err(|e| e.to_string())
 }
 
 /// Shows, unminimises and focuses the main window, even from the tray, and
 /// asks it to open `word` in its active tab (as [`OPEN_IN_MAIN_EVENT`]).
+/// The word is recorded as a lookup here, but only if it has an article, as
+/// copied text that found nothing stays out of the recent lookups; the main
+/// window doesn't record it again.
 pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
-    let found = {
+    {
         let state = app.state::<SharedLibrary>();
-        let library = lock_library(&state);
-        !library.article(word).map_err(|e| e.to_string())?.sections.is_empty()
-    };
+        let mut library = lock_library(&state);
+        if !library.article(word).map_err(|e| e.to_string())?.sections.is_empty() {
+            library.record_lookup(word).map_err(|e| e.to_string())?;
+        }
+    }
     crate::tray::show_main(app);
-    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, OpenInMain { headword: word, record: found })
+    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, OpenInMain { headword: word })
         .map_err(|e| format!("cannot open the main window: {e}"))
 }
 
