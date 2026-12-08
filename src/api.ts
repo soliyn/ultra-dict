@@ -128,7 +128,7 @@ export interface Article {
 }
 
 /** What a hover lookup shows: one dictionary's section for the headword. */
-export interface HoverArticle {
+export interface PopupArticle {
   /** The headword found, in the dictionary's spelling. */
   headword: string;
   hasIcon: boolean;
@@ -141,7 +141,7 @@ export interface PopupWord {
   seq: number;
   /** Whether the popup opens afresh; otherwise the word is a back step. */
   fresh: boolean;
-  article: HoverArticle;
+  article: PopupArticle;
 }
 
 /** Calls `handler` with each word sent to the hover popup. */
@@ -173,7 +173,7 @@ export function popupHide(seq: number): Promise<void> {
 }
 
 /** The hover lookup's article for `headword` (the first dictionary that has it exactly), or null. */
-export function hoverArticle(headword: string): Promise<HoverArticle | null> {
+export function hoverArticle(headword: string): Promise<PopupArticle | null> {
   return invoke("hover_article", { headword });
 }
 

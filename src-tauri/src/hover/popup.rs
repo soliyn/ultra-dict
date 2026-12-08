@@ -38,7 +38,7 @@ use tauri::{
 use super::placement::{HEIGHT, WIDTH, placement, word_screen};
 use super::{Point, Rect};
 use crate::dto::ArticleSection;
-use crate::handshake::{Dismiss, Handshake, Send};
+use crate::handshake::{Dismiss, Handshake, Sent};
 use crate::library;
 use crate::settings::Size;
 use crate::window::{self, Rect as WindowRect};
@@ -169,7 +169,7 @@ pub(super) fn show<R: Runtime>(app: &AppHandle<R>, found: &library::HoverArticle
         let payload = PopupWord { seq, fresh: !in_place, article: found.clone().into() };
         (payload, Pending { word, at, scale, stay: in_place })
     });
-    if let Send::Emit(payload) = sent {
+    if let Sent::Emit(payload) = sent {
         app.emit_to(LABEL, SHOW_EVENT, payload)?;
     }
     Ok(())
@@ -230,12 +230,12 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, seq: u64) {
         return;
     };
     let dismissed = lock(&state.inner).page.dismiss(seq);
-    carry_out(app, dismissed);
+    hide_as(app, dismissed);
 }
 
 /// Hides the popup as `dismissed` says: through its page, or at once if the
 /// page can't be asked.
-fn carry_out<R: Runtime>(app: &AppHandle<R>, dismissed: Dismiss) {
+fn hide_as<R: Runtime>(app: &AppHandle<R>, dismissed: Dismiss) {
     match dismissed {
         Dismiss::Ignored => {}
         Dismiss::AskPage(seq) => {
@@ -289,7 +289,7 @@ fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let dismissed = lock(&state(&handle).inner).page.close();
-            carry_out(&handle, dismissed);
+            hide_as(&handle, dismissed);
         }
         WindowEvent::Resized(size) => resized(&handle, *size),
         WindowEvent::Moved(position) => moved(&handle, *position),

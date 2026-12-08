@@ -15,7 +15,7 @@
 
 /// What [`Handshake::send`] says to do with the word.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Send<P> {
+pub enum Sent<P> {
     /// Emit it to the page, which listens.
     Emit(P),
     /// Nothing: it waits for [`Handshake::page_ready`].
@@ -54,15 +54,15 @@ impl<P, T, S> Default for Handshake<P, T, S> {
 
 impl<P, T, S> Handshake<P, T, S> {
     /// A new word: `make` builds its payload and what presenting it needs.
-    pub fn send(&mut self, make: impl FnOnce(u64) -> (P, T)) -> Send<P> {
+    pub fn send(&mut self, make: impl FnOnce(u64) -> (P, T)) -> Sent<P> {
         self.seq += 1;
         let (payload, pending) = make(self.seq);
         self.pending = Some((self.seq, pending));
         if self.ready {
-            Send::Emit(payload)
+            Sent::Emit(payload)
         } else {
             self.waiting = Some(payload);
-            Send::Held
+            Sent::Held
         }
     }
 
@@ -105,6 +105,7 @@ impl<P, T, S> Handshake<P, T, S> {
         self.pending = None;
         true
     }
+
     /// Word `seq` is to hide (a dismissal rule fired): no longer shown from
     /// now on, and on screen once the page has blanked itself.
     pub fn dismiss(&mut self, seq: u64) -> Dismiss {
@@ -128,7 +129,7 @@ mod tests {
     #[test]
     fn a_word_sent_before_the_page_is_ready_is_held_until_it_is() {
         let mut page: Handshake<&str, (), ()> = Handshake::default();
-        assert_eq!(page.send(|_| ("fox", ())), Send::Held);
+        assert_eq!(page.send(|_| ("fox", ())), Sent::Held);
         assert_eq!(page.page_ready(), Some("fox"));
         assert_eq!(page.page_ready(), None, "delivered once");
     }
@@ -143,8 +144,8 @@ mod tests {
     #[test]
     fn only_the_latest_word_is_presented_and_only_once() {
         let mut page = ready();
-        assert_eq!(page.send(|seq| (seq, "first place")), Send::Emit(1));
-        assert_eq!(page.send(|seq| (seq, "second place")), Send::Emit(2));
+        assert_eq!(page.send(|seq| (seq, "first place")), Sent::Emit(1));
+        assert_eq!(page.send(|seq| (seq, "second place")), Sent::Emit(2));
         assert_eq!(page.present(1), None, "outdated");
         assert_eq!(page.present(2), Some("second place"));
         assert_eq!(page.present(2), None, "once");
@@ -196,7 +197,7 @@ mod tests {
 
     #[test]
     fn closing_while_the_page_isnt_listening_hides_the_window_at_once() {
-        // Shown, then the page reloaded and doesn't listen yet.
+        // Shown, though its page never said it listens.
         let mut page: Handshake<u64, (), ()> = Handshake::default();
         page.send(|seq| (seq, ()));
         page.present(1).expect("latest");

@@ -27,7 +27,7 @@ interface Entry {
   id: number;
   headword: string;
   /** null when an entry link found nothing. */
-  article: api.HoverArticle | null;
+  article: api.PopupArticle | null;
 }
 
 export default function PopupApp() {
