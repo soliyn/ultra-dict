@@ -31,6 +31,7 @@ const handshakePort: HandshakePort<api.LookupWord> = {
   ready: api.lookupReady,
   present: api.lookupPresent,
   hide: api.lookupHide,
+  openInMain: api.openInMainWindow,
   afterPaint,
 };
 
@@ -57,7 +58,7 @@ export default function LookupApp() {
   const [openError, setOpenError] = useState<string | null>(null);
 
   // Each word Rust sends opens as a new history entry.
-  const { blank, shown, hide } = usePageHandshake(handshakePort, (next) => open(next.word));
+  const { blank, shown, hide, openInMain } = usePageHandshake(handshakePort, (next) => open(next.word));
 
   // Esc hides the window.
   useEffect(() => {
@@ -104,12 +105,7 @@ export default function LookupApp() {
             onClick={() => {
               if (current === null) return;
               setOpenError(null);
-              // The word shown now: a newer one arriving meanwhile stays.
-              const shownSeq = shown();
-              api
-                .openInMainWindow(current)
-                .then(() => hide(shownSeq))
-                .catch((e) => setOpenError(strings.openInMainFailed(String(e))));
+              openInMain(current).catch((e) => setOpenError(strings.openInMainFailed(String(e))));
             }}
           >
             {strings.openInMain}

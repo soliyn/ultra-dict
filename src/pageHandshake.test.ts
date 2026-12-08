@@ -40,6 +40,10 @@ function fakePage() {
       log.push(`hide ${seq}`);
       return Promise.resolve();
     },
+    openInMain(headword) {
+      log.push(`open in main ${headword}`);
+      return wait<void>("open in main");
+    },
     afterPaint(callback) {
       paints.push(callback);
       return () => {
@@ -66,6 +70,7 @@ function fakePage() {
   }
   return {
     handshake,
+    port,
     log,
     answer,
     paint,
@@ -185,6 +190,46 @@ describe("PageHandshake", () => {
     page.paint();
     expect(page.log.filter((line) => line.startsWith("present"))).toEqual([]);
     expect(page.log[page.log.length - 1]).toBe("hide 2");
+  });
+
+  test("opens the word in the main window, then hides the word shown when it asked", async () => {
+    const page = fakePage();
+    page.handshake.start();
+    await page.answer("listen word");
+    page.sendWord({ seq: 1, word: "cat" });
+    const opened = page.handshake.openInMain("cat");
+    expect(page.log[page.log.length - 1]).toBe("open in main cat");
+    expect(page.log).not.toContain("blank");
+
+    await page.answer("open in main");
+    await opened;
+    page.paint();
+    expect(page.log.slice(-2)).toEqual(["blank", "hide 1"]);
+  });
+
+  test("a word arriving while the main window opens stays", async () => {
+    const page = fakePage();
+    page.handshake.start();
+    await page.answer("listen word");
+    page.sendWord({ seq: 1, word: "cat" });
+    const opened = page.handshake.openInMain("cat");
+    page.sendWord({ seq: 2, word: "dog" });
+    await page.answer("open in main");
+    await opened;
+    page.paint();
+    expect(page.log).not.toContain("blank");
+    expect(page.log.filter((line) => line.startsWith("hide"))).toEqual([]);
+  });
+
+  test("a failed open in the main window rejects and leaves the word shown", async () => {
+    const page = fakePage();
+    page.port.openInMain = () => Promise.reject(new Error("no main window"));
+    page.handshake.start();
+    await page.answer("listen word");
+    page.sendWord({ seq: 1, word: "cat" });
+    await expect(page.handshake.openInMain("cat")).rejects.toThrow("no main window");
+    page.paint();
+    expect(page.log).not.toContain("blank");
   });
 
   test("never says ready once stopped before it listened", async () => {

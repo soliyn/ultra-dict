@@ -35,6 +35,7 @@ const handshakePort: HandshakePort<api.PopupWord> = {
   ready: api.popupReady,
   present: api.popupPresent,
   hide: api.popupHide,
+  openInMain: api.openInMainWindow,
   afterPaint,
 };
 
@@ -49,7 +50,7 @@ export default function PopupApp() {
   latestVersion.current = libraryVersion;
 
   // Each word Rust sends starts the history afresh or adds a back step.
-  const { blank, shown, hide } = usePageHandshake(handshakePort, (word) => {
+  const { blank, shown, hide, openInMain } = usePageHandshake(handshakePort, (word) => {
     const entry: Entry = {
       id: nextId.current++,
       headword: word.article.headword,
@@ -132,12 +133,7 @@ export default function PopupApp() {
           title={strings.openInMainHint}
           onClick={() => {
             setFailure(null);
-            // The word shown now: a newer one arriving meanwhile stays.
-            const shownSeq = shown();
-            api
-              .openInMainWindow(current.headword)
-              .then(() => hide(shownSeq))
-              .catch((e) => setFailure(strings.openInMainFailed(String(e))));
+            openInMain(current.headword).catch((e) => setFailure(strings.openInMainFailed(String(e))));
           }}
         >
           {strings.openInMain}
