@@ -13,7 +13,7 @@ import { EMPTY_HISTORY, HistoryState, historyBack, historyForward, historyOpen }
 export interface ArticleTab {
   kind: "article";
   id: number;
-  history: HistoryState;
+  history: HistoryState<string>;
   /** The recent lookups replace the article (a tab with a word). */
   recentOpen: boolean;
 }

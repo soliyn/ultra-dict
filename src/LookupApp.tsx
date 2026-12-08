@@ -22,6 +22,7 @@ import { afterPaint, type HandshakePort, usePageHandshake } from "./pageHandshak
 import { Suggestions } from "./ResultsList";
 import { strings } from "./strings";
 import { useHistory } from "./useHistory";
+import { useLibraryVersion } from "./useLibraryVersion";
 import "./App.css";
 
 const handshakePort: HandshakePort<api.LookupWord> = {
@@ -34,17 +35,13 @@ const handshakePort: HandshakePort<api.LookupWord> = {
 };
 
 export default function LookupApp() {
-  const history = useHistory();
+  const history = useHistory<string>();
   const { open, back, forward } = history;
   const current = history.current;
 
   // Changes made in the main window don't reach this one, except that a
   // dictionary finishing indexing may change the article.
-  const [libraryVersion, setLibraryVersion] = useState(0);
-  useEffect(() => {
-    const unlisten = api.onIndexing((event) => event.finished && setLibraryVersion((v) => v + 1));
-    return () => void unlisten.then((stop) => stop());
-  }, []);
+  const { libraryVersion } = useLibraryVersion();
 
   // The window is named after the word it shows.
   useEffect(() => {
