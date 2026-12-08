@@ -1,18 +1,19 @@
 {
 	"$schema": "../gen/schemas/desktop-schema.json",
 	"identifier": "lookup",
-	"description": "Capability for the clipboard lookup window: articles, search (for \"did you mean\"), recording a chosen suggestion, the scripts toggle, events (the next word, indexing), its title, hiding itself (Esc), taking the words sent while it loaded, and \"Open in main window\"",
+	"description": "Capability for the clipboard lookup window: articles, search (for \"did you mean\"), recording a chosen suggestion, the scripts toggle, events (the next word, hiding, indexing), its title, the page handshake (taking the word sent while it loaded, presenting a rendered word, hiding once blank), and \"Open in main window\"",
 	"windows": ["lookup"],
 	"permissions": [
 		"core:event:allow-listen",
 		"core:event:allow-unlisten",
 		"core:window:allow-set-title",
-		"core:window:allow-hide",
 		"allow-article",
 		"allow-search",
 		"allow-choose-suggestion",
 		"allow-set-allow-scripts",
 		"allow-lookup-ready",
+		"allow-lookup-present",
+		"allow-lookup-hide",
 		"allow-open-in-main-window"
 	]
 }

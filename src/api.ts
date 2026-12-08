@@ -47,30 +47,46 @@ export function onIndexing(handler: (event: IndexingEvent) => void): Promise<Unl
   return listen<IndexingEvent>("indexing", (e) => handler(e.payload));
 }
 
-/**
- * Calls `handler` with each word the clipboard hotkey or Pop out sends the
- * lookup window (src-tauri/src/lookup.rs). Resolves to the unsubscribe
- * function.
- */
-export function onLookup(handler: (word: string) => void): Promise<UnlistenFn> {
-  return listen<string>("lookup", (e) => handler(e.payload));
+/** A word for the lookup window (src-tauri/src/lookup.rs). */
+export interface LookupWord {
+  /** Numbers the words, newest highest; `lookupPresent` and `lookupHide` name one. */
+  seq: number;
+  word: string;
 }
 
 /**
- * Calls `handler` when × asks the lookup window's page to hide the window
- * (it blanks itself first). Resolves to the unsubscribe function.
+ * Calls `handler` with each word the clipboard hotkey or Pop out sends the
+ * lookup window. Resolves to the unsubscribe function.
  */
-export function onLookupHide(handler: () => void): Promise<UnlistenFn> {
-  return listen("lookup-hide", () => handler());
+export function onLookup(handler: (word: LookupWord) => void): Promise<UnlistenFn> {
+  return listen<LookupWord>("lookup", (e) => handler(e.payload));
+}
+
+/**
+ * Calls `handler` when × asks the lookup window's page to hide word `seq`:
+ * blank, then `lookupHide(seq)`. Resolves to the unsubscribe function.
+ */
+export function onLookupHide(handler: (seq: number) => void): Promise<UnlistenFn> {
+  return listen<number>("lookup-hide", (e) => handler(e.payload));
 }
 
 /**
  * Tells Rust the lookup window listens for words (call once `onLookup`'s
- * listener is up). Resolves to the words sent while the page was loading,
- * oldest first.
+ * listener is up). Resolves to the latest word sent while the page was
+ * loading, if any.
  */
-export function lookupReady(): Promise<string[]> {
+export function lookupReady(): Promise<LookupWord | null> {
   return invoke("lookup_ready");
+}
+
+/** Shows and focuses the lookup window once word `seq` is rendered (placed if it was hidden). */
+export function lookupPresent(seq: number): Promise<void> {
+  return invoke("lookup_present", { seq });
+}
+
+/** Hides the lookup window once it is blank, unless a word newer than `seq` came. */
+export function lookupHide(seq: number): Promise<void> {
+  return invoke("lookup_hide", { seq });
 }
 
 /** Shows the main window (from the tray too) and opens `headword` in its active tab. */
