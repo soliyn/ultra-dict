@@ -7,7 +7,9 @@ pub mod hover;
 pub mod library;
 pub mod logging;
 pub mod lookup;
+mod placement_memory;
 pub mod window;
+pub mod preferences;
 pub mod protocol;
 pub mod settings;
 pub mod tray;
@@ -18,9 +20,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 
 use crate::commands::{INDEXING_EVENT, IndexingEvent};
-use crate::hotkey::{Active, ActiveHotkey, ActiveHover, HotkeyStatus, Switch};
+use crate::hotkey::{ActiveHotkey, ActiveHover};
 use crate::library::{Library, LibraryError};
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::SettingsStore;
 
 /// The library as Tauri state, shared by the commands and the `dict` scheme.
 pub type SharedLibrary = Mutex<Library>;
@@ -141,10 +143,10 @@ pub fn run() {
             // On the main thread, but before the event loop runs, so nothing
             // else can be waiting for the hotkey yet.
             app.manage(ActiveHotkey::system(app.handle()));
-            apply_hotkey(app.handle());
+            preferences::apply_hotkey(app.handle());
             // Likewise the hover chord.
             app.manage(ActiveHover::system(app.handle()));
-            apply_hover(app.handle());
+            preferences::apply_hover(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -156,38 +158,6 @@ pub fn run() {
                 log.finish();
             }
         });
-}
-
-/// Catches the saved hotkey (the app's [`ActiveHotkey`] lets go of the old
-/// one) and ticks the tray menu's "Look up clipboard text" to match.
-///
-/// Call with the settings unlocked, and not on the main thread once the app
-/// runs: a global shortcut is registered on the main thread, and the tray
-/// menu changed there, so the call waits for it.
-pub(crate) fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
-    apply_switch(app, |s| &s.hotkey, tray::set_hotkey_checked)
-}
-
-/// Catches the saved hover chord (the app's [`ActiveHover`] lets go of the
-/// old one) and ticks the tray menu's "Look up word under pointer" to
-/// match. Called as [`apply_hotkey`] is.
-pub(crate) fn apply_hover<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
-    apply_switch(app, |s| &s.hover_lookup, tray::set_hover_checked)
-}
-
-/// Applies the saved settings `group` through the app's `Active<S>`, and
-/// ticks the tray checkbox `set_checked` ticks to match.
-fn apply_switch<R: Runtime, S: Switch + Clone + 'static>(
-    app: &AppHandle<R>,
-    group: fn(&Settings) -> &S,
-    set_checked: fn(&AppHandle<R>, bool),
-) -> HotkeyStatus {
-    app.state::<Active<S>>().apply(|| {
-        let saved = group(lock_settings(&app.state::<SharedSettings>()).get()).clone();
-        // In the apply's turn, so racing applies tick it in order too.
-        set_checked(app, saved.enabled());
-        saved
-    })
 }
 
 /// Starts the background indexer over the app's [`SharedLibrary`] (which
@@ -237,6 +207,9 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::ocr_languages,
         commands::exit,
         commands::lookup_ready,
+        commands::lookup_present,
+        commands::lookup_hide,
+        commands::choose_suggestion,
         commands::open_in_main_window,
         commands::popup_ready,
         commands::popup_present,

@@ -1,5 +1,6 @@
 //! The exchange between a window that shows one word at a time and its
-//! page (the hover popup's; docs/spec-v2.md, "Popup"). Pure, so it is
+//! page (the hover popup's, docs/spec-v2.md, "Popup", and the lookup
+//! window's, `lookup.rs`). Pure, so it is
 //! unit-tested on every platform; the window's module emits the events and
 //! shows and hides the window as it says.
 //!

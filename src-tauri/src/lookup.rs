@@ -8,21 +8,27 @@
 //! lookup window.
 //!
 //! The lookup window (label [`LABEL`]) also shows the main window's word
-//! on Pop out ([`pop_out`]). It is created on first use, then hidden (by
-//! Esc, ×, or "Open in main window", each through its page, which blanks
-//! itself first; see [`hide`]) and shown again until the app quits. It
-//! loads the app's page as `index.html?lookup=<word>`, which renders the
-//! article view; later words reach it as [`LOOKUP_EVENT`]s, or wait for
-//! [`page_ready`] while the page is still loading. It opens where
-//! [`placement`] says, and remembers where the user moves and resizes it
-//! (saved to the settings file by [`save_placement`]). Its "Open in main
-//! window" is [`open_in_main_window`].
+//! on Pop out ([`pop_out`]). It is created on first use, hidden, then
+//! hidden and shown again until the app quits. It loads the app's page as
+//! `index.html?lookup`, which renders the article view.
+//!
+//! The exchange with the page is the shared [`Handshake`], as the hover
+//! popup's. Each word gets a sequence number and goes to the page
+//! ([`LOOKUP_EVENT`], or the latest one held for [`page_ready`] while the
+//! page loads). The page renders it, then calls [`present`], which retitles
+//! the window, places it if it was hidden and shows and focuses it, so it
+//! never shows on the last word's article. Hiding goes through the page
+//! too: × ([`dismiss`]) asks it ([`HIDE_EVENT`]); it blanks itself and then
+//! calls [`hide`], as Esc and "Open in main window" do. Calls for a word
+//! older than the latest are ignored. The names match the hover popup's.
+//!
+//! It opens where [`placement`] says, and remembers where the user moves
+//! and resizes it (saved to the settings file by [`save_placement`]). Its
+//! "Open in main window" is [`open_in_main_window`].
 //! `capabilities/lookup.json` grants it only what that view needs.
 
-use std::sync::mpsc::Sender;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::Serialize;
 use tauri::{
@@ -30,27 +36,31 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::handshake::{Dismiss, Handshake, Sent};
+use crate::placement_memory::{Change, Keep, Remembered, WindowState};
 pub use crate::window::{Rect, Screen};
 use crate::window::{self, MAIN_LABEL, clamped, screen_near};
-use crate::settings::{LookupWindowPlacement, Position, Size};
+use crate::settings::LookupWindowPlacement;
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Label of the lookup window, matched by its capability.
 pub const LABEL: &str = "lookup";
 
-/// Event sent to the lookup window with the next word to show (a string).
+/// Event sent to the lookup window with the next word to show (a
+/// [`LookupWord`]).
 pub const LOOKUP_EVENT: &str = "lookup";
 
-/// Event asking the lookup window's page to hide the window (on ×): it
-/// blanks itself first, so the next word doesn't open on this one's article.
+/// Event asking the lookup window's page to hide the window (on ×), with
+/// the sequence number of the word to hide: it blanks itself first, so the
+/// next word doesn't open on this one's article.
 pub const HIDE_EVENT: &str = "lookup-hide";
 
 /// Event asking the main window to open a word in its active tab, sent by
-/// "Open in main window" (`{ headword, record }`, see [`open_in_main_window`]).
+/// "Open in main window" (`{ headword }`, see [`open_in_main_window`]).
 pub const OPEN_IN_MAIN_EVENT: &str = "open-in-main";
 
-/// Query parameter carrying the first word to show.
-const WORD_PARAM: &str = "lookup";
+/// The app page in lookup mode.
+const PAGE: &str = "index.html?lookup";
 
 /// Longest query taken from the clipboard, in characters.
 const MAX_QUERY_CHARS: usize = 80;
@@ -114,45 +124,85 @@ pub(crate) fn trim_edges(text: &str) -> &str {
     }
 }
 
-/// Shows `word` in the lookup window, creating it the first time, and
-/// brings the window to the front with focus.
+/// Sends `word` to the lookup window, creating it the first time. Its
+/// page shows it once rendered ([`present`]).
 fn show<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
-    let window = match app.get_webview_window(LABEL) {
-        Some(window) => {
-            send_word(app, word)?;
-            // The page retitles it too, but only once it has rendered.
-            window.set_title(word)?;
-            // A lookup while it is open leaves it where it is.
-            if !window.is_visible()? {
-                place(app, &window)?;
-            }
-            window
-        }
-        None => {
-            let window = create(app, word)?;
-            place(app, &window)?;
-            window
-        }
-    };
-    window.show()?;
-    window.unminimize()?;
-    window.set_focus()
+    // The window's state is managed when it is created.
+    if app.get_webview_window(LABEL).is_none() {
+        create(app, word)?;
+    }
+    let sent = lock(&app.state::<LookupState<R>>().page)
+        .send(|seq| (LookupWord { seq, word: word.to_owned() }, word.to_owned()));
+    if let Sent::Emit(payload) = sent {
+        app.emit_to(LABEL, LOOKUP_EVENT, payload)?;
+    }
+    Ok(())
 }
 
-/// Creates the lookup window, hidden, on `word`. Like a pop-out, it copies
-/// the main window's configuration (see `window::main_config`).
+/// The page has rendered word `seq`: retitles the window, places it if it
+/// was hidden (a lookup while it is open leaves it where it is), then shows
+/// it and brings it to the front with focus. Ignored unless `seq` is the
+/// latest word.
+pub fn present<R: Runtime>(app: &AppHandle<R>, seq: u64) -> Result<(), String> {
+    let (Some(window), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<LookupState<R>>()) else {
+        return Ok(());
+    };
+    let word = {
+        let mut page = lock(&state.page);
+        let Some(word) = page.present(seq) else {
+            return Ok(());
+        };
+        page.showing(seq);
+        word
+    };
+    // Not under the lock: these wait for the main thread, whose × takes it.
+    let shown = (|| {
+        window.set_title(&word)?;
+        if !window.is_visible()? {
+            place(app, &window)?;
+        }
+        window.show()?;
+        window.unminimize()?;
+        window.set_focus()
+    })();
+    shown.map_err(|e| format!("cannot show the lookup window: {e}"))
+}
+
+/// The page has blanked itself to hide word `seq` (on Esc, × or "Open in
+/// main window"): saves the placement and hides the window. Ignored if a
+/// newer word came since.
+pub fn hide<R: Runtime>(app: &AppHandle<R>, seq: u64) {
+    let Some(state) = app.try_state::<LookupState<R>>() else {
+        return;
+    };
+    if !lock(&state.page).hide(seq) {
+        return;
+    }
+    state.placement.closing(app);
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
+    }
+}
+
+/// The word the lookup window shows (its sequence number), if it is shown.
+pub fn shown<R: Runtime>(app: &AppHandle<R>) -> Option<u64> {
+    lock(&app.try_state::<LookupState<R>>()?.page).shown().copied()
+}
+
+/// Creates the lookup window, hidden, titled `word`. Like a pop-out, it
+/// copies the main window's configuration (see `window::main_config`).
 fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWindow<R>> {
     let main = window::main_config(app);
-    let mut config = window::window_config(&main, LABEL, word, page_path(word), (WIDTH, HEIGHT));
-    config.visible = false; // shown once placed
-    app.manage(LookupState::default());
+    let mut config = window::window_config(&main, LABEL, word, PAGE.into(), (WIDTH, HEIGHT));
+    config.visible = false; // shown once its page presents the word
+    app.manage(LookupState::<R>::new());
     let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
     let (handle, this) = (app.clone(), window.clone());
     window.on_window_event(move |event| {
         // × hides it like Esc: it is reused until the app quits.
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            hide(&handle);
+            dismiss(&handle);
         }
         track_placement(&handle, &this, event);
     });
@@ -164,15 +214,11 @@ fn create<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<WebviewWi
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> tauri::Result<()> {
     let saved = lock_settings(&app.state::<SharedSettings>()).get().lookup_window;
     let rect = placement(saved, &window::screens(window)?, window.cursor_position()?);
-    lock(&app.state::<LookupState>().tracker).placed(rect);
+    // Its sizes are kept physical, so the scale doesn't count.
+    app.state::<LookupState<R>>().placement.placed(rect, window.scale_factor()?);
     // Position first: moving to a monitor with another scale may resize it.
     window.set_position(rect.position)?;
     window.set_size(rect.size)
-}
-
-/// The app page that shows `word` in lookup mode.
-fn page_path(word: &str) -> String {
-    format!("index.html?{WORD_PARAM}={}", utf8_percent_encode(word, NON_ALPHANUMERIC))
 }
 
 /// How much of a remembered window must still be on a monitor, each way,
@@ -243,187 +289,122 @@ fn centred_in(area: &PhysicalRect<i32, u32>, size: PhysicalSize<u32>) -> Physica
     )
 }
 
-/// The window's state when it reports a move or resize.
-#[derive(Debug, Clone, Copy)]
-struct Shown {
-    visible: bool,
-    minimized: bool,
-    maximized: bool,
-}
-
-/// What the user changed since the last save: each `None` if unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct PendingPlacement {
-    size: Option<Size>,
-    position: Option<Position>,
-}
-
-/// Tells the user's moves and resizes of the lookup window from the app's
-/// own placement and from minimising or maximising, and keeps them until
-/// they are saved.
-#[derive(Debug, Default)]
-struct Tracker {
-    /// Where the app last put the window.
-    placed: Option<Rect>,
-    pending: PendingPlacement,
-}
-
-/// Where Windows reports a minimised window to be.
-const MINIMIZED_AT: i32 = -32000;
-
-impl Tracker {
-    /// Notes that the app put the window at `rect`.
-    fn placed(&mut self, rect: Rect) {
-        self.placed = Some(rect);
-    }
-
-    /// Notes a move; `true` if it was the user's.
-    fn moved(&mut self, position: PhysicalPosition<i32>, shown: Shown) -> bool {
-        let user = Self::by_user(shown)
-            && position.x > MINIMIZED_AT
-            && self.placed.is_none_or(|placed| placed.position != position);
-        if user {
-            self.pending.position = Some(Position { x: position.x, y: position.y });
-        }
-        user
-    }
-
-    /// Notes a resize; `true` if it was the user's.
-    fn resized(&mut self, size: PhysicalSize<u32>, shown: Shown) -> bool {
-        let user = Self::by_user(shown)
-            && size.width > 0
-            && size.height > 0
-            && self.placed.is_none_or(|placed| placed.size != size);
-        if user {
-            self.pending.size = Some(Size { width: size.width, height: size.height });
-        }
-        user
-    }
-
-    /// Only a visible window in its normal state is moved by the user: the
-    /// app places it while hidden.
-    fn by_user(shown: Shown) -> bool {
-        shown.visible && !shown.minimized && !shown.maximized
-    }
-
-    /// The changes not saved yet, if any; they count as saved from now on.
-    fn take(&mut self) -> Option<PendingPlacement> {
-        let pending = std::mem::take(&mut self.pending);
-        (pending != PendingPlacement::default()).then_some(pending)
-    }
-}
-
 /// The lookup window's state, managed when the window is first created.
-#[derive(Default)]
-struct LookupState {
-    tracker: Mutex<Tracker>,
-    /// Wakes the thread that saves the placement once the window is still.
-    saver: Mutex<Option<Sender<()>>>,
-    page: Mutex<Page>,
+struct LookupState<R: Runtime> {
+    /// Where the user moved and how they resized it, not saved yet.
+    placement: Remembered<R>,
+    /// The words sent to the page, the latest (with the window's title)
+    /// until the page presents it, and the word on screen (its sequence
+    /// number).
+    page: Mutex<Handshake<LookupWord, String, u64>>,
 }
 
-/// Whether the window's page listens for words yet, and the words sent
-/// before it did. The first word travels in the page's URL.
-#[derive(Default)]
-struct Page {
-    ready: bool,
-    waiting: Vec<String>,
-}
-
-/// Sends `word` to the lookup window's page, or keeps it for the page to
-/// take with [`page_ready`] if it is still loading.
-fn send_word<R: Runtime>(app: &AppHandle<R>, word: &str) -> tauri::Result<()> {
-    let state = app.state::<LookupState>();
-    let mut page = lock(&state.page);
-    if page.ready {
-        app.emit_to(LABEL, LOOKUP_EVENT, word)
-    } else {
-        page.waiting.push(word.to_owned());
-        Ok(())
+impl<R: Runtime> LookupState<R> {
+    fn new() -> Self {
+        Self { placement: Remembered::new(Keep::PositionAndSize, save_placement), page: Mutex::default() }
     }
+}
+
+/// A word for the lookup window's page.
+#[derive(Debug, Clone, Serialize)]
+pub struct LookupWord {
+    /// Numbers the words sent, newest highest; [`present`] and [`hide`]
+    /// name the word they are for.
+    pub seq: u64,
+    pub word: String,
 }
 
 /// Hides the lookup window, as × does: saves its placement, then has its
-/// page hide it ([`HIDE_EVENT`]), or hides it at once while the page isn't
-/// listening yet.
-pub fn hide<R: Runtime>(app: &AppHandle<R>) {
-    let Some(window) = app.get_webview_window(LABEL) else {
+/// page blank itself and hide it ([`HIDE_EVENT`]), or hides it at once
+/// while the page isn't listening. Does nothing unless a word is shown.
+pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<LookupState<R>>() else {
         return;
     };
-    save_placement(app);
-    let ready = app.try_state::<LookupState>().is_some_and(|state| lock(&state.page).ready);
-    if !ready || app.emit_to(LABEL, HIDE_EVENT, ()).is_err() {
+    state.placement.closing(app);
+    let dismissed = lock(&state.page).close();
+    let hide_now = match dismissed {
+        Dismiss::Ignored => false,
+        Dismiss::AskPage(seq) => app.emit_to(LABEL, HIDE_EVENT, seq).is_err(),
+        Dismiss::HideNow => true,
+    };
+    if hide_now && let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
 }
 
-/// Marks the lookup window's page as listening for words, and returns
-/// those sent while it was loading, oldest first.
-pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
-    let Some(state) = app.try_state::<LookupState>() else {
-        return Vec::new();
-    };
-    let mut page = lock(&state.page);
-    page.ready = true;
-    std::mem::take(&mut page.waiting)
+/// Marks the lookup window's page as listening for words, and returns the
+/// latest one sent while it was loading, if any. Earlier ones aren't
+/// shown: a found one was recorded in the recent lookups already.
+pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> Option<LookupWord> {
+    lock(&app.try_state::<LookupState<R>>()?.page).page_ready()
 }
 
 /// The [`OPEN_IN_MAIN_EVENT`] payload.
 #[derive(Clone, Serialize)]
 struct OpenInMain<'a> {
     headword: &'a str,
-    /// Whether to record it as a lookup: not when it has no article, as
-    /// copied text that found nothing stays out of the recent lookups.
-    record: bool,
+}
+
+/// Records `word`, a "did you mean" suggestion chosen in the lookup window
+/// for `query`, the word that found nothing: it counts as found. Refused
+/// unless `word` is among `query`'s suggestions, so the page can't record
+/// any word it likes.
+pub fn choose_suggestion<R: Runtime>(app: &AppHandle<R>, query: &str, word: &str) -> Result<(), String> {
+    let state = app.state::<SharedLibrary>();
+    let mut library = lock_library(&state);
+    let page = library.search(query, 0, 1).map_err(|e| e.to_string())?;
+    if !page.suggestions.iter().any(|suggestion| suggestion == word) {
+        return Err(format!("\"{word}\" isn't a suggestion for \"{query}\""));
+    }
+    library.record_lookup(word).map_err(|e| e.to_string())
 }
 
 /// Shows, unminimises and focuses the main window, even from the tray, and
 /// asks it to open `word` in its active tab (as [`OPEN_IN_MAIN_EVENT`]).
+/// The word is recorded as a lookup here, but only if it has an article, as
+/// copied text that found nothing stays out of the recent lookups; the main
+/// window doesn't record it again.
 pub fn open_in_main_window<R: Runtime>(app: &AppHandle<R>, word: &str) -> Result<(), String> {
-    let found = {
+    {
         let state = app.state::<SharedLibrary>();
-        let library = lock_library(&state);
-        !library.article(word).map_err(|e| e.to_string())?.sections.is_empty()
-    };
+        let mut library = lock_library(&state);
+        if !library.article(word).map_err(|e| e.to_string())?.sections.is_empty() {
+            library.record_lookup(word).map_err(|e| e.to_string())?;
+        }
+    }
     crate::tray::show_main(app);
-    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, OpenInMain { headword: word, record: found })
+    app.emit_to(MAIN_LABEL, OPEN_IN_MAIN_EVENT, OpenInMain { headword: word })
         .map_err(|e| format!("cannot open the main window: {e}"))
 }
 
-/// Tracks the user's moves and resizes of `window` and saves them: once it
-/// has been still for [`window::SAVE_DELAY`], and at once when it loses focus (as
-/// when it is hidden).
+/// Feeds the window's moves, resizes and focus loss to its placement
+/// memory, which has them saved once it is still for
+/// [`placement_memory::SAVE_DELAY`](crate::placement_memory::SAVE_DELAY),
+/// and at once when it loses focus (as when it is hidden).
 fn track_placement<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, event: &WindowEvent) {
-    let state = app.state::<LookupState>();
-    let shown = || Shown {
+    let change = match event {
+        WindowEvent::Moved(position) => Change::Moved(*position),
+        WindowEvent::Resized(size) => Change::Resized(*size),
+        WindowEvent::Focused(false) => Change::FocusLost,
+        _ => return,
+    };
+    let state = WindowState {
         visible: window.is_visible().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
         maximized: window.is_maximized().unwrap_or(false),
     };
-    let changed = match event {
-        WindowEvent::Moved(position) => lock(&state.tracker).moved(*position, shown()),
-        WindowEvent::Resized(size) => lock(&state.tracker).resized(*size, shown()),
-        WindowEvent::Focused(false) => {
-            save_placement(app);
-            false
-        }
-        _ => false,
-    };
-    if changed {
-        let mut saver = lock(&state.saver);
-        let saver = saver.get_or_insert_with(|| window::spawn_saver(app.clone(), save_placement));
-        let _ = saver.send(());
-    }
+    app.state::<LookupState<R>>().placement.change(app, change, state);
 }
 
 /// Saves the user's unsaved moves and resizes of the lookup window to the
 /// settings file. Called when the window is still or loses focus, and when
 /// the app quits.
 pub fn save_placement<R: Runtime>(app: &AppHandle<R>) {
-    let Some(state) = app.try_state::<LookupState>() else {
+    let Some(state) = app.try_state::<LookupState<R>>() else {
         return;
     };
-    let Some(pending) = lock(&state.tracker).take() else {
+    let Some(pending) = state.placement.take() else {
         return;
     };
     let settings = app.state::<SharedSettings>();
@@ -445,7 +426,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Destroys the lookup window, so a hidden one doesn't keep the app
 /// running once the main window is gone. Its placement is saved first.
 pub fn close<R: Runtime>(app: &AppHandle<R>) {
-    save_placement(app);
+    if let Some(state) = app.try_state::<LookupState<R>>() {
+        state.placement.closing(app);
+    }
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.destroy();
     }
@@ -454,12 +437,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
-    #[test]
-    fn page_path_encodes_the_word() {
-        assert_eq!(page_path("a b&c"), "index.html?lookup=a%20b%26c");
-    }
+    use crate::settings::{Position, Size};
 
     fn screen(x: i32, y: i32, width: u32, height: u32, scale: f64) -> Screen {
         Screen {
@@ -552,62 +530,5 @@ mod tests {
     fn without_monitors_the_saved_placement_or_the_default_is_used() {
         let unset = LookupWindowPlacement::default();
         assert_eq!(placement(unset, &[], PhysicalPosition::new(0.0, 0.0)), rect(0, 0, 500, 600));
-    }
-
-    const SHOWN: Shown = Shown { visible: true, minimized: false, maximized: false };
-
-    /// A tracker for a window placed by the app at (710, 240), 500x600.
-    fn placed_tracker() -> Tracker {
-        let mut tracker = Tracker::default();
-        tracker.placed(rect(710, 240, 500, 600));
-        tracker
-    }
-
-    #[test]
-    fn a_move_by_the_user_is_remembered_and_a_resize_separately() {
-        let mut tracker = placed_tracker();
-        assert!(tracker.resized(PhysicalSize::new(700, 650), SHOWN));
-        assert_eq!(
-            tracker.take(),
-            Some(PendingPlacement { size: Some(Size { width: 700, height: 650 }), position: None }),
-            "the position stays unset until the window is moved"
-        );
-        assert_eq!(tracker.take(), None, "taken once");
-        assert!(tracker.moved(PhysicalPosition::new(20, 30), SHOWN));
-        assert!(tracker.moved(PhysicalPosition::new(-25, 35), SHOWN));
-        assert_eq!(
-            tracker.take(),
-            Some(PendingPlacement { size: None, position: Some(Position { x: -25, y: 35 }) }),
-            "the last position"
-        );
-    }
-
-    #[test]
-    fn the_apps_own_placement_is_not_remembered() {
-        let mut tracker = Tracker::default();
-        let hidden = Shown { visible: false, ..SHOWN };
-        // Created hidden, then placed, maybe resized by a change of scale on the way.
-        assert!(!tracker.moved(PhysicalPosition::new(100, 100), hidden));
-        assert!(!tracker.resized(PhysicalSize::new(750, 900), hidden));
-        tracker.placed(rect(710, 240, 500, 600));
-        // Shown: events reporting the placement itself.
-        assert!(!tracker.moved(PhysicalPosition::new(710, 240), SHOWN));
-        assert!(!tracker.resized(PhysicalSize::new(500, 600), SHOWN));
-        assert_eq!(tracker.take(), None);
-    }
-
-    #[test]
-    fn minimising_and_maximising_are_not_remembered() {
-        let mut tracker = placed_tracker();
-        let minimized = Shown { minimized: true, ..SHOWN };
-        assert!(!tracker.moved(PhysicalPosition::new(-32000, -32000), minimized));
-        assert!(!tracker.resized(PhysicalSize::new(0, 0), minimized));
-        // Some events come before the window reports itself minimised.
-        assert!(!tracker.moved(PhysicalPosition::new(-32000, -32000), SHOWN));
-        assert!(!tracker.resized(PhysicalSize::new(0, 0), SHOWN));
-        let maximized = Shown { maximized: true, ..SHOWN };
-        assert!(!tracker.moved(PhysicalPosition::new(-8, -8), maximized));
-        assert!(!tracker.resized(PhysicalSize::new(1920, 1000), maximized));
-        assert_eq!(tracker.take(), None);
     }
 }

@@ -18,7 +18,8 @@ use ultra_dict_lib::library::Library;
 use ultra_dict_lib::hotkey::{ActiveHotkey, ActiveHover, HotkeyError, Watcher};
 use ultra_dict_lib::hover::{Rect, popup};
 use ultra_dict_lib::settings::{HotkeySettings, HoverLookupSettings, SettingsStore};
-use ultra_dict_lib::tray::{MainClose, close_main};
+use ultra_dict_lib::preferences::{self, Change};
+use ultra_dict_lib::tray::{Checkbox, MainClose, SETTINGS_CHANGED_EVENT, Ticks, close_main};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
@@ -30,6 +31,10 @@ struct TestApp {
     webview: WebviewWindow<MockRuntime>,
     /// Payloads of the indexer's events, as the frontend receives them.
     indexing: Receiver<Value>,
+    /// The tray checkboxes' ticks, in order, through a fake tray.
+    ticks: Arc<Mutex<Vec<(Checkbox, bool)>>>,
+    /// One message per `settings-changed` event the main window got.
+    settings_changed: Receiver<()>,
 }
 
 impl TestApp {
@@ -96,6 +101,9 @@ impl TestApp {
             .manage(hover)
             .build(context)
             .expect("build app");
+        let ticks = Arc::new(Mutex::new(Vec::new()));
+        let ticked = ticks.clone();
+        app.manage(Ticks::new(move |checkbox, on| ticked.lock().unwrap().push((checkbox, on))));
         let (send, indexing) = mpsc::channel();
         app.listen_any(INDEXING_EVENT, move |event| {
             let _ = send.send(serde_json::from_str(event.payload()).unwrap());
@@ -104,7 +112,28 @@ impl TestApp {
         let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        Self { _dir: dir, app, webview, indexing }
+        let (send, settings_changed) = mpsc::channel();
+        webview.listen(SETTINGS_CHANGED_EVENT, move |_| {
+            let _ = send.send(());
+        });
+        Self { _dir: dir, app, webview, indexing, ticks, settings_changed }
+    }
+
+    /// The tray checkboxes' ticks since the last call.
+    fn ticks(&self) -> Vec<(Checkbox, bool)> {
+        std::mem::take(&mut *self.ticks.lock().unwrap())
+    }
+
+    /// How many `settings-changed` events the main window got since the
+    /// last call.
+    fn settings_changes(&self) -> usize {
+        self.settings_changed.try_iter().count()
+    }
+
+    /// Chooses tray checkbox `checkbox`, as the menu's handler does (off the
+    /// main thread).
+    fn choose_in_tray(&self, checkbox: Checkbox) -> Result<(), String> {
+        preferences::change(self.app.handle(), Change::Flip(checkbox)).map(drop)
     }
 
     /// Waits for the indexer to finish with dictionary `id` and returns the
@@ -453,14 +482,14 @@ fn pop_out_shows_the_word_in_the_lookup_window_unrecorded() {
     app.add("basic/basic.mdx");
     app.invoke("pop_out", json!({ "headword": "a b&c" })).unwrap();
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"));
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup"));
 
     app.invoke("pop_out", json!({ "headword": "go" })).unwrap();
     look_up_clipboard(&app, "hello");
     let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
     assert_eq!(others, ["lookup"], "pop-outs and the hotkey share one window");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["go", "hello"]));
+    assert_eq!(waiting, json!({ "seq": 3, "word": "hello" }));
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the hotkey's word");
 }
 
@@ -871,6 +900,155 @@ fn the_hover_chord_is_caught_anew_only_when_its_settings_change() {
     assert_eq!(taken(), expected(&["let go AltShift"]));
 }
 
+/// Logs catching and letting go of a trigger, as a stand-in for the system.
+struct CatchLog(Arc<Mutex<Vec<String>>>);
+
+impl CatchLog {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Vec::new())))
+    }
+
+    /// A stand-in catch that logs `catch <name>`, and `let go <name>` when
+    /// let go, as dropping a real watcher stops catching.
+    fn catcher<S>(
+        &self,
+        name: impl Fn(&S) -> String + Send + Sync + 'static,
+    ) -> impl Fn(&S) -> Result<Watcher, HotkeyError> + Send + Sync + 'static {
+        struct Caught(String, Arc<Mutex<Vec<String>>>);
+        impl Drop for Caught {
+            fn drop(&mut self) {
+                self.1.lock().unwrap().push(format!("let go {}", self.0));
+            }
+        }
+        let log = self.0.clone();
+        move |settings| {
+            let name = name(settings);
+            log.lock().unwrap().push(format!("catch {name}"));
+            Ok(Watcher::new(Caught(name, log.clone())))
+        }
+    }
+
+    /// The events since the last call.
+    fn taken(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// `events` where triggers are caught (Windows), none elsewhere.
+fn caught(events: &[&str]) -> Vec<String> {
+    if cfg!(windows) { events.iter().map(|e| e.to_string()).collect() } else { Vec::new() }
+}
+
+#[test]
+fn the_tray_checkbox_turns_hover_lookup_on_and_off() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hover(log.catcher(|h: &HoverLookupSettings| format!("{:?}", h.chord)));
+    app.ticks();
+    app.settings_changes();
+
+    app.choose_in_tray(Checkbox::HoverLookup).unwrap();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hoverLookup"]["enabled"], true, "saved");
+    assert_eq!(settings["hoverStatus"], status("active"));
+    assert_eq!(log.taken(), caught(&["catch CtrlAlt"]));
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, true)]);
+    assert_eq!(app.settings_changes(), 1, "the Settings pages are told");
+
+    app.choose_in_tray(Checkbox::HoverLookup).unwrap();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["enabled"], false);
+    assert_eq!(log.taken(), caught(&["let go CtrlAlt"]));
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, false)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    let app = app.restart();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hoverLookup"]["enabled"], false);
+}
+
+#[test]
+fn the_tray_checkbox_turns_the_clipboard_hotkey_off_and_on() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hotkey(log.catcher(|h: &HotkeySettings| h.shortcut.key.clone()));
+    assert_eq!(log.taken(), caught(&["catch KeyC"]));
+    app.ticks();
+    app.settings_changes();
+
+    app.choose_in_tray(Checkbox::ClipboardLookup).unwrap();
+    let settings = app.invoke("settings", json!({})).unwrap();
+    assert_eq!(settings["hotkey"]["enabled"], false, "saved");
+    assert_eq!(settings["hotkeyStatus"], status("off"));
+    assert_eq!(log.taken(), caught(&["let go KeyC"]));
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, false)]);
+    assert_eq!(app.settings_changes(), 1, "the Settings pages are told");
+
+    app.choose_in_tray(Checkbox::ClipboardLookup).unwrap();
+    assert_eq!(app.invoke("settings", json!({})).unwrap()["hotkeyStatus"], status("active"));
+    assert_eq!(log.taken(), caught(&["catch KeyC"]));
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, true)]);
+    assert_eq!(app.settings_changes(), 1);
+}
+
+#[test]
+fn a_change_in_settings_ticks_the_tray_checkboxes_and_tells_the_windows() {
+    let app = TestApp::new();
+    app.ticks();
+    app.settings_changes();
+
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
+    app.invoke("update_settings", json!({ "hoverLookup": hover })).unwrap();
+    assert_eq!(app.ticks(), [(Checkbox::HoverLookup, true)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    let off = hotkey_with(|h| h["enabled"] = json!(false));
+    app.invoke("update_settings", json!({ "hotkey": off })).unwrap();
+    assert_eq!(app.ticks(), [(Checkbox::ClipboardLookup, false)]);
+    assert_eq!(app.settings_changes(), 1);
+
+    app.invoke("update_settings", json!({ "interface": default_settings()["interface"] })).unwrap();
+    assert_eq!(app.ticks(), [], "an Interface change leaves the checkboxes alone");
+}
+
+#[test]
+fn a_rejected_change_in_settings_leaves_everything_as_it_was() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hotkey(log.catcher(|h: &HotkeySettings| h.shortcut.key.clone()));
+    log.taken();
+    app.ticks();
+    app.settings_changes();
+
+    let mut hotkey = ctrl_alt_d();
+    hotkey["shortcut"]["key"] = json!("Fn");
+    let hover = json!({ "enabled": true, "chord": "ctrlAlt", "ocr": true });
+    app.invoke("update_settings", json!({ "hotkey": hotkey, "hoverLookup": hover })).unwrap_err();
+
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+    assert_eq!(log.taken(), caught(&[]), "the hotkey is still caught, untouched");
+    let ticks = app.ticks();
+    assert!(
+        ticks.iter().all(|t| matches!(t, (Checkbox::ClipboardLookup, true) | (Checkbox::HoverLookup, false))),
+        "the checkboxes stay as saved: {ticks:?}"
+    );
+    assert_eq!(app.settings_changes(), 0);
+}
+
+#[test]
+fn a_tray_change_that_cant_be_saved_puts_the_checkbox_back() {
+    let log = CatchLog::new();
+    let app = TestApp::with_hover(log.catcher(|h: &HoverLookupSettings| format!("{:?}", h.chord)));
+    app.ticks();
+    app.settings_changes();
+    // The save writes this file first; a folder in its way makes it fail.
+    std::fs::create_dir(app._dir.path().join("settings.json.tmp")).unwrap();
+
+    app.choose_in_tray(Checkbox::HoverLookup).expect_err("cannot be saved");
+    assert_eq!(app.invoke("settings", json!({})).unwrap(), default_settings());
+    assert_eq!(log.taken(), caught(&[]), "the chord isn't caught");
+    let ticks = app.ticks();
+    assert!(ticks.contains(&(Checkbox::HoverLookup, false)), "the menu's own tick is undone: {ticks:?}");
+    assert!(!ticks.contains(&(Checkbox::HoverLookup, true)), "{ticks:?}");
+    assert!(!ticks.contains(&(Checkbox::ClipboardLookup, false)), "{ticks:?}");
+    assert_eq!(app.settings_changes(), 0);
+}
+
 #[test]
 fn a_hand_edited_hover_chord_and_ocr_fall_back_to_their_defaults_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -953,7 +1131,8 @@ fn a_clipboard_lookup_that_finds_nothing_shows_the_text_unrecorded() {
     assert_eq!(look_up_clipboard(&app, "helo,").as_deref(), Some("helo"));
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup=helo"));
+    let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    assert_eq!(waiting, json!({ "seq": 1, "word": "helo" }));
 }
 
 #[test]
@@ -962,15 +1141,8 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
     app.add("basic/basic.mdx");
     look_up_clipboard(&app, "a b&c");
     let window = lookup_window(&app).expect("the lookup window opens");
-    assert!(
-        window.url().unwrap().as_str().ends_with("/index.html?lookup=a%20b%26c"),
-        "{}",
-        window.url().unwrap()
-    );
-    let (send, words) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
-        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
-    });
+    assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup"), "{}", window.url().unwrap());
+    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     look_up_clipboard(&app, "hello");
     look_up_clipboard(&app, "\"went\"");
@@ -982,11 +1154,11 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
         .collect();
     assert_eq!(lookups, ["lookup"], "one lookup window, reused");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["hello", "went"]), "sent while the page loaded");
+    assert_eq!(waiting, json!({ "seq": 3, "word": "went" }), "the latest sent while the page loaded");
 
     look_up_clipboard(&app, "bank");
     let received: Vec<Value> = words.try_iter().collect();
-    assert_eq!(received, [json!("bank")], "sent once it is ready");
+    assert_eq!(received, [json!({ "seq": 4, "word": "bank" })], "sent once it is ready");
 }
 
 #[test]
@@ -995,22 +1167,22 @@ fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
     app.add("basic/basic.mdx");
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let (send, words) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::LOOKUP_EVENT, move |event| {
-        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
-    });
+    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     // Still loading: its listener isn't up yet.
     look_up_clipboard(&app, "went");
     look_up_clipboard(&app, "bank");
     assert_eq!(words.try_iter().count(), 0, "nothing sent before the page is ready");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!(["went", "bank"]), "the page takes them once it listens");
+    assert_eq!(waiting, json!({ "seq": 3, "word": "bank" }), "the page takes the latest once it listens");
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None, "shown once presented");
+    invoke_in(&window, "lookup_present", json!({ "seq": 3 })).unwrap();
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), Some(3));
 
     look_up_clipboard(&app, "Polish");
-    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!("Polish")]);
+    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!({ "seq": 4, "word": "Polish" })]);
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
-    assert_eq!(waiting, json!([]), "each word is given once");
+    assert_eq!(waiting, Value::Null, "each word is given once");
 }
 
 #[test]
@@ -1020,15 +1192,35 @@ fn closing_the_lookup_window_asks_its_page_to_hide_it() {
     let app = TestApp::new();
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let (send, hides) = mpsc::channel();
-    window.listen(ultra_dict_lib::lookup::HIDE_EVENT, move |_| {
-        let _ = send.send(());
-    });
+    let hides = listen_to(&window, ultra_dict_lib::lookup::HIDE_EVENT);
     invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
 
-    ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
-    hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    ultra_dict_lib::lookup::dismiss(app.app.handle()); // as × does
+    let hide = hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    assert_eq!(hide, json!(1), "the word shown");
+    invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None);
     assert!(lookup_window(&app).is_some(), "the window is kept for the next word");
+}
+
+#[test]
+fn an_outdated_present_or_hide_of_the_lookup_window_is_ignored() {
+    let app = TestApp::new();
+    app.add("basic/basic.mdx");
+    let shown = || ultra_dict_lib::lookup::shown(app.app.handle());
+    look_up_clipboard(&app, "hello");
+    let window = lookup_window(&app).expect("the lookup window opens");
+    invoke_in(&window, "lookup_ready", json!({})).unwrap();
+    look_up_clipboard(&app, "bank");
+    invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
+    assert_eq!(shown(), None, "a newer word is on its way");
+    invoke_in(&window, "lookup_present", json!({ "seq": 2 })).unwrap();
+    assert_eq!(shown(), Some(2));
+    invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
+    assert_eq!(shown(), Some(2), "hiding an older word");
+    invoke_in(&window, "lookup_hide", json!({ "seq": 2 })).unwrap();
+    assert_eq!(shown(), None, "Esc hides it");
 }
 
 #[test]
@@ -1044,18 +1236,48 @@ fn the_lookup_window_opens_its_word_in_the_main_window() {
     look_up_clipboard(&app, "hello");
     let lookup = lookup_window(&app).expect("the lookup window opens");
 
+    // The clipboard lookup recorded "hello": start from an empty history.
+    app.invoke("clear_history", json!({})).unwrap();
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
     // A word without an article opens unrecorded, as the lookup left it.
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "zzzz" })).unwrap();
     assert_eq!(
         opened.try_iter().collect::<Vec<_>>(),
-        [json!({ "headword": "hello", "record": true }), json!({ "headword": "zzzz", "record": false })]
+        [json!({ "headword": "hello" }), json!({ "headword": "zzzz" })]
     );
-
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the word with an article");
 }
 
 #[test]
-fn the_lookup_window_may_only_read_articles_and_record_lookups() {
+fn a_suggestion_chosen_in_the_lookup_window_is_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "helo");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "the miss isn't recorded");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
+}
+
+#[test]
+fn a_word_that_isnt_among_the_querys_suggestions_is_not_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "helo");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    // "bank" is a headword, but not a "did you mean" for "helo".
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "bank" }));
+    assert!(refused.is_err(), "{refused:?}");
+    // A query that finds something has no suggestions at all.
+    let refused = invoke_in(&lookup, "choose_suggestion", json!({ "query": "hello", "headword": "hello" }));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]));
+}
+
+#[test]
+fn the_lookup_window_may_only_read_articles_and_choose_suggestions() {
     let app = TestApp::with_app_capabilities();
     let id = app.add("basic/basic.mdx")["id"].clone();
     look_up_clipboard(&app, "hello");
@@ -1065,15 +1287,20 @@ fn the_lookup_window_may_only_read_articles_and_record_lookups() {
     assert_eq!(article["sections"].as_array().unwrap().len(), 1);
     let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
     assert_eq!(page["suggestions"], json!(["hello"]));
-    invoke_in(&lookup, "record_lookup", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "query": "helo", "headword": "hello" })).unwrap();
     invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
-    invoke_in(&lookup, "plugin:window|hide", json!({ "label": "lookup" })).expect("Esc hides it");
+    invoke_in(&lookup, "lookup_ready", json!({})).unwrap();
+    invoke_in(&lookup, "lookup_present", json!({ "seq": 1 })).unwrap();
+    invoke_in(&lookup, "lookup_hide", json!({ "seq": 1 })).expect("Esc hides it");
 
     for (cmd, args) in [
+        ("plugin:window|hide", json!({ "label": "lookup" })),
+        ("popup_present", json!({ "seq": 1 })),
         ("add_file", json!({ "path": fixture("basic/basic.mdx") })),
         ("remove_dictionary", json!({ "dictionaryId": id })),
         ("set_enabled", json!({ "dictionaryId": id, "enabled": false })),
         ("dictionary_details", json!({ "dictionaryId": id })),
+        ("record_lookup", json!({ "headword": "bank" })),
         ("recent_lookups", json!({})),
         ("clear_history", json!({})),
         ("pop_out", json!({ "headword": "hello" })),
@@ -1279,6 +1506,24 @@ fn the_popup_looks_up_entry_links_as_the_hover_lookup_does() {
 }
 
 #[test]
+fn the_popup_refetches_a_step_from_the_dictionary_it_showed() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    let from = |dictionary: &Value| {
+        let found = app.invoke("hover_article", json!({ "headword": "bank", "dictionaryId": dictionary })).unwrap();
+        found["section"]["dictionaryId"].clone()
+    };
+    // The second in list order, as the step showed it.
+    assert_eq!(from(&dsl["id"]), dsl["id"]);
+    // Gone from the lookup since: the hover lookup's own choice.
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+    app.invoke("remove_dictionary", json!({ "dictionaryId": dsl["id"] })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+}
+
+#[test]
 fn the_popup_opens_its_word_in_the_main_window_recorded() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");
@@ -1286,7 +1531,8 @@ fn the_popup_opens_its_word_in_the_main_window_recorded() {
     hover_at(&app, "hello", WORD);
     let window = popup_window(&app).expect("the popup opens");
     invoke_in(&window, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
-    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello", "record": true })]);
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello" })]);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
 }
 
 #[test]
@@ -1305,8 +1551,11 @@ fn the_popup_may_only_show_hover_articles() {
         ("article", json!({ "headword": "hello" })),
         ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
         ("record_lookup", json!({ "headword": "bank" })),
+        ("choose_suggestion", json!({ "query": "helo", "headword": "hello" })),
         ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
         ("lookup_ready", json!({})),
+        ("lookup_present", json!({ "seq": 1 })),
+        ("lookup_hide", json!({ "seq": 1 })),
         ("pop_out", json!({ "headword": "hello" })),
         ("settings", json!({})),
         ("add_file", json!({ "path": fixture("basic/basic.mdx") })),

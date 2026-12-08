@@ -1,7 +1,7 @@
 // The app's settings (`settings.json`) as the Settings pages show and change
 // them: the Interface and Hotkeys pages.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Notice } from "./LibraryPages";
 import { strings } from "./strings";
@@ -14,15 +14,22 @@ export function useAppSettings() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Loaded once, and again when the tray's "Look up clipboard text" or "Look
-  // up word under pointer" changes them.
+  // Bumped by each change made here, so a reload asked for before it can't
+  // put older settings back.
+  const changes = useRef(0);
+
+  // Loaded once, and again whenever they change (`settings-changed`: the
+  // tray's "Look up clipboard text" or "Look up word under pointer", or a
+  // change made here).
   useEffect(() => {
     let live = true;
-    const load = () =>
-      api.settings().then(
-        (s) => live && setSettings(s),
+    const load = () => {
+      const asked = changes.current;
+      return api.settings().then(
+        (s) => live && asked === changes.current && setSettings(s),
         (e) => live && setNotice({ message: strings.loadSettingsFailed(String(e)), error: true }),
       );
+    };
     void load();
     const unlisten = api.onSettingsChanged(() => void load());
     return () => {
@@ -32,6 +39,7 @@ export function useAppSettings() {
   }, []);
 
   const update = useCallback(async (change: Parameters<typeof api.updateSettings>[0]) => {
+    changes.current += 1;
     setBusy(true);
     setNotice(null);
     try {

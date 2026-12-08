@@ -19,6 +19,7 @@ use crate::dto::ArticleSection;
 use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
 use crate::hover::popup::PopupArticle;
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
+use crate::preferences::{self, Change};
 use crate::settings::{HotkeySettings, HoverLookupSettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
@@ -186,10 +187,36 @@ pub async fn exit<R: Runtime>(app: AppHandle<R>) {
 }
 
 /// Called by the lookup window's page once it listens for words: returns
-/// the words sent while it was still loading, oldest first.
+/// the latest word sent while it was still loading, if any.
 #[tauri::command]
-pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
+pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::lookup::LookupWord> {
     crate::lookup::page_ready(&app)
+}
+
+/// Called by the lookup window's page once it has rendered word `seq`:
+/// shows the window (placed if it was hidden) and focuses it, unless a
+/// newer word has come since.
+#[tauri::command]
+pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(), String> {
+    crate::lookup::present(&app, seq)
+}
+
+/// Called by the lookup window's page once it has blanked itself (on Esc,
+/// × or "Open in main window"): hides the window, unless a newer word than
+/// `seq` has come since.
+#[tauri::command]
+pub async fn lookup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
+    crate::lookup::hide(&app, seq);
+}
+
+/// Records `headword`, a "did you mean" suggestion for `query` chosen in
+/// the lookup window: the only lookup that window records itself, and only
+/// if `headword` is among `query`'s suggestions. A command of its own,
+/// rather than `record_lookup`, so the lookup window's capability can allow
+/// it without letting the page record any word it likes.
+#[tauri::command]
+pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, query: String, headword: String) -> Result<(), String> {
+    crate::lookup::choose_suggestion(&app, &query, &headword)
 }
 
 /// Shows the main window (from the tray too) and opens `headword` in its
@@ -223,13 +250,18 @@ pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
 }
 
 /// What a hover lookup finds for `headword` (the hover popup's entry
-/// links): the first dictionary's article, matched exactly. Not recorded.
+/// links): the first dictionary's article, matched exactly. With
+/// `dictionary_id` (a step the popup showed, refetched), that dictionary's
+/// first, if it still gives the word. Not recorded.
 #[tauri::command]
 pub async fn hover_article(
     library: State<'_, SharedLibrary>,
     headword: String,
+    dictionary_id: Option<i64>,
 ) -> Result<Option<PopupArticle>, String> {
-    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(PopupArticle::from))
+    let preferred = dictionary_id.map(DictionaryId::from_raw);
+    with_library(&library, |lib| lib.hover_article_preferring(&headword, preferred))
+        .map(|found| found.map(PopupArticle::from))
 }
 
 /// Every dictionary, in library order.
@@ -318,53 +350,19 @@ pub async fn ocr_languages() -> Vec<String> {
 
 /// Replaces the groups given (Interface, Hotkeys, hover lookup), saves the
 /// settings, applies them (the tray icon appears or goes, the hotkey or the
-/// hover chord is caught anew) and returns them. Rejects an invalid
-/// combination, changing nothing. A hotkey or chord the system refuses
-/// stays saved, its status saying why.
+/// hover chord is caught anew, the tray's checkboxes ticked) and returns
+/// them, through [`preferences::change`]. Rejects an invalid combination,
+/// changing nothing. A hotkey or chord the system refuses stays saved, its
+/// status saying why.
 #[tauri::command]
 pub async fn update_settings<R: Runtime>(
     app: AppHandle<R>,
-    settings: State<'_, SharedSettings>,
-    active: State<'_, ActiveHotkey>,
-    active_hover: State<'_, ActiveHover>,
     interface: Option<InterfaceSettings>,
     hotkey: Option<HotkeySettings>,
     hover_lookup: Option<HoverLookupSettings>,
 ) -> Result<SettingsInfo, String> {
-    let hotkey_changed = hotkey.is_some();
-    // Sent again unchanged, the chord is caught anew (as after a failure);
-    // only an OCR switch leaves it be, since the worker reads that as it goes.
-    let mut hover_changed = false;
-    let updated = lock_settings(&settings)
-        .update(|s| {
-            if let Some(interface) = interface {
-                s.interface = interface;
-            }
-            if let Some(hotkey) = hotkey {
-                s.hotkey = hotkey;
-            }
-            if let Some(hover) = hover_lookup {
-                hover_changed = hover.needs_apply(&s.hover_lookup);
-                s.hover_lookup = hover;
-            }
-        })
-        .map_err(|e| e.to_string())?
-        .clone();
-    // Unlocked: the tray is built on the main thread, and a global shortcut
-    // registered there, which may want the settings.
-    let hotkey_status = if hotkey_changed {
-        crate::apply_hotkey(&app)
-    } else {
-        active.status()
-    };
-    let hover_status = if hover_changed {
-        crate::apply_hover(&app)
-    } else {
-        active_hover.status()
-    };
-    crate::tray::apply(&app, updated.interface.tray_icon)
-        .map_err(|e| format!("The setting was saved, but the tray icon couldn't be changed: {e}"))?;
-    Ok(SettingsInfo::new(&updated, Statuses { hotkey: hotkey_status, hover: hover_status }))
+    let applied = preferences::change(&app, Change::Replace { interface, hotkey, hover_lookup })?;
+    Ok(SettingsInfo::new(&applied.settings, Statuses { hotkey: applied.hotkey, hover: applied.hover }))
 }
 
 fn list(infos: Vec<library::DictionaryInfo>) -> Vec<DictionaryInfo> {
