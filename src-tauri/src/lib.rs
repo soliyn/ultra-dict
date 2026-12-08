@@ -1,5 +1,7 @@
 pub mod commands;
+pub mod dto;
 pub mod format;
+mod handshake;
 pub mod hotkey;
 pub mod hover;
 pub mod library;

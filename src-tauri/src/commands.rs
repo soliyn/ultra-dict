@@ -15,7 +15,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
+use crate::dto::ArticleSection;
 use crate::hotkey::{ActiveHotkey, ActiveHover, HotkeyStatus};
+use crate::hover::popup::PopupArticle;
 use crate::library::{self, DictionaryId, FolderId, IndexerHandle, Library, LibraryError};
 use crate::settings::{HotkeySettings, HoverLookupSettings, InterfaceSettings, Settings};
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
@@ -226,8 +228,8 @@ pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
 pub async fn hover_article(
     library: State<'_, SharedLibrary>,
     headword: String,
-) -> Result<Option<HoverArticle>, String> {
-    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(HoverArticle::from))
+) -> Result<Option<PopupArticle>, String> {
+    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(PopupArticle::from))
 }
 
 /// Every dictionary, in library order.
@@ -608,60 +610,10 @@ pub struct Article {
     pub see_also: Vec<String>,
 }
 
-/// One dictionary's part of an [`Article`]: either `entries` (raw HTML, in
-/// file order) or `error`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArticleSection {
-    pub dictionary_id: i64,
-    pub dictionary_title: String,
-    /// Whether the dictionary's JavaScript may run in its frame.
-    pub allow_scripts: bool,
-    /// The headword whose entries are shown, when the one looked up
-    /// redirects there (`went` -> `go`).
-    pub redirect: Option<String>,
-    pub entries: Vec<String>,
-    pub error: Option<String>,
-}
-
-impl From<library::ArticleSection> for ArticleSection {
-    fn from(section: library::ArticleSection) -> Self {
-        let (entries, error) = match section.entries {
-            Ok(entries) => (entries, None),
-            Err(message) => (Vec::new(), Some(message)),
-        };
-        Self {
-            dictionary_id: section.dictionary_id.to_raw(),
-            dictionary_title: section.dictionary_title,
-            allow_scripts: section.allow_scripts,
-            redirect: section.redirect,
-            entries,
-            error,
-        }
-    }
-}
-
 impl From<library::Article> for Article {
     fn from(article: library::Article) -> Self {
         let sections = article.sections.into_iter().map(ArticleSection::from).collect();
         Self { sections, see_also: article.see_also }
-    }
-}
-
-/// What a hover lookup shows: one dictionary's section for the headword.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HoverArticle {
-    /// The headword found, in the dictionary's spelling.
-    pub headword: String,
-    /// Whether the dictionary has an icon.
-    pub has_icon: bool,
-    pub section: ArticleSection,
-}
-
-impl From<library::HoverArticle> for HoverArticle {
-    fn from(found: library::HoverArticle) -> Self {
-        Self { headword: found.headword, has_icon: found.has_icon, section: found.section.into() }
     }
 }
 
