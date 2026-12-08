@@ -11,9 +11,10 @@
 // read inside the popup, or an entry link, replaces the article with a back
 // step. The history (src/useHistory.ts) is session-only and unrecorded; each
 // step holds its article, since what the hover lookup finds isn't a pure
-// function of the word, and refetches it when the library version
-// (src/useLibraryVersion.ts) has moved on since, so a reindexed
-// dictionary's article doesn't stay stale. Its capability
+// function of the word (src/popupEntry.ts), and refetches it from the same
+// dictionary when the library version (src/useLibraryVersion.ts) has moved
+// on since, so a reindexed dictionary's article doesn't stay stale; its
+// frame reloads only if the article changed. Its capability
 // (src-tauri/capabilities/popup.json) allows only what this page calls.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,21 +23,11 @@ import * as api from "./api";
 import { EntryFrame, SoundNotice, useFrameLinks } from "./ArticleView";
 import { DictionaryIcon } from "./DictionaryIcon";
 import { afterPaint, type HandshakePort, usePageHandshake } from "./pageHandshake";
+import { dictionaryOf, type PopupEntry as Entry, refetched } from "./popupEntry";
 import { strings } from "./strings";
 import { useHistory } from "./useHistory";
 import { useLibraryVersion } from "./useLibraryVersion";
 import "./App.css";
-
-/** One step of the popup's history: a word and what the hover lookup found. */
-interface Entry {
-  /** Unique in the session, so each step gets a frame of its own. */
-  id: number;
-  headword: string;
-  /** What the hover lookup found (null: nothing), or undefined until fetched. */
-  article: api.PopupArticle | null | undefined;
-  /** The library version `article` was fetched at. */
-  version: number;
-}
 
 const handshakePort: HandshakePort<api.PopupWord> = {
   onWord: api.onPopupWord,
@@ -64,6 +55,7 @@ export default function PopupApp() {
       headword: word.article.headword,
       article: word.article,
       version: latestVersion.current,
+      revision: 0,
     };
     if (word.fresh) restart(entry);
     else open(entry);
@@ -73,7 +65,7 @@ export default function PopupApp() {
   // An entry link adds a step, whose article is fetched below.
   const openEntry = useCallback(
     (word: string) => {
-      open({ id: nextId.current++, headword: word, article: undefined, version: latestVersion.current });
+      open({ id: nextId.current++, headword: word, article: undefined, version: latestVersion.current, revision: 0 });
       setFailure(null);
     },
     [open],
@@ -81,16 +73,17 @@ export default function PopupApp() {
   const { onLink, soundError, setSoundError } = useFrameLinks(openEntry);
 
   // Fetches the step shown if it has no article yet, or one from an older
-  // library. As in the other windows, an answer that comes once another
-  // step shows, or the library has moved on again, is dropped.
+  // library, from the dictionary it showed (if that still has the word). As
+  // in the other windows, an answer that comes once another step shows, or
+  // the library has moved on again, is dropped.
   useEffect(() => {
     if (blank || current === null) return;
     if (current.article !== undefined && current.version === libraryVersion) return;
     let live = true;
     const { id } = current;
     api
-      .hoverArticle(current.headword)
-      .then((article) => live && update((e) => (e.id === id ? { ...e, article, version: libraryVersion } : e)))
+      .hoverArticle(current.headword, dictionaryOf(current))
+      .then((article) => live && update((e) => (e.id === id ? refetched(e, article, libraryVersion) : e)))
       .catch((e) => live && setFailure(String(e)));
     return () => {
       live = false;
@@ -166,9 +159,10 @@ export default function PopupApp() {
           <p className="article-error">{strings.sectionFailed(section.error)}</p>
         ) : (
           <EntryFrame
-            // A new frame for each step and each refetch, so it never shows
-            // the last one's article.
-            key={`${current.id}:${current.version}`}
+            // A new frame for each step and each changed article, so it never
+            // shows the last one's; a refetch that found the same article
+            // keeps the frame and its scroll position.
+            key={`${current.id}:${current.revision}`}
             title={section.dictionaryTitle}
             dictionaryId={section.dictionaryId}
             entries={section.entries}

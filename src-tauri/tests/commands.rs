@@ -1506,6 +1506,24 @@ fn the_popup_looks_up_entry_links_as_the_hover_lookup_does() {
 }
 
 #[test]
+fn the_popup_refetches_a_step_from_the_dictionary_it_showed() {
+    let app = TestApp::new();
+    let basic = app.add("basic/basic.mdx");
+    let dsl = app.add("dsl/basic.dsl");
+    let from = |dictionary: &Value| {
+        let found = app.invoke("hover_article", json!({ "headword": "bank", "dictionaryId": dictionary })).unwrap();
+        found["section"]["dictionaryId"].clone()
+    };
+    // The second in list order, as the step showed it.
+    assert_eq!(from(&dsl["id"]), dsl["id"]);
+    // Gone from the lookup since: the hover lookup's own choice.
+    app.invoke("set_enabled", json!({ "dictionaryId": dsl["id"], "enabled": false })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+    app.invoke("remove_dictionary", json!({ "dictionaryId": dsl["id"] })).unwrap();
+    assert_eq!(from(&dsl["id"]), basic["id"]);
+}
+
+#[test]
 fn the_popup_opens_its_word_in_the_main_window_recorded() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");

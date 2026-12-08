@@ -250,13 +250,18 @@ pub async fn popup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
 }
 
 /// What a hover lookup finds for `headword` (the hover popup's entry
-/// links): the first dictionary's article, matched exactly. Not recorded.
+/// links): the first dictionary's article, matched exactly. With
+/// `dictionary_id` (a step the popup showed, refetched), that dictionary's
+/// first, if it still gives the word. Not recorded.
 #[tauri::command]
 pub async fn hover_article(
     library: State<'_, SharedLibrary>,
     headword: String,
+    dictionary_id: Option<i64>,
 ) -> Result<Option<PopupArticle>, String> {
-    with_library(&library, |lib| lib.hover_article(&headword)).map(|found| found.map(PopupArticle::from))
+    let preferred = dictionary_id.map(DictionaryId::from_raw);
+    with_library(&library, |lib| lib.hover_article_preferring(&headword, preferred))
+        .map(|found| found.map(PopupArticle::from))
 }
 
 /// Every dictionary, in library order.

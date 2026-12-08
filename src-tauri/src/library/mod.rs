@@ -646,6 +646,18 @@ impl Library {
     /// dictionary that can't be read, or whose entries are all broken
     /// redirects, is passed over. `None` if no dictionary has the word.
     pub fn hover_article(&self, word: &str) -> Result<Option<HoverArticle>, LibraryError> {
+        self.hover_article_preferring(word, None)
+    }
+
+    /// As [`hover_article`](Self::hover_article), but from dictionary
+    /// `preferred` first, if given: the hover popup refetching a step it
+    /// showed from that dictionary. If `preferred` no longer gives the word
+    /// (removed, disabled, not ready, or without it now), the usual choice.
+    pub fn hover_article_preferring(
+        &self,
+        word: &str,
+        preferred: Option<DictionaryId>,
+    ) -> Result<Option<HoverArticle>, LibraryError> {
         let mut stmt = self.db.prepare_cached(
             "SELECT d.id, COALESCE(d.user_title, d.title), d.path, d.allow_scripts,
                     d.icon_path IS NOT NULL, h.headword, h.locator
@@ -690,6 +702,11 @@ impl Library {
                 _ if format::is_sound_archive(Path::new(&row.path)) => {}
                 _ => candidates.push(row),
             }
+        }
+
+        if let Some(at) = candidates.iter().position(|c| Some(c.id) == preferred) {
+            let first = candidates.remove(at);
+            candidates.insert(0, first);
         }
 
         for Candidate { id, title, path, allow_scripts, has_icon, headword, locators } in candidates {
