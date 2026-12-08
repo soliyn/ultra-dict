@@ -119,9 +119,7 @@ pub fn run<P: Port>(port: &mut P) {
                 && port.ocr_enabled()
             {
                 // OCR runs here, at once; the retries resume after it.
-                let started = port.now();
                 let words = port.read_screen(&ocr);
-                tracing::trace!("hover OCR at {:?}: {words:?} in {:?}", ocr.at, port.now() - started);
                 pointer = port.pointer().unwrap_or(pointer);
                 match catch_up(port, &mut tracker, pointer) {
                     Ok(more) => queued = more.or(queued),
@@ -202,10 +200,7 @@ fn look_up<P: Port>(
     for (word, rect) in words {
         let found = match port.find(&word) {
             Ok(Some(found)) => found,
-            Ok(None) => {
-                tracing::debug!("hover lookup: no article for {word:?}");
-                continue;
-            }
+            Ok(None) => continue,
             Err(e) => {
                 tracing::error!("hover lookup failed: {e}");
                 return;
@@ -327,6 +322,11 @@ mod tests {
 
         fn dictionary(mut self, words: &[&'static str]) -> Self {
             self.dictionary = words.to_vec();
+            self
+        }
+
+        fn library_fails(mut self) -> Self {
+            self.library_fails = true;
             self
         }
 
@@ -637,12 +637,12 @@ mod tests {
 
     #[test]
     fn a_failed_lookup_tries_no_further_words() {
-        let mut script = Script::new()
+        let script = Script::new()
             .event(0, Pressed)
             .event(2000, Released)
-            .screen(|_| (["one", "two"].map(|w| (w.to_owned(), rect(0, 0))).to_vec(), 10));
-        script.library_fails = true;
-        let script = script.run();
+            .screen(|_| (["one", "two"].map(|w| (w.to_owned(), rect(0, 0))).to_vec(), 10))
+            .library_fails()
+            .run();
         assert_eq!(script.finds, ["one"]);
         assert_eq!(script.shows, []);
     }

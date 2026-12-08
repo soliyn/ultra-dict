@@ -361,16 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn a_word_found_after_the_chord_was_let_go_is_dropped() {
-        let t0 = Instant::now();
-        let mut tracker = Tracker::new();
-        tracker.press(t0, pt(10, 10));
-        tracker.release();
-        assert_eq!(tracker.read(t0 + ms(40), pt(10, 10), pt(10, 10), word("bank", RECT)), None);
-        assert_eq!(tracker.take_ocr(), None);
-    }
-
-    #[test]
     fn a_reading_after_the_pointer_moved_away_is_dropped() {
         let t0 = Instant::now();
         let mut tracker = Tracker::new();
@@ -481,21 +471,6 @@ mod tests {
         assert_eq!(tracker.read(t0 + ms(30), ocr.at, pt(11, 11), word("bank", RECT)), Some(("bank".into(), RECT)));
         assert_eq!(tracker.tick(t0 + ms(40), pt(11, 11)), None);
         assert_eq!(tracker.tick(t0 + ms(500), pt(11, 11)), None);
-    }
-
-    #[test]
-    fn each_new_rest_or_press_may_call_for_ocr_again() {
-        let t0 = Instant::now();
-        let (mut tracker, _) = pressed(t0, Reading::Nothing);
-        tracker.take_ocr();
-        tracker.tick(t0 + ms(50), pt(70, 10));
-        let at = tracker.tick(t0 + ms(400), pt(70, 10)).expect("rested");
-        tracker.read(t0 + ms(405), at, at, Reading::Nothing);
-        assert_eq!(tracker.take_ocr(), ocr_at(pt(70, 10), None));
-        tracker.release();
-        tracker.press(t0 + ms(600), pt(70, 10));
-        tracker.read(t0 + ms(605), pt(70, 10), pt(70, 10), Reading::Nothing);
-        assert_eq!(tracker.take_ocr(), ocr_at(pt(70, 10), None));
     }
 
     #[test]

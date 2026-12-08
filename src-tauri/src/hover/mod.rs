@@ -10,7 +10,7 @@
 //!
 //! The worker's loop is `worker.rs`, generic over a `Port` so its tests
 //! drive it on every platform; `Worker` here is its Windows adapter. It
-//! polls the pointer every [`worker::POLL`] while the chord is held or the
+//! polls the pointer every 50 ms while the chord is held or the
 //! popup is shown. A pure [`Tracker`] decides when to read the text under
 //! it (on the press, after a rest, and the retries) and which readings to
 //! look up; reading goes through UI Automation (`uia.rs`), one reading at a
@@ -47,10 +47,13 @@ mod uia;
 #[cfg(windows)]
 mod win32;
 mod word;
+// Run by the Windows worker only, and by its tests everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod worker;
 
-pub use dismiss::Dismissal;
-pub use tracker::{Ocr, Point, Reading, Rect, Tracker};
+use dismiss::Dismissal;
+use tracker::Tracker;
+pub use tracker::{Ocr, Point, Reading, Rect};
 pub use word::{named_reading, reading, word_at};
 
 use tauri::{AppHandle, Manager, Runtime};
@@ -225,7 +228,10 @@ impl<R: Runtime> Port for Worker<R> {
         let Some(recogniser) = &self.recogniser else {
             return Vec::new();
         };
-        ocr::candidates(&recogniser.read(ocr.at), ocr.at, ocr.text.as_deref())
+        let started = Instant::now();
+        let candidates = ocr::candidates(&recogniser.read(ocr.at), ocr.at, ocr.text.as_deref());
+        tracing::trace!("hover OCR at {:?}: {candidates:?} in {:?}", ocr.at, started.elapsed());
+        candidates
     }
 
     fn find(&mut self, word: &str) -> Result<Option<HoverArticle>, String> {
