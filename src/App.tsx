@@ -19,6 +19,7 @@ import { TabBar, tabElementId } from "./TabBar";
 import { ArticleTab, activeTab, initialTabs, TabsAction, tabsReducer } from "./tabs";
 import { Toolbar } from "./Toolbar";
 import { canGoBack, canGoForward, historyCurrent } from "./useHistory";
+import { useLibraryVersion } from "./useLibraryVersion";
 import { useSearch } from "./useSearch";
 import "./App.css";
 
@@ -71,24 +72,15 @@ function saveSettingsMode(mode: SettingsMode) {
 
 export default function App() {
   const [query, setQuery] = useState("");
-  // Bumped after each library change, so results, the open article and the
-  // dictionary list are fetched again.
-  const [libraryVersion, setLibraryVersion] = useState(0);
-  const libraryChanged = useCallback(() => setLibraryVersion((v) => v + 1), []);
   // The run the indexer is on, for the status line. A dictionary it is done
-  // with may have become searchable.
+  // with may have become searchable, so the library version moves on.
   const [indexing, setIndexing] = useState<api.IndexingEvent | null>(null);
-  useEffect(() => {
-    const unlisten = api.onIndexing((event) => {
-      if (!event.finished) {
-        setIndexing(event);
-        return;
-      }
-      setIndexing((prev) => (prev?.dictionaryId === event.dictionaryId ? null : prev));
-      libraryChanged();
-    });
-    return () => void unlisten.then((stop) => stop());
-  }, [libraryChanged]);
+  // Bumped after each library change too, so results, the open article and
+  // the dictionary list are fetched again.
+  const { libraryVersion, libraryChanged } = useLibraryVersion((event) => {
+    if (!event.finished) setIndexing(event);
+    else setIndexing((prev) => (prev?.dictionaryId === event.dictionaryId ? null : prev));
+  });
   // The dictionaries, for their names in the status line and to tell an
   // empty library (null until known).
   const [dictionaries, setDictionaries] = useState<api.DictionaryInfo[] | null>(null);
