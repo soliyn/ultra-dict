@@ -18,7 +18,7 @@ use windows::Win32::System::Ole::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
     IUIAutomationTextRange, IUIAutomationTreeWalker, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Word, UIA_E_TIMEOUT, UIA_TextControlTypeId, UIA_TextPatternId,
+    TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Line, TextUnit_Word, UIA_E_TIMEOUT, UIA_TextControlTypeId, UIA_TextPatternId,
 };
 use windows::core::{Error, HRESULT, Interface};
 
@@ -113,6 +113,7 @@ impl Reader {
             let word_range = range.Clone()?;
             word_range.ExpandToEnclosingUnit(TextUnit_Word)?;
             let word = bounding_rectangles(&word_range);
+            let word_text = word_range.GetText(-1)?.to_string();
             if !word.iter().any(|r| r.contains(at)) {
                 return Ok(Reading::Nothing);
             }
@@ -125,9 +126,21 @@ impl Reader {
             before.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -CONTEXT_CHARS)?;
             let after = range.Clone()?;
             after.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, CONTEXT_CHARS)?;
+            // Kept within the line at the point: Firefox joins blocks with
+            // nothing between them ("simpler tasks" above "Sonnet" reads
+            // "tasksSonnet").
+            let line = range.Clone()?;
+            if line.ExpandToEnclosingUnit(TextUnit_Line).is_ok() {
+                if before.CompareEndpoints(TextPatternRangeEndpoint_Start, &line, TextPatternRangeEndpoint_Start)? < 0 {
+                    before.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &line, TextPatternRangeEndpoint_Start)?;
+                }
+                if after.CompareEndpoints(TextPatternRangeEndpoint_End, &line, TextPatternRangeEndpoint_End)? > 0 {
+                    after.MoveEndpointByRange(TextPatternRangeEndpoint_End, &line, TextPatternRangeEndpoint_End)?;
+                }
+            }
             let (before, after) = (before.GetText(-1)?.to_string(), after.GetText(-1)?.to_string());
-            tracing::trace!("hover lookup: word {word:?}, caret {caret:?}");
-            Ok(reading(at, &word, &caret, &before, &after))
+            tracing::trace!("hover lookup: word {word:?}, caret {caret:?}, text {before:?}|{after:?}");
+            Ok(reading(at, &word, &word_text, &caret, &before, &after))
         }
     }
 

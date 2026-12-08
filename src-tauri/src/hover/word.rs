@@ -63,9 +63,14 @@ fn is_hyphen(segment: &str) -> bool {
     matches!(segment, "-" | "\u{2010}" | "\u{2011}")
 }
 
-/// What UI Automation's answer at `at` comes to: the rectangles of its word
-/// range there (`word`) and of the characters either side of its range at
-/// the point (`caret`), and the text before and after that range.
+/// The character UI Automation's text holds for an embedded object (a child
+/// element), as Firefox gives it.
+const EMBEDDED_OBJECT: char = '\u{FFFC}';
+
+/// What UI Automation's answer at `at` comes to: the rectangles and text of
+/// its word range there (`word`, `word_text`), the rectangles of the
+/// characters either side of its range at the point (`caret`), and the text
+/// before and after that range.
 ///
 /// UI Automation answers with the text *nearest* the point, so it counts
 /// only if both its word and the characters at its range cover the point.
@@ -73,7 +78,17 @@ fn is_hyphen(segment: &str) -> bool {
 /// point may sit at the start of the text with a word range spanning the
 /// whole element, point and all. An app that gives no rectangles for the
 /// characters is judged by the word alone.
-pub fn reading(at: Point, word: &[Rect], caret: &[Rect], before: &str, after: &str) -> Reading {
+///
+/// Nor does a word range holding only embedded objects count: Firefox
+/// stands for a child element in its parent's text with U+FFFC, whose
+/// rectangle is the whole child's, which may be the whole page, so it
+/// covers the point wherever it is.
+pub fn reading(at: Point, word: &[Rect], word_text: &str, caret: &[Rect], before: &str, after: &str) -> Reading {
+    if word_text.contains(EMBEDDED_OBJECT)
+        && word_text.chars().all(|c| c == EMBEDDED_OBJECT || c.is_whitespace())
+    {
+        return Reading::Nothing;
+    }
     let Some(rect) = word.iter().find(|r| r.contains(at)) else {
         return Reading::Nothing;
     };
@@ -180,7 +195,7 @@ mod reading_tests {
         let go = rect(1311, 753, 29, 32);
         let caret = [rect(1311, 753, 29, 32)];
         assert_eq!(
-            reading(AT, &[go], &caret, "greeting. See also g", "o."),
+            reading(AT, &[go], "go", &caret, "greeting. See also g", "o."),
             Reading::Word { word: "go".into(), rect: go }
         );
     }
@@ -189,7 +204,7 @@ mod reading_tests {
     fn nothing_if_the_word_range_misses_the_point() {
         // The end of a line, answered with the line's last word.
         let dog = rect(900, 753, 60, 32);
-        assert_eq!(reading(AT, &[dog], &[dog], "the lazy dog.", "\r\n"), Reading::Nothing);
+        assert_eq!(reading(AT, &[dog], "dog", &[dog], "the lazy dog.", "\r\n"), Reading::Nothing);
     }
 
     #[test]
@@ -198,14 +213,29 @@ mod reading_tests {
         // the text, and its word range covers the whole entry, point and all.
         let entry = rect(888, 734, 756, 66);
         let start = [rect(896, 753, 34, 32)];
-        assert_eq!(reading(AT, &[entry], &start, "", "hello ▶ interj. a greeting."), Reading::Nothing);
+        assert_eq!(reading(AT, &[entry], "hello ", &start, "", "hello ▶ interj. a greeting."), Reading::Nothing);
+    }
+
+    #[test]
+    fn nothing_if_firefox_answers_with_the_whole_document() {
+        // Firefox over claude.ai's model menu, the pointer on "Sonnet": the
+        // range "at the point" is after "Medium" in the button above, and
+        // both its word range and the characters beside it give the whole
+        // document's rectangle, point and all.
+        let at = super::Point { x: 1102, y: 840 };
+        let document = rect(26, 131, 2136, 1019);
+        let caret = [rect(1471, 555, 13, 18), document];
+        assert_eq!(
+            reading(at, &[document], "\u{FFFC}", &caret, "\n\u{FFFC}\u{FFFC}Project\u{FFFC}Opus 5.5 Medium", "\u{FFFC}Fable 5.2Requires usage cre"),
+            Reading::Nothing
+        );
     }
 
     #[test]
     fn without_rectangles_for_the_characters_the_word_decides() {
         let go = rect(1311, 753, 29, 32);
         assert_eq!(
-            reading(AT, &[go], &[], "See also g", "o."),
+            reading(AT, &[go], "go", &[], "See also g", "o."),
             Reading::Word { word: "go".into(), rect: go }
         );
     }
