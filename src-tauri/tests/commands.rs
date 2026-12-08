@@ -1196,7 +1196,7 @@ fn closing_the_lookup_window_asks_its_page_to_hide_it() {
     invoke_in(&window, "lookup_ready", json!({})).unwrap();
     invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
 
-    ultra_dict_lib::lookup::hide(app.app.handle()); // as × does
+    ultra_dict_lib::lookup::dismiss(app.app.handle()); // as × does
     let hide = hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
     assert_eq!(hide, json!(1), "the word shown");
     invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();

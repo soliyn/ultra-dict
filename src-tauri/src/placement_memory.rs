@@ -36,13 +36,13 @@ pub(crate) enum Keep {
 
 /// The window's state when it reports a change.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Shown {
+pub(crate) struct WindowState {
     pub visible: bool,
     pub minimized: bool,
     pub maximized: bool,
 }
 
-impl Shown {
+impl WindowState {
     /// Visible in its normal state.
     pub const NORMAL: Self = Self { visible: true, minimized: false, maximized: false };
     pub const HIDDEN: Self = Self { visible: false, minimized: false, maximized: false };
@@ -102,10 +102,10 @@ impl PlacementMemory {
     }
 
     /// Notes a change the window reports, and says when to save.
-    pub fn change(&mut self, change: Change, shown: Shown) -> Save {
+    pub fn change(&mut self, change: Change, state: WindowState) -> Save {
         // Only a visible window in its normal state is moved or resized by
         // the user: the app places it while hidden.
-        let by_user = shown.visible && !shown.minimized && !shown.maximized;
+        let by_user = state.visible && !state.minimized && !state.maximized;
         match change {
             Change::Moved(position) => {
                 let user = by_user
@@ -149,15 +149,18 @@ impl PlacementMemory {
 
 /// A window's placement memory as the window uses it: behind a lock, with
 /// the thread that saves once the window is still.
-pub(crate) struct Remembered {
+pub(crate) struct Remembered<R: Runtime> {
     memory: Mutex<PlacementMemory>,
+    /// Takes what is unsaved ([`Self::take`]) and writes it.
+    save: fn(&AppHandle<R>),
     /// Wakes the thread that saves once the window is still.
     saver: Mutex<Option<Sender<()>>>,
 }
 
-impl Remembered {
-    pub fn new(keep: Keep) -> Self {
-        Self { memory: Mutex::new(PlacementMemory::new(keep)), saver: Mutex::new(None) }
+impl<R: Runtime> Remembered<R> {
+    /// A window's memory of what to `keep`, written by `save`.
+    pub fn new(keep: Keep, save: fn(&AppHandle<R>)) -> Self {
+        Self { memory: Mutex::new(PlacementMemory::new(keep)), save, saver: Mutex::new(None) }
     }
 
     /// See [`PlacementMemory::placed`].
@@ -165,20 +168,25 @@ impl Remembered {
         lock(&self.memory).placed(rect, scale);
     }
 
-    /// Notes `change` and has `save` called when the memory says: at once,
-    /// or on a thread once the window has been still for [`SAVE_DELAY`].
-    /// `save` takes what is unsaved ([`Self::take`]) and writes it.
-    pub fn change<R: Runtime>(&self, app: &AppHandle<R>, change: Change, shown: Shown, save: fn(&AppHandle<R>)) {
-        let when = lock(&self.memory).change(change, shown);
+    /// Notes `change`, the window being in `state`, and has it saved when
+    /// the memory says: at once, or on a thread once the window has been
+    /// still for [`SAVE_DELAY`].
+    pub fn change(&self, app: &AppHandle<R>, change: Change, state: WindowState) {
+        let when = lock(&self.memory).change(change, state);
         match when {
             Save::Nothing => {}
-            Save::Now => save(app),
+            Save::Now => (self.save)(app),
             Save::Later => {
                 let mut saver = lock(&self.saver);
-                let saver = saver.get_or_insert_with(|| spawn_saver(app.clone(), save));
+                let saver = saver.get_or_insert_with(|| spawn_saver(app.clone(), self.save));
                 let _ = saver.send(());
             }
         }
+    }
+
+    /// The window is being hidden or closed: saves what is unsaved, at once.
+    pub fn closing(&self, app: &AppHandle<R>) {
+        self.change(app, Change::Closing, WindowState::HIDDEN);
     }
 
     /// See [`PlacementMemory::take`].
@@ -237,7 +245,7 @@ mod tests {
     #[test]
     fn the_popups_size_from_the_user_is_saved_in_logical_pixels_once_still() {
         let mut memory = popup(1.0);
-        assert_eq!(memory.change(resized(500, 350), Shown::NORMAL), Save::Later);
+        assert_eq!(memory.change(resized(500, 350), WindowState::NORMAL), Save::Later);
         assert_eq!(memory.take(), size(500, 350));
         assert_eq!(memory.take(), None, "taken once");
     }
@@ -245,15 +253,15 @@ mod tests {
     #[test]
     fn the_popups_size_from_the_app_is_not_saved() {
         let mut memory = popup(1.5);
-        assert_eq!(memory.change(resized(630, 450), Shown::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(630, 450), WindowState::NORMAL), Save::Nothing);
         assert_eq!(memory.take(), None);
     }
 
     #[test]
     fn a_zero_size_is_not_saved() {
         let mut memory = popup(1.0);
-        assert_eq!(memory.change(resized(0, 0), Shown::NORMAL), Save::Nothing);
-        assert_eq!(memory.change(resized(0, 300), Shown::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(0, 0), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(0, 300), WindowState::NORMAL), Save::Nothing);
         assert_eq!(memory.take(), None);
     }
 
@@ -262,27 +270,27 @@ mod tests {
         let mut memory = popup(1.0);
         // Placed again on a 150% monitor, then resized there.
         memory.placed(rect(2000, 100, 630, 450), 1.5);
-        assert_eq!(memory.change(resized(750, 600), Shown::NORMAL), Save::Later);
+        assert_eq!(memory.change(resized(750, 600), WindowState::NORMAL), Save::Later);
         assert_eq!(memory.take(), size(500, 400));
     }
 
     #[test]
     fn the_popup_ignores_moves_and_hidden_resizes() {
         let mut memory = popup(1.0);
-        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(5, 5)), Shown::NORMAL), Save::Nothing);
-        assert_eq!(memory.change(resized(500, 350), Shown::HIDDEN), Save::Nothing);
+        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(5, 5)), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(500, 350), WindowState::HIDDEN), Save::Nothing);
         assert_eq!(memory.take(), None);
     }
 
     #[test]
     fn focus_loss_and_closing_save_at_once_what_is_unsaved() {
         let mut memory = popup(1.0);
-        assert_eq!(memory.change(Change::FocusLost, Shown::NORMAL), Save::Nothing, "nothing to save");
-        memory.change(resized(500, 350), Shown::NORMAL);
-        assert_eq!(memory.change(Change::Closing, Shown::NORMAL), Save::Now);
+        assert_eq!(memory.change(Change::FocusLost, WindowState::NORMAL), Save::Nothing, "nothing to save");
+        memory.change(resized(500, 350), WindowState::NORMAL);
+        assert_eq!(memory.change(Change::Closing, WindowState::NORMAL), Save::Now);
         assert_eq!(memory.take(), size(500, 350));
-        memory.change(resized(520, 350), Shown::NORMAL);
-        assert_eq!(memory.change(Change::FocusLost, Shown::NORMAL), Save::Now);
+        memory.change(resized(520, 350), WindowState::NORMAL);
+        assert_eq!(memory.change(Change::FocusLost, WindowState::NORMAL), Save::Now);
     }
 
     /// The lookup window, placed by the app at (710, 240), 500x600.
@@ -295,11 +303,11 @@ mod tests {
     #[test]
     fn a_move_by_the_user_is_remembered_and_a_resize_separately() {
         let mut memory = lookup();
-        assert_eq!(memory.change(resized(700, 650), Shown::NORMAL), Save::Later);
+        assert_eq!(memory.change(resized(700, 650), WindowState::NORMAL), Save::Later);
         assert_eq!(memory.take(), size(700, 650), "the position stays unset until the window is moved");
         assert_eq!(memory.take(), None, "taken once");
-        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(20, 30)), Shown::NORMAL), Save::Later);
-        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(-25, 35)), Shown::NORMAL), Save::Later);
+        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(20, 30)), WindowState::NORMAL), Save::Later);
+        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(-25, 35)), WindowState::NORMAL), Save::Later);
         assert_eq!(
             memory.take(),
             Some(Saved { size: None, position: Some(Position { x: -25, y: 35 }) }),
@@ -311,7 +319,7 @@ mod tests {
     fn the_lookup_windows_size_is_kept_physical_whatever_the_scale() {
         let mut memory = PlacementMemory::new(Keep::PositionAndSize);
         memory.placed(rect(710, 240, 750, 900), 1.5);
-        memory.change(resized(900, 900), Shown::NORMAL);
+        memory.change(resized(900, 900), WindowState::NORMAL);
         assert_eq!(memory.take(), size(900, 900));
     }
 
@@ -319,12 +327,12 @@ mod tests {
     fn the_apps_own_placement_is_not_remembered() {
         let mut memory = PlacementMemory::new(Keep::PositionAndSize);
         // Created hidden, then placed, maybe resized by a change of scale on the way.
-        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(100, 100)), Shown::HIDDEN), Save::Nothing);
-        assert_eq!(memory.change(resized(750, 900), Shown::HIDDEN), Save::Nothing);
+        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(100, 100)), WindowState::HIDDEN), Save::Nothing);
+        assert_eq!(memory.change(resized(750, 900), WindowState::HIDDEN), Save::Nothing);
         memory.placed(rect(710, 240, 500, 600), 1.0);
-        // Shown: events reporting the placement itself.
-        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(710, 240)), Shown::NORMAL), Save::Nothing);
-        assert_eq!(memory.change(resized(500, 600), Shown::NORMAL), Save::Nothing);
+        // WindowState: events reporting the placement itself.
+        assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(710, 240)), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(500, 600), WindowState::NORMAL), Save::Nothing);
         assert_eq!(memory.take(), None);
     }
 
@@ -332,13 +340,13 @@ mod tests {
     fn minimising_and_maximising_are_not_remembered() {
         let mut memory = lookup();
         let moved = |x, y| Change::Moved(PhysicalPosition::new(x, y));
-        let minimized = Shown { minimized: true, ..Shown::NORMAL };
+        let minimized = WindowState { minimized: true, ..WindowState::NORMAL };
         assert_eq!(memory.change(moved(-32000, -32000), minimized), Save::Nothing);
         assert_eq!(memory.change(resized(0, 0), minimized), Save::Nothing);
         // Some events come before the window reports itself minimised.
-        assert_eq!(memory.change(moved(-32000, -32000), Shown::NORMAL), Save::Nothing);
-        assert_eq!(memory.change(resized(0, 0), Shown::NORMAL), Save::Nothing);
-        let maximized = Shown { maximized: true, ..Shown::NORMAL };
+        assert_eq!(memory.change(moved(-32000, -32000), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(0, 0), WindowState::NORMAL), Save::Nothing);
+        let maximized = WindowState { maximized: true, ..WindowState::NORMAL };
         assert_eq!(memory.change(moved(-8, -8), maximized), Save::Nothing);
         assert_eq!(memory.change(resized(1920, 1000), maximized), Save::Nothing);
         assert_eq!(memory.take(), None);

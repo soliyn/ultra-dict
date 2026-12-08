@@ -198,7 +198,7 @@ pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Option<crate::lookup
 /// newer word has come since.
 #[tauri::command]
 pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(), String> {
-    crate::lookup::present(&app, seq).map_err(|e| format!("cannot show the lookup window: {e}"))
+    crate::lookup::present(&app, seq)
 }
 
 /// Called by the lookup window's page once it has blanked itself (on Esc,
@@ -206,7 +206,7 @@ pub async fn lookup_present<R: Runtime>(app: AppHandle<R>, seq: u64) -> Result<(
 /// `seq` has come since.
 #[tauri::command]
 pub async fn lookup_hide<R: Runtime>(app: AppHandle<R>, seq: u64) {
-    crate::lookup::hide_word(&app, seq);
+    crate::lookup::hide(&app, seq);
 }
 
 /// Records `headword`, a "did you mean" suggestion for `query` chosen in
