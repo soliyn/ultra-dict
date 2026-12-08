@@ -1222,18 +1222,32 @@ fn the_lookup_window_opens_its_word_in_the_main_window() {
     look_up_clipboard(&app, "hello");
     let lookup = lookup_window(&app).expect("the lookup window opens");
 
+    // The clipboard lookup recorded "hello": start from an empty history.
+    app.invoke("clear_history", json!({})).unwrap();
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
     // A word without an article opens unrecorded, as the lookup left it.
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "zzzz" })).unwrap();
     assert_eq!(
         opened.try_iter().collect::<Vec<_>>(),
-        [json!({ "headword": "hello", "record": true }), json!({ "headword": "zzzz", "record": false })]
+        [json!({ "headword": "hello" }), json!({ "headword": "zzzz" })]
     );
-
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the word with an article");
 }
 
 #[test]
-fn the_lookup_window_may_only_read_articles_and_record_lookups() {
+fn a_suggestion_chosen_in_the_lookup_window_is_recorded() {
+    let app = TestApp::with_app_capabilities();
+    app.add("basic/basic.mdx");
+    look_up_clipboard(&app, "helo");
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!([]), "the miss isn't recorded");
+    let lookup = lookup_window(&app).expect("the lookup window opens");
+
+    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "hello" })).unwrap();
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
+}
+
+#[test]
+fn the_lookup_window_may_only_read_articles_and_choose_suggestions() {
     let app = TestApp::with_app_capabilities();
     let id = app.add("basic/basic.mdx")["id"].clone();
     look_up_clipboard(&app, "hello");
@@ -1243,7 +1257,7 @@ fn the_lookup_window_may_only_read_articles_and_record_lookups() {
     assert_eq!(article["sections"].as_array().unwrap().len(), 1);
     let page = invoke_in(&lookup, "search", json!({ "query": "helo", "offset": 0, "limit": 1 })).unwrap();
     assert_eq!(page["suggestions"], json!(["hello"]));
-    invoke_in(&lookup, "record_lookup", json!({ "headword": "bank" })).unwrap();
+    invoke_in(&lookup, "choose_suggestion", json!({ "headword": "bank" })).unwrap();
     invoke_in(&lookup, "set_allow_scripts", json!({ "dictionaryId": id, "allow": true })).unwrap();
     invoke_in(&lookup, "plugin:window|hide", json!({ "label": "lookup" })).expect("Esc hides it");
 
@@ -1252,6 +1266,7 @@ fn the_lookup_window_may_only_read_articles_and_record_lookups() {
         ("remove_dictionary", json!({ "dictionaryId": id })),
         ("set_enabled", json!({ "dictionaryId": id, "enabled": false })),
         ("dictionary_details", json!({ "dictionaryId": id })),
+        ("record_lookup", json!({ "headword": "bank" })),
         ("recent_lookups", json!({})),
         ("clear_history", json!({})),
         ("pop_out", json!({ "headword": "hello" })),
@@ -1464,7 +1479,8 @@ fn the_popup_opens_its_word_in_the_main_window_recorded() {
     hover_at(&app, "hello", WORD);
     let window = popup_window(&app).expect("the popup opens");
     invoke_in(&window, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
-    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello", "record": true })]);
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello" })]);
+    assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
 }
 
 #[test]
@@ -1483,6 +1499,7 @@ fn the_popup_may_only_show_hover_articles() {
         ("article", json!({ "headword": "hello" })),
         ("search", json!({ "query": "hel", "offset": 0, "limit": 1 })),
         ("record_lookup", json!({ "headword": "bank" })),
+        ("choose_suggestion", json!({ "headword": "bank" })),
         ("set_allow_scripts", json!({ "dictionaryId": id, "allow": true })),
         ("lookup_ready", json!({})),
         ("pop_out", json!({ "headword": "hello" })),

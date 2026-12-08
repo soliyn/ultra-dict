@@ -193,6 +193,13 @@ pub async fn lookup_ready<R: Runtime>(app: AppHandle<R>) -> Vec<String> {
     crate::lookup::page_ready(&app)
 }
 
+/// Records `headword`, a "did you mean" suggestion chosen in the lookup
+/// window: the only lookup that window records itself.
+#[tauri::command]
+pub async fn choose_suggestion<R: Runtime>(app: AppHandle<R>, headword: String) -> Result<(), String> {
+    crate::lookup::choose_suggestion(&app, &headword)
+}
+
 /// Shows the main window (from the tray too) and opens `headword` in its
 /// active tab, as the lookup window's "Open in main window" does; recorded
 /// as a lookup only if it has an article.
