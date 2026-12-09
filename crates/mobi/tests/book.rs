@@ -128,7 +128,9 @@ fn opening_reads_only_the_indexes_never_the_text() {
     });
     let book = Book::open(&file.path).expect("opens");
     assert_eq!(keys(&book), ["apple", "bank", "bank", "long", "кот"]);
-    assert!(matches!(book.text_map(), Err(Error::Corrupt(_))));
+    let map = book.text_map().expect("the second record maps");
+    let apple = map.locate(book.orth_entries()[0].article.unwrap()).unwrap();
+    assert!(matches!(book.read(apple), Err(Error::Corrupt(_))));
 }
 
 #[test]

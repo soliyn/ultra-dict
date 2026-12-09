@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod kindle;
+mod kindle_huff;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
@@ -111,6 +112,8 @@ fn main() -> ExitCode {
     verify_lsa(&out_dir.join(LSA_FIXTURES), "stereo.lsa", LSA_STEREO_SOUNDS);
     kindle::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle::verify(&out_dir.join(MOBI_FIXTURES));
+    kindle_huff::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"), false);
+    kindle_huff::verify(&out_dir.join(MOBI_FIXTURES), true);
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -127,6 +130,7 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (SPEEX_FIXTURES, build_speex_streams()),
         (LSA_FIXTURES, build_lsa_streams()),
         (MOBI_FIXTURES, kindle::files().into_iter().collect()),
+        (MOBI_FIXTURES, kindle_huff::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -148,6 +152,7 @@ fn build_dictionaries() -> Files {
     build_speex_dictionary(&mut files);
     build_lsa_archive(&mut files);
     files.extend(kindle::dictionary_files());
+    files.extend(kindle_huff::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);

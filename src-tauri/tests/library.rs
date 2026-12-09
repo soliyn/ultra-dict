@@ -2746,6 +2746,45 @@ fn kindle_homographs_show_as_several_entries_in_index_order() {
     );
 }
 
+// --- Kindle: HUFF/CDIC, Windows-1252, damaged articles ---------------------
+
+#[test]
+fn a_huff_cdic_kindle_dictionary_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/huff.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 8);
+    assert_eq!(search_all(&library, "t"), ["tea"]);
+    // Records 2 and 3 start after records that decompress to under 4096
+    // bytes.
+    assert_eq!(entries(&library, "wolf"), ["<div><b>wolf</b> a wild animal of the dog family; волк.</div>"]);
+    assert_eq!(entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal; зебра.</div>"]);
+    assert_eq!(entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2000))]);
+}
+
+#[test]
+fn a_windows_1252_kindle_dictionary_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/cp1252.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Windows-1252 Test Dictionary");
+    assert_eq!(search_all(&library, "caf"), ["café"]);
+    assert_eq!(
+        entries(&library, "café"),
+        ["<div><b>café</b> a small restaurant \u{2014} \u{201C}coffee house\u{201D}.</div>"]
+    );
+}
+
+#[test]
+fn a_kindle_article_that_wont_decompress_fails_alone() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/damaged-article.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert!(only_section(&library, "broken").entries.is_err());
+    assert_eq!(entries(&library, "apple"), ["<div><b>apple</b> a fruit.</div>"]);
+    assert_eq!(entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal.</div>"]);
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]

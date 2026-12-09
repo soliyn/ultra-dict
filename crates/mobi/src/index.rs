@@ -6,8 +6,8 @@ use crate::{Article, Error, OrthEntry, corrupt, u16_at, u32_at};
 
 /// Key encoding 65002: each key unit indexes the ORDT2 table.
 const ORDT_KEYS: u32 = 65002;
-/// Key encoding 65001: UTF-8.
-const UTF8_KEYS: u32 = 65001;
+/// Key encodings 65001 and 1252: UTF-8 and Windows-1252 text.
+const TEXT_KEYS: [u32; 2] = [crate::encoding::UTF8, crate::encoding::CP1252];
 
 /// Orthographic index tags: the article's start and length.
 const TAG_START: u8 = 1;
@@ -38,7 +38,8 @@ impl Entry {
 enum Keys {
     /// Through the ORDT2 table, in units of one byte or two.
     Ordt { wide: bool, table: Vec<u16> },
-    Utf8,
+    /// As text in this encoding.
+    Text(u32),
 }
 
 /// The orthographic index starting at record `first`.
@@ -101,8 +102,8 @@ fn read_meta(meta: &[u8]) -> Result<(Vec<Tag>, usize, Keys, usize), Error> {
             .map(|i| u16_at(meta, op2 + 4 + 2 * i).ok_or_else(|| corrupt("the ORDT table lies outside its record")))
             .collect::<Result<_, _>>()?;
         Keys::Ordt { wide: otype == 0, table }
-    } else if code == UTF8_KEYS {
-        Keys::Utf8
+    } else if TEXT_KEYS.contains(&code) {
+        Keys::Text(code)
     } else {
         return Err(Error::Unsupported(format!("index key encoding {code} isn't supported yet")));
     };
@@ -216,10 +217,10 @@ fn varint(bytes: &[u8]) -> Option<(u64, usize)> {
 }
 
 /// A key's text: through the ORDT2 table, where a unit past its end stands
-/// for itself, or as UTF-8.
+/// for itself, or as text.
 fn decode_key(keys: &Keys, raw: &[u8]) -> String {
     match keys {
-        Keys::Utf8 => String::from_utf8_lossy(raw).into_owned(),
+        Keys::Text(code) => crate::encoding::decode(*code, raw),
         Keys::Ordt { wide, table } => {
             let map = |unit: u16| table.get(usize::from(unit)).copied().unwrap_or(unit);
             let units: Vec<u16> = if *wide {

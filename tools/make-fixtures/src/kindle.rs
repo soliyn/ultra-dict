@@ -30,6 +30,8 @@ pub enum Keys {
     Ordt,
     /// Code 65001: UTF-8 bytes.
     Utf8,
+    /// Code 1252: Windows-1252 bytes.
+    Cp1252,
 }
 
 /// A fixture dictionary: its text and how it is written.
@@ -135,7 +137,7 @@ impl Book {
         pdb(self.pdb_name, &records)
     }
 
-    fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize) -> Vec<u8> {
+    pub(crate) fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize) -> Vec<u8> {
         const HEADER_LENGTH: u32 = 0xE8;
         let mut r = Vec::new();
         // PalmDOC header.
@@ -276,7 +278,7 @@ pub fn palmdoc(data: &[u8]) -> Vec<u8> {
 /// The orthographic index: a meta record (INDX header, TAGX, the ORDT
 /// tables for ORDT keys) and one data record of entries with tags 1 (start)
 /// and 2 (length).
-fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
+pub(crate) fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
     const HEADER: usize = 0xC0;
     // TAGX: tag 1 and 2, one value each, bits 0x01 and 0x02 of one control byte.
     let mut tagx = b"TAGX".to_vec();
@@ -294,12 +296,13 @@ fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
             let set: std::collections::BTreeSet<u16> = entries.iter().flat_map(|e| e.0.encode_utf16()).collect();
             set.into_iter().collect()
         }
-        Keys::Utf8 => Vec::new(),
+        Keys::Utf8 | Keys::Cp1252 => Vec::new(),
     };
     let key_bytes = |key: &str| -> Vec<u8> {
         match keys {
             Keys::Ordt => key.encode_utf16().map(|u| units.iter().position(|&x| x == u).unwrap() as u8).collect(),
             Keys::Utf8 => key.as_bytes().to_vec(),
+            Keys::Cp1252 => crate::kindle_huff::cp1252(key),
         }
     };
 
@@ -312,6 +315,7 @@ fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
     set(&mut meta, 28, match keys {
         Keys::Ordt => 65002,
         Keys::Utf8 => 65001,
+        Keys::Cp1252 => 1252,
     });
     set(&mut meta, 32, 0x09);
     set(&mut meta, 36, entries.len() as u32);
@@ -379,7 +383,7 @@ fn varint(mut value: u32) -> Vec<u8> {
 }
 
 /// A Palm database of `records`.
-fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
     let mut out = vec![0u8; 78];
     out[..name.len()].copy_from_slice(name.as_bytes());
     out[60..68].copy_from_slice(b"BOOKMOBI");
@@ -397,11 +401,11 @@ fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn put_u16(out: &mut Vec<u8>, value: u16) {
+pub(crate) fn put_u16(out: &mut Vec<u8>, value: u16) {
     out.extend(value.to_be_bytes());
 }
 
-fn put_u32(out: &mut Vec<u8>, value: u32) {
+pub(crate) fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend(value.to_be_bytes());
 }
 
