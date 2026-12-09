@@ -2917,6 +2917,21 @@ fn a_kindle_article_that_wont_decompress_fails_alone() {
     assert_eq!(kindle_entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal.</div>"]);
 }
 
+#[test]
+fn kindle_articles_after_a_damaged_huff_record_fail_rather_than_show_wrong_text() {
+    // Its second text record won't decompress, so where the later records
+    // start is unknown: every article from there on fails alone, its
+    // headword still listed.
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/damaged-huff.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "broken", "inside", "zebra"]);
+    assert_eq!(kindle_entries(&library, "apple"), ["<div><b>apple</b> a fruit.</div>"]);
+    for word in ["broken", "inside", "zebra"] {
+        assert!(only_section(&library, word).entries.is_err(), "{word}");
+    }
+}
+
 // --- Kindle: inflected forms ----------------------------------------------
 
 #[test]

@@ -10,7 +10,9 @@
 //! offset in that record (16 bits), computed while enumerating the
 //! headwords, which decompresses the whole text once, and its orth entry's
 //! number (32 bits), which gives the article's length and tells which entry
-//! is shown. Opening reads only the headers and the index. An article is
+//! is shown. An article whose record can't be known (it starts in or after
+//! a damaged HUFF/CDIC record) names record 0 instead, and reading it is an
+//! error. Opening reads only the headers and the index. An article is
 //! cleaned up (`markup.rs`) and put after the adapter's stylesheet.
 //!
 //! A `filepos` link becomes an `entry://` link to the headword whose article
@@ -115,8 +117,11 @@ impl Dictionary for MobiDictionary {
         Box::new(self.targets().map(move |(text, target)| {
             let locator = match target {
                 Target::Article(article, n) => match map.locate(article) {
-                    Some(at) => pack(at.record, at.offset, n),
-                    None => return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text"))),
+                    Ok(at) => pack(at.record, at.offset, n),
+                    Err(mobi::Unlocated::Lost) => pack(LOST_AT.0, LOST_AT.1, n),
+                    Err(mobi::Unlocated::Outside) => {
+                        return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text")));
+                    }
                 },
                 Target::Redirect(to) => redirect_to(to),
             };
@@ -131,6 +136,11 @@ impl Dictionary for MobiDictionary {
             let target =
                 entry.ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
             return Ok(format!("{REDIRECT}{}", target.key));
+        }
+        if (record, offset) == LOST_AT {
+            return Err(FormatError::Corrupt(
+                "a damaged text record before this article hides where the article is".to_owned(),
+            ));
         }
         let (entry, article) = entry
             .and_then(|e| Some((e, e.article?)))
@@ -224,6 +234,12 @@ enum Target {
 /// locator order, so a word's own entries come before those it redirects
 /// to.
 const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
+
+/// The record and offset a lost article's locator names: one that starts
+/// in or after a HUFF/CDIC text record that won't decompress, so its record
+/// is unknown. Record 0 holds the headers, never text, so no article's
+/// locator names it; reading the entry is an error, for that entry alone.
+const LOST_AT: (u16, u16) = (0, 0);
 
 /// What [`Dictionary::entry`] returns for a redirect: this, then the target
 /// headword. The NUL keeps it from being mistaken for an article.

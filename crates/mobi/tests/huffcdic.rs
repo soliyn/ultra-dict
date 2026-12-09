@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mobi::{Article, Book, Error, Locator, OrthEntry};
+use mobi::{Article, Book, Error, Locator, OrthEntry, Unlocated};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
@@ -179,8 +179,8 @@ fn text_past_the_header_s_text_length_is_ignored() {
     let map = book.text_map().unwrap();
     let zone = entry(&book, "zone").article.unwrap();
     let to_the_end = Article { start: zone.start, length: zone.length + "</body></html>".len() as u32 };
-    assert!(map.locate(to_the_end).is_some());
-    assert_eq!(map.locate(Article { length: to_the_end.length + 1, ..to_the_end }), None);
+    assert!(map.locate(to_the_end).is_ok());
+    assert_eq!(map.locate(Article { length: to_the_end.length + 1, ..to_the_end }), Err(Unlocated::Outside));
 }
 
 // --- Limits -------------------------------------------------------------------
@@ -201,15 +201,31 @@ fn an_article_over_16_mib_is_refused() {
     assert!(is_corrupt(&read), "{:?}", read.map(|s| s.len()));
 }
 
+/// `limits.mobi`'s text records after its full ones: the one over the
+/// record limit, then the one with a phrase nested too deep.
+const OVER_RECORD: u16 = 258;
+const LOOP_RECORD: u16 = 259;
+
+/// The first ten bytes of `limits.mobi`'s text record `record`, read by a
+/// locator made here: the map can't locate an article in a HUFF/CDIC
+/// record that won't decompress, as both of these are refused.
+fn read_record(record: u16) -> Result<String, Error> {
+    let book = open("limits.mobi");
+    let key = if record == OVER_RECORD { "over" } else { "loop" };
+    let lost = book.text_map().unwrap().locate(entry(&book, key).article.unwrap());
+    assert_eq!(lost, Err(Unlocated::Lost), "{key}");
+    book.read(Locator { record, offset: 0, length: 10 })
+}
+
 #[test]
 fn a_record_decompressing_past_64_kib_is_refused() {
-    let read = read(&open("limits.mobi"), "over");
+    let read = read_record(OVER_RECORD);
     assert!(is_corrupt(&read), "{:?}", read.map(|s| s.len()));
 }
 
 #[test]
 fn a_cdic_phrase_nested_too_deep_is_refused() {
-    let read = read(&open("limits.mobi"), "loop");
+    let read = read_record(LOOP_RECORD);
     assert!(is_corrupt(&read), "{read:?}");
 }
 
@@ -245,4 +261,18 @@ fn an_article_whose_record_wont_decompress_fails_alone() {
     assert!(is_corrupt(&read(&book, "broken")));
     assert_eq!(read(&book, "apple").unwrap(), "<div><b>apple</b> a fruit.</div>");
     assert_eq!(read(&book, "zebra").unwrap(), "<div><b>zebra</b> a striped animal.</div>");
+}
+
+#[test]
+fn articles_from_a_damaged_huff_record_on_are_lost_never_misplaced() {
+    // Record 2 won't decompress, so where record 3 starts is unknown: an
+    // article starting in record 2 or after it can't be located, rather
+    // than be read from the wrong place.
+    let book = open("damaged-huff.mobi");
+    let map = book.text_map().expect("the records before the damaged one map");
+    assert_eq!(read(&book, "apple").unwrap(), "<div><b>apple</b> a fruit.</div>");
+    assert!(is_corrupt(&read(&book, "broken")), "it runs into the damaged record");
+    for key in ["inside", "zebra"] {
+        assert_eq!(map.locate(entry(&book, key).article.unwrap()), Err(Unlocated::Lost), "{key}");
+    }
 }

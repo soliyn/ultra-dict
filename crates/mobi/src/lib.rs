@@ -178,12 +178,15 @@ impl Book {
     /// so that articles can be [located](TextMap::locate). The text ends at
     /// the header's text length, even where the records run on.
     ///
-    /// A record that won't decompress is taken to be the header's record
-    /// size (4096 bytes), what every PalmDOC record but the last is, so the
-    /// articles after it are still located; the articles that cover it fail
-    /// when read. (A HUFF/CDIC record may decompress to fewer, so after a
-    /// damaged one of those, later articles may be located wrong.) Only if
-    /// no record decompresses is that an error.
+    /// A PalmDOC record that won't decompress is taken to be the header's
+    /// record size (4096 bytes), what every PalmDOC record but the last is,
+    /// so the articles after it are still located; the articles that cover
+    /// it fail when read. A HUFF/CDIC record decompresses to a size of its
+    /// own, so a damaged one hides where every later record starts: the
+    /// articles that start in it or after it are [lost](Unlocated::Lost),
+    /// and those before it that run into it fail when read. Only if no
+    /// record decompresses (before a damaged HUFF/CDIC one) is that an
+    /// error.
     pub fn text_map(&self) -> Result<TextMap, Error> {
         let nominal = match self.header.record_size {
             0 => 4096,
@@ -194,6 +197,7 @@ impl Book {
         let mut total = 0u64;
         let mut first_error = None;
         let mut readable = false;
+        let mut lost_from = None;
         starts.push(0);
         for record in 1..=self.header.text_records {
             total += match self.text_record(&mut records, record) {
@@ -204,6 +208,10 @@ impl Book {
                 Err(Error::Io(e)) => return Err(Error::Io(e)),
                 Err(e) => {
                     first_error.get_or_insert(e);
+                    if let text::Codec::Huff(_) = self.codec {
+                        lost_from = Some(total);
+                        break;
+                    }
                     nominal
                 }
             };
@@ -212,7 +220,12 @@ impl Book {
         if let (false, Some(e)) = (readable, first_error) {
             return Err(e);
         }
-        Ok(TextMap { starts, length: total.min(u64::from(self.header.text_length)) })
+        let length = match lost_from {
+            // Where the records really end is unknown.
+            Some(_) => u64::from(self.header.text_length),
+            None => total.min(u64::from(self.header.text_length)),
+        };
+        Ok(TextMap { starts, length, lost_from })
     }
 
     /// The article at `at`, decoded to a string. Only the records it covers
@@ -290,24 +303,42 @@ pub fn declares_dictionary(path: &Path) -> Result<bool, std::io::Error> {
 pub struct TextMap {
     /// Where each text record starts in the decompressed records, then
     /// where they end.
+    /// (After a damaged HUFF/CDIC record, they end with that record's
+    /// start.)
     starts: Vec<u64>,
     /// The text's length: the header's, unless the records end before it.
     length: u64,
+    /// Where a damaged HUFF/CDIC record starts, from which on no position
+    /// can be mapped to its record.
+    lost_from: Option<u64>,
+}
+
+/// Why [`TextMap::locate`] can't locate an article.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlocated {
+    /// The article lies (partly) outside the text, or starts further into
+    /// its record than a locator can say: the index is damaged.
+    Outside,
+    /// The article starts in or after a HUFF/CDIC text record that won't
+    /// decompress, so which record it starts in is unknown.
+    Lost,
 }
 
 impl TextMap {
-    /// Where `article` is, or `None` if it lies (partly) outside the text or
-    /// starts further into its record than a locator can say.
-    pub fn locate(&self, article: Article) -> Option<Locator> {
+    /// Where `article` is.
+    pub fn locate(&self, article: Article) -> Result<Locator, Unlocated> {
         let start = u64::from(article.start);
         if start + u64::from(article.length) > self.length {
-            return None;
+            return Err(Unlocated::Outside);
+        }
+        if self.lost_from.is_some_and(|lost| start >= lost) {
+            return Err(Unlocated::Lost);
         }
         // The last record starting at or before `start`.
-        let i = self.starts.partition_point(|&s| s <= start).checked_sub(1)?;
-        let offset = u16::try_from(start - self.starts[i]).ok()?;
-        let record = u16::try_from(i + 1).ok()?;
-        Some(Locator { record, offset, length: article.length })
+        let i = self.starts.partition_point(|&s| s <= start).checked_sub(1).ok_or(Unlocated::Outside)?;
+        let offset = u16::try_from(start - self.starts[i]).map_err(|_| Unlocated::Outside)?;
+        let record = u16::try_from(i + 1).map_err(|_| Unlocated::Outside)?;
+        Ok(Locator { record, offset, length: article.length })
     }
 }
 

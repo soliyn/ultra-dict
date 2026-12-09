@@ -100,7 +100,7 @@ pub fn verify(dir: &Path) {
         .iter()
         .map(|entry| {
             let article = entry.article.unwrap_or_else(|| panic!("images.mobi {}: no article", entry.key));
-            let locator = map.locate(article).unwrap_or_else(|| panic!("images.mobi {}: not located", entry.key));
+            let locator = map.locate(article).unwrap_or_else(|_| panic!("images.mobi {}: not located", entry.key));
             let html = opened.read(locator).unwrap_or_else(|e| panic!("images.mobi {}: {e}", entry.key));
             (entry.key.clone(), html)
         })

@@ -115,7 +115,7 @@ fn a_locator_s_parts_name_the_record_and_the_offset_in_it() {
 fn an_article_past_the_text_is_not_located() {
     let book = open("plain-keys.mobi");
     let map = book.text_map().unwrap();
-    assert_eq!(map.locate(Article { start: 70, length: 100 }), None);
+    assert_eq!(map.locate(Article { start: 70, length: 100 }), Err(mobi::Unlocated::Outside));
 }
 
 #[test]

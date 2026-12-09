@@ -922,7 +922,7 @@ pub fn verify(dir: &Path) {
         for (entry, &(headword, start, length, _)) in opened.orth_entries().iter().zip(&index) {
             let article = entry.article.unwrap_or_else(|| panic!("{name} {headword}: no article"));
             assert_eq!((article.start as usize, article.length as usize), (start, length), "{name} {headword}");
-            let locator = map.locate(article).unwrap_or_else(|| panic!("{name} {headword}: not located"));
+            let locator = map.locate(article).unwrap_or_else(|_| panic!("{name} {headword}: not located"));
             let read = opened.read(locator).unwrap_or_else(|e| panic!("{name} {headword}: {e}"));
             assert_eq!(read.as_bytes(), &text[start..start + length], "{name} {headword}");
         }
@@ -957,7 +957,7 @@ fn verify_redirects(dir: &Path) {
                 let article = entry.article.unwrap_or_else(|| panic!("redirects.mobi {key}: no article"));
                 assert_eq!((article.start as usize, article.length as usize), (start, length), "redirects.mobi {key}");
                 assert_eq!(entry.redirect, None, "redirects.mobi {key}");
-                let locator = map.locate(article).unwrap_or_else(|| panic!("redirects.mobi {key}: not located"));
+                let locator = map.locate(article).unwrap_or_else(|_| panic!("redirects.mobi {key}: not located"));
                 let read = opened.read(locator).unwrap_or_else(|e| panic!("redirects.mobi {key}: {e}"));
                 assert_eq!(read.as_bytes(), &text[start..start + length], "redirects.mobi {key}");
             }
@@ -984,7 +984,7 @@ pub fn verify_markup(dir: &Path) {
         .iter()
         .map(|entry| {
             let article = entry.article.unwrap_or_else(|| panic!("markup.mobi {}: no article", entry.key));
-            let locator = map.locate(article).unwrap_or_else(|| panic!("markup.mobi {}: not located", entry.key));
+            let locator = map.locate(article).unwrap_or_else(|_| panic!("markup.mobi {}: not located", entry.key));
             let html = opened.read(locator).unwrap_or_else(|e| panic!("markup.mobi {}: {e}", entry.key));
             (entry.key.clone(), html)
         })

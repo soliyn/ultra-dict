@@ -131,7 +131,7 @@ Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster
 ### Locator and reading
 
 - HUFF/CDIC text records decompress to varying sizes (at most 4096 bytes), so a text position can't be mapped to a record by division. The indexer, which decompresses the whole text once anyway, computes each entry's record number and offset in that record, and the adapter packs them with the entry's number in the orth index into the 64-bit `EntryLocator` (16 + 16 + 32 bits; a PDB has at most 65,535 records, and a record at most 64 KiB, below). The entry gives the article's length, and tells which entry is shown, for its links.
-- A redirect headword's locator (an index redirect or an inflected form) names record 0xFFFF, which no file has, and the target orth entry's number. The library lists a word's entries in locator order, as unsigned 64-bit numbers, so redirects come after the word's own articles.
+- A redirect headword's locator (an index redirect or an inflected form) names record 0xFFFF, which no file has, and the target orth entry's number. The library lists a word's entries in locator order, as unsigned 64-bit numbers, so redirects come after the word's own articles. An article whose record can't be known (after a damaged HUFF/CDIC record, see "Limits and damaged input") names record 0.
 - Opening a reader parses record 0 and the indexes (enough for redirects and link targets), never the whole text. Reading an entry decompresses only the records it covers, strips their trailing entries as the extra-data flags say, joins them and only then decodes the text (a UTF-8 character can span two records).
 - The text is clamped to record 0's text length: a dictionary's records can run past it with a trailing script (MW).
 - **Front matter**, the text before the first entry, is not exposed, nor is the cover.
@@ -158,7 +158,7 @@ In Rust, when an entry is fetched, with the adapter's own stylesheet put before 
 ### Limits and damaged input
 
 - **Limits:** a decompressed text record over 64 KiB, an article over 16 MiB, a HUFF code length outside 1 to 32, a CDIC phrase nested more than 20 levels deep, and any index offset outside its record are refused.
-- **Damaged article:** one that fails to decompress or breaks a limit fails alone: its section shows the error, and the rest of the dictionary works.
+- **Damaged article:** one that fails to decompress or breaks a limit fails alone: its section shows the error, and the rest of the dictionary works. No article ever shows another's text. A PalmDOC text record that won't decompress is taken to be 4096 bytes (what every PalmDOC record but the last is), so the articles after it are located exactly; those covering it fail. A HUFF/CDIC record that won't decompress could have held any size up to 64 KiB, so where every later record starts is unknown: the articles before it that run into it fail when read, and every article starting in it or after it is still a headword, whose locator names record 0 (the headers, never text) with its entry number, and whose entry is the error "a damaged text record before this article hides where the article is". If the first text record is the damaged one, nothing can be located and the dictionary is `error`.
 - **Damaged header or index:** the dictionary is `error` with the reader's reason.
 
 ### Library

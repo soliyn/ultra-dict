@@ -1,6 +1,6 @@
 //! The Kindle fixtures beyond `kindle.rs`'s PalmDOC ones: HUFF/CDIC text
 //! with the multibyte trailing flag, Windows-1252 text and keys with text
-//! past the header's text length, the limits, and a damaged article.
+//! past the header's text length, the limits, and damaged articles.
 //!
 //! The HUFF/CDIC coder here is a canonical Huffman code over a phrase
 //! dictionary, laid out the way `docs/research/mobi-format.md` says the
@@ -541,6 +541,59 @@ fn damaged_write() -> Vec<u8> {
     bytes
 }
 
+/// How much text each of `damaged-huff.mobi`'s text records but the last
+/// decompresses to, and how many there are.
+const DAMAGED_HUFF_RECORDS: [usize; 5] = [1000; 5];
+
+/// `damaged-huff.mobi`: HUFF/CDIC, UTF-8, ORDT2 keys, no trailing entries,
+/// its text records decompressing to 1000 bytes each (the last the rest),
+/// the second damaged (it starts with a phrase that nests itself), so its
+/// size can't be known. `apple`'s article lies in record 1, `broken`'s runs
+/// from record 1 into record 2, `inside`'s starts in record 2, and
+/// `zebra`'s lies past 1000 + 4096 bytes, where taking the damaged record
+/// to be 4096 bytes would place it in the readable record 3.
+pub fn damaged_huff() -> Book {
+    Book {
+        pdb_name: "damaged_huff_test",
+        full_name: "Damaged HUFF Test",
+        title: None,
+        keys: Keys::Ordt,
+        front: "<html><body><p>Front matter.</p>".to_owned(),
+        articles: vec![
+            article("apple", "<div><b>apple</b> a fruit.</div>"),
+            article("broken", &format!("<div><b>broken</b> {}</div>", "ы".repeat(600))),
+            article("inside", &format!("<div><b>inside</b> {}</div>", "a long article; ".repeat(255))),
+            article("zebra", "<div><b>zebra</b> a striped animal.</div>"),
+        ],
+        back: "</body></html>",
+    }
+}
+
+fn damaged_huff_write() -> Vec<u8> {
+    let book = damaged_huff();
+    let (text, index) = text_and_index(&book);
+    let looped: &[u8] = b"<loop>";
+    let mut huffman = Huffman::build(&[b"<div><b>", b"</b> ", b"</div>", looped], &[&text], &[(looped, 1)]);
+    let l = huffman.index(looped);
+    huffman.compressed.insert(l, huffman.encode(&[l]));
+    let mut text_records = huff_text_records(&huffman, &text, &DAMAGED_HUFF_RECORDS, 0);
+    let second = &text[DAMAGED_HUFF_RECORDS[0]..DAMAGED_HUFF_RECORDS[0] + DAMAGED_HUFF_RECORDS[1]];
+    let mut codes = vec![l];
+    codes.extend(tokenize(&huffman.phrases, second));
+    text_records[1] = huffman.encode(&codes);
+    assemble(Layout {
+        book: &book,
+        compression: 0x4448,
+        encoding: 65001,
+        text_length: text.len(),
+        text_records,
+        orth: orth_index(book.keys, &index),
+        huff: huffman.records(8),
+        extra_flags: 0,
+        exth: Vec::new(),
+    })
+}
+
 fn article(headword: &'static str, html: &str) -> Article {
     Article { headword, html: html.to_owned(), groups: Vec::new() }
 }
@@ -552,6 +605,7 @@ pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
         ("cp1252.mobi", cp1252_write(&cp1252_book())),
         ("limits.mobi", limits_write()),
         ("damaged-article.mobi", damaged_write()),
+        ("damaged-huff.mobi", damaged_huff_write()),
     ])
 }
 
@@ -561,13 +615,15 @@ pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
         ("mobi/huff.mobi", huff_write(&huff())),
         ("mobi/cp1252.mobi", cp1252_write(&cp1252_book())),
         ("mobi/damaged-article.mobi", damaged_write()),
+        ("mobi/damaged-huff.mobi", damaged_huff_write()),
     ])
 }
 
 /// Reads the fixtures in `dir` back through the `mobi` crate and checks
 /// every key, start, length and article (and for `limits.mobi`, which only
 /// the crate's own fixtures hold, its readable article). `damaged-article`
-/// is checked for its two readable articles.
+/// is checked for its two readable articles, `damaged-huff` for its one,
+/// and for the two after its damaged record being lost.
 pub fn verify(dir: &Path, with_limits: bool) {
     let (text, index) = text_and_index(&huff());
     check(&dir.join("huff.mobi"), &index, |start, length| Some(String::from_utf8(text[start..start + length].to_vec()).unwrap()));
@@ -583,6 +639,17 @@ pub fn verify(dir: &Path, with_limits: bool) {
     check(&dir.join("damaged-article.mobi"), &index, |start, length| {
         (start + length < 4096 || start > 2 * 4096).then(|| String::from_utf8(text[start..start + length].to_vec()).unwrap())
     });
+    let (text, index) = text_and_index(&damaged_huff());
+    check(&dir.join("damaged-huff.mobi"), &index, |start, length| {
+        (start + length < DAMAGED_HUFF_RECORDS[0]).then(|| String::from_utf8(text[start..start + length].to_vec()).unwrap())
+    });
+    let path = dir.join("damaged-huff.mobi");
+    let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let map = opened.text_map().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for entry in &opened.orth_entries()[2..] {
+        let located = map.locate(entry.article.unwrap());
+        assert_eq!(located, Err(mobi::Unlocated::Lost), "damaged-huff.mobi {}", entry.key);
+    }
     if with_limits {
         check(&dir.join("limits.mobi"), &limits_index(), |start, length| (start == 0 && length == 10).then(|| "x".repeat(10)));
     }
@@ -601,7 +668,7 @@ fn check(path: &Path, index: &[(&str, usize, usize)], expected: impl Fn(usize, u
         let article = entry.article.unwrap_or_else(|| panic!("{name} {headword}: no article"));
         assert_eq!((article.start as usize, article.length as usize), (start, length), "{name} {headword}");
         if let Some(text) = expected(start, length) {
-            let locator = map.locate(article).unwrap_or_else(|| panic!("{name} {headword}: not located"));
+            let locator = map.locate(article).unwrap_or_else(|e| panic!("{name} {headword}: not located ({e:?})"));
             let read = opened.read(locator).unwrap_or_else(|e| panic!("{name} {headword}: {e}"));
             assert_eq!(read, text, "{name} {headword}");
         }
