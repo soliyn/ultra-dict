@@ -9,15 +9,22 @@
 //! headword's locator packs the article's text record (16 bits), its offset
 //! in that record (16 bits) and its length (32 bits), computed while
 //! enumerating the headwords, which decompresses the whole text once.
-//! Opening reads only the headers and the index. Articles are returned as
-//! stored.
+//! Opening reads only the headers and the index. An article is cleaned up
+//! (`markup.rs`) and put after the adapter's stylesheet.
 
 use std::path::{Path, PathBuf};
+
+mod markup;
 
 use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
 
 /// The format's name, also given as a dictionary's declared format.
 const FORMAT_NAME: &str = "Kindle (MOBI)";
+
+/// The stylesheet put before every entry. Kindle readers set paragraphs
+/// and block quotes tight, leaving the spacing to the dictionary's own
+/// `height` and `width` (which `markup.rs` turns into CSS).
+const STYLESHEET: &str = "p { margin: 0; } blockquote { margin: 0 0 0 1.5em; }";
 
 pub(super) struct Mobi;
 
@@ -76,7 +83,8 @@ impl Dictionary for MobiDictionary {
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
-        self.book.read(unpack(locator)).map_err(convert_error)
+        let html = self.book.read(unpack(locator)).map_err(convert_error)?;
+        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html)))
     }
 
     fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {

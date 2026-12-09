@@ -2704,6 +2704,23 @@ fn a_file_that_isnt_a_sound_archive_ends_in_error() {
 
 // --- Kindle (MOBI) dictionaries -------------------------------------------
 
+/// Each entry's article after the adapter's stylesheet, which every Kindle
+/// entry must start with.
+fn kindle_articles(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| {
+            let rest = entry.strip_prefix("<style>").unwrap_or_else(|| panic!("no stylesheet first: {entry}"));
+            let (_, article) = rest.split_once("</style>").unwrap_or_else(|| panic!("unclosed stylesheet: {entry}"));
+            article.to_owned()
+        })
+        .collect()
+}
+
+fn kindle_entries(library: &Library, headword: &str) -> Vec<String> {
+    kindle_articles(&entries(library, headword))
+}
+
 #[test]
 fn a_kindle_dictionary_is_added_and_indexed() {
     let (_dir, mut library) = new_library();
@@ -2729,8 +2746,8 @@ fn a_kindle_article_is_read_after_indexing() {
     let info = add(&mut library, "mobi/basic.mobi");
     let section = only_section(&library, "кот");
     assert_eq!(section.dictionary_id, info.id);
-    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>кот</b> a tomcat.</div>"]);
-    assert_eq!(entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
+    assert_eq!(kindle_articles(section.entries.as_deref().unwrap()), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(kindle_entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
 }
 
 #[test]
@@ -2738,11 +2755,22 @@ fn kindle_homographs_show_as_several_entries_in_index_order() {
     let (_dir, mut library) = new_library();
     add(&mut library, "mobi/basic.mobi");
     assert_eq!(
-        entries(&library, "bank"),
+        kindle_entries(&library, "bank"),
         [
             "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
             "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
         ]
+    );
+}
+
+#[test]
+fn a_kindle_articles_scripts_are_dropped_even_with_scripts_allowed() {
+    let (_dir, mut library) = new_library();
+    let id = add(&mut library, "mobi/markup.mobi").id;
+    assert!(library.set_allow_scripts(id, true).unwrap().allow_scripts);
+    assert_eq!(
+        kindle_entries(&library, "unsafe"),
+        ["<div class=\"a\"><b>unsafe</b>  <a>js</a> <img src=\"x.gif\"/></div>"]
     );
 }
 
