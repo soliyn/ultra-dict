@@ -17,6 +17,13 @@ Licensed under the GNU Affero General Public License, version 3 only
 (AGPL-3.0-only).
 ```
 
+## KindleUnpack and libmobi (references)
+
+- Where: `crates/mobi/`, our Kindle (MOBI) dictionary reader, written for this project. Its HUFF/CDIC decompression (`huff.rs`), INDX index reading (`index.rs`) and inflection rules (`infl.rs`) follow these two projects' readers as references, as `docs/research/mobi-format.md` records line by line; neither project's code is vendored.
+- Why it's listed: to credit the projects whose readers the format's undocumented parts were learnt from.
+- KindleUnpack: GPL-3.0, https://github.com/kevinhendricks/KindleUnpack (at `bf0ca6e`).
+- libmobi: LGPL-3.0-or-later, https://github.com/bfabiszewski/libmobi (at `9062742`).
+
 ## libspeex 1.2.1
 
 - Where: `crates/speex/vendor/` (unmodified; see `VENDORED.md` there).
