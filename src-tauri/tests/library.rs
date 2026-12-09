@@ -2774,6 +2774,69 @@ fn a_kindle_articles_scripts_are_dropped_even_with_scripts_allowed() {
     );
 }
 
+#[test]
+fn a_kindle_dictionary_is_listed_by_its_exth_title_else_full_name_else_file_name() {
+    let (_dir, mut library) = new_library();
+    for (rel, title) in [
+        ("mobi/basic.mobi", "Basic Kindle Test Dictionary"),
+        ("mobi/plain-keys.mobi", "Plain Keys Test"),
+        ("mobi/untitled.mobi", "untitled"),
+    ] {
+        let info = add(&mut library, rel);
+        assert_eq!(info.status, Status::Ready, "{rel}");
+        assert_eq!(info.title, title, "{rel}");
+    }
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_show_what_it_declares() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/metadata.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.description.as_deref(), Some("A <b>test</b> dictionary."));
+    assert_eq!(details.companions, []);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "Kindle (MOBI)");
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(
+        other,
+        [
+            ("Author", "Jane Doe; John Roe"),
+            ("Publisher", "Test Press"),
+            ("Input language", "en-gb"),
+            ("Output language", "ru"),
+            ("Creator", "kindlegen (Windows) 2.9.0, build 0730-890adc2"),
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_omit_what_it_doesn_t_declare() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/untitled.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.description, None);
+    assert_eq!(details.declared.expect("declared details").other, []);
+}
+
+#[test]
+fn a_kindle_dictionary_shows_the_icon_beside_it_not_its_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    // `metadata.mobi` declares a cover (EXTH 201), which is never the icon.
+    fs::copy(fixture("mobi/metadata.mobi"), dir.path().join("metadata.mobi")).unwrap();
+    let without = add_path(&mut library, &dir.path().join("metadata.mobi"));
+    assert!(!without.has_icon);
+    assert!(library.icon(without.id).unwrap().is_none());
+
+    fs::copy(fixture("mobi/basic.mobi"), dir.path().join("basic.mobi")).unwrap();
+    fs::copy(fixture("icon/icon.bmp"), dir.path().join("basic.bmp")).unwrap();
+    let with = add_path(&mut library, &dir.path().join("basic.mobi"));
+    assert!(with.has_icon);
+    assert_eq!(library.icon(with.id).unwrap().expect("the icon").content_type, "image/bmp");
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]
@@ -2991,4 +3054,50 @@ fn history_survives_reopening_and_can_be_cleared() {
     assert!(library.recent_lookups(10).unwrap().is_empty());
     drop(library);
     assert!(Library::open(&db).unwrap().recent_lookups(10).unwrap().is_empty(), "stays cleared");
+}
+
+// --- Kindle refusals and folder scans -------------------------------------
+
+#[test]
+fn kindle_files_that_cant_be_read_are_error_rows_with_their_reason() {
+    let (_dir, mut library) = new_library();
+    for (name, reason) in [
+        ("drm.mobi", "This dictionary is DRM-protected and can't be read"),
+        ("kf8-only.mobi", "KF8-only Kindle dictionaries aren't supported yet"),
+        ("ebook.mobi", "Not a dictionary (no headword index)"),
+    ] {
+        let info = add(&mut library, &format!("mobi/{name}"));
+        assert_eq!(info.status, Status::Error(reason.to_owned()), "{name}");
+    }
+}
+
+#[test]
+fn a_combined_kindle_file_indexes_from_its_mobi_6_part() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/combined.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "кот"]);
+    assert_eq!(kindle_entries(&library, "кот"), ["<div><b>кот</b> a cat.</div>"]);
+}
+
+#[test]
+fn a_folder_scan_adds_kindle_dictionaries_and_skips_kindle_e_books_beside_them() {
+    let (dir, mut library) = new_library();
+    let folder = dir.path().join("books");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["basic.mobi", "ebook.mobi", "kf8-only.mobi"] {
+        fs::copy(fixture(&format!("mobi/{name}")), folder.join(name)).unwrap();
+    }
+    fs::copy(fixture("mobi/ebook.mobi"), folder.join("novel.azw")).unwrap();
+    copy_fixture_folder(dir.path(), "books", "untitled");
+    let scan = add_folder(&mut library, &folder);
+    let statuses: Vec<_> = scan.added.iter().map(|d| (file_name(d), d.status.clone())).collect();
+    assert_eq!(
+        statuses,
+        [
+            ("basic.mobi", Status::Ready),
+            ("kf8-only.mobi", Status::Error("KF8-only Kindle dictionaries aren't supported yet".into())),
+            ("untitled.mdx", Status::Ready),
+        ]
+    );
 }

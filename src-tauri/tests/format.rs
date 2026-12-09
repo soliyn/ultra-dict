@@ -567,6 +567,45 @@ fn a_kindle_dictionary_is_titled_by_its_exth_title_else_its_full_name() {
 }
 
 #[test]
+fn a_kindle_dictionary_without_a_title_or_full_name_is_titled_by_its_file_name() {
+    assert_eq!(open("mobi/untitled.mobi").metadata().title, "untitled");
+}
+
+/// `details.other` of `dict`, as string pairs.
+fn other_details(dict: &dyn Dictionary) -> Vec<(&str, &str)> {
+    dict.metadata().details.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_are_what_its_exth_declares() {
+    let dict = open("mobi/metadata.mobi");
+    let metadata = dict.metadata();
+    assert_eq!(metadata.title, "Metadata Test");
+    assert_eq!(metadata.description.as_deref(), Some("A <b>test</b> dictionary."));
+    assert_eq!(metadata.details.format, "Kindle (MOBI)");
+    assert_eq!(
+        other_details(dict.as_ref()),
+        [
+            ("Author", "Jane Doe; John Roe"),
+            ("Publisher", "Test Press"),
+            ("Input language", "en-gb"),
+            ("Output language", "ru"),
+            ("Creator", "kindlegen (Windows) 2.9.0, build 0730-890adc2"),
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_omit_what_it_doesn_t_declare() {
+    let plain = open("mobi/plain-keys.mobi");
+    assert_eq!(plain.metadata().description, None);
+    assert_eq!(other_details(plain.as_ref()), [("Input language", "en"), ("Output language", "ru")], "from the locale codes");
+    let untitled = open("mobi/untitled.mobi");
+    assert_eq!(untitled.metadata().description, None);
+    assert_eq!(other_details(untitled.as_ref()), []);
+}
+
+#[test]
 fn azw_and_prc_files_open_as_kindle_dictionaries() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["basic.azw", "basic.prc"] {
@@ -656,4 +695,40 @@ fn no_kindle_script_survives_whatever_the_markup() {
             assert!(!entry.contains(banned), "{banned} in {}: {entry}", headword.text);
         }
     }
+}
+
+#[test]
+fn a_folder_scan_takes_a_kindle_dictionary_and_skips_a_kindle_e_book() {
+    for name in ["basic.mobi", "drm.mobi", "kf8-only.mobi", "combined.mobi"] {
+        assert!(format::is_dictionary_file(&fixture(&format!("mobi/{name}"))), "{name}");
+    }
+    assert!(!format::is_dictionary_file(&fixture("mobi/ebook.mobi")));
+}
+
+#[test]
+fn a_kindle_suffixed_file_that_is_no_kindle_book_is_skipped_by_a_folder_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.prc");
+    std::fs::write(&path, "plain text, not a Palm database").unwrap();
+    assert!(!format::is_dictionary_file(&path));
+}
+
+#[test]
+fn kindle_refusals_say_why() {
+    for (name, reason) in [
+        ("drm.mobi", "This dictionary is DRM-protected and can't be read"),
+        ("kf8-only.mobi", "KF8-only Kindle dictionaries aren't supported yet"),
+        ("ebook.mobi", "Not a dictionary (no headword index)"),
+    ] {
+        let error = format::open(&fixture(&format!("mobi/{name}"))).err().unwrap_or_else(|| panic!("{name} opened"));
+        assert_eq!(error.to_string(), reason, "{name}");
+    }
+}
+
+#[test]
+fn a_combined_kindle_file_is_read_through_its_mobi_6_part() {
+    let dict = open("mobi/combined.mobi");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["apple", "кот"]);
+    assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
 }

@@ -37,13 +37,20 @@ impl Format for Mobi {
         &["mobi", "azw", "prc"]
     }
 
+    /// E-books share the suffixes: only a file whose record 0 declares an
+    /// orth index, or is a KF8 header (whose orth index field is unknown;
+    /// opening it then says KF8-only isn't supported), is a dictionary.
+    fn holds_dictionary(&self, path: &Path) -> bool {
+        mobi::declares_dictionary(path).unwrap_or(true)
+    }
+
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let book = mobi::Book::open(path).map_err(convert_error)?;
         let title = book.title().filter(|t| !t.trim().is_empty()).unwrap_or(book.full_name());
         let metadata = Metadata {
             title: display_title(Some(title), path),
-            description: None,
-            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+            description: book.description().map(str::to_owned),
+            details: details(&book),
         };
         Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
     }
@@ -92,6 +99,23 @@ impl Dictionary for MobiDictionary {
     }
 }
 
+/// What the book declares about itself, omitting what it doesn't.
+fn details(book: &mobi::Book) -> FileDetails {
+    let joined = |names: Vec<&str>| (!names.is_empty()).then(|| names.join("; "));
+    let declared = [
+        ("Author", joined(book.authors())),
+        ("Publisher", joined(book.publishers())),
+        ("Input language", book.input_language()),
+        ("Output language", book.output_language()),
+        ("Creator", book.creator()),
+    ];
+    FileDetails {
+        format: FORMAT_NAME.to_owned(),
+        other: declared.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))).collect(),
+        ..FileDetails::default()
+    }
+}
+
 /// `at` as a locator: record, offset and length in 16, 16 and 32 bits.
 fn pack(at: mobi::Locator) -> EntryLocator {
     EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
@@ -107,5 +131,8 @@ fn convert_error(error: mobi::Error) -> FormatError {
         mobi::Error::Io(e) => FormatError::Io(e),
         mobi::Error::Unsupported(what) => FormatError::Unsupported(what),
         mobi::Error::Corrupt(what) => FormatError::Corrupt(what),
+        mobi::Error::Drm => FormatError::Refused("This dictionary is DRM-protected and can't be read"),
+        mobi::Error::Kf8Only => FormatError::Refused("KF8-only Kindle dictionaries aren't supported yet"),
+        mobi::Error::NotADictionary => FormatError::Refused("Not a dictionary (no headword index)"),
     }
 }
