@@ -4,7 +4,7 @@ v2 builds on the app [v1](spec-v1.md) delivered. That spec is closed: it stays t
 
 ## Scope
 
-**In v2:** hover lookup (below), with its OCR fallback. v2 is open: new features join this list once their design is agreed.
+**In v2:** hover lookup (below), with its OCR fallback; Kindle (MOBI) dictionaries (below). v2 is open: new features join this list once their design is agreed.
 
 **Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); pinning the hover popup.
 
@@ -104,6 +104,80 @@ The spike (#86) measured the fallback on a 4K screen at 175%; the section above 
 - **Automated:** `ChordDetector`, popup placement and the word rules, U+FFFC finding no word (unit tests); for the OCR fallback, picking the word under the pointer from recorded OCR lines and boxes and the line's script choosing the engines (unit tests over recorded readings, such as a Russian line read by both engines); in `tests/commands.rs`, the popup's commands, the settings validation, the popup capability file and `look_up_word`.
 - **Manual checklist:** Edge or Chrome, an Electron app, Notepad, Word, Windows Terminal, our main window (a scripts-on and a scripts-off dictionary), the lookup window, the popup itself, and typing with AltGr on a Ukrainian or Polish layout (no popup).
 
+## Kindle dictionaries
+
+Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster and community-built ones such as Dsl2Mobi's. Builds on v1's "Formats" (and its "Library", "Icons", "Articles"); everything there holds for this format unless changed here. The container is described in `docs/research/mobi-format.md`. Our own reader, a crate under `crates/` like the DSL and sound-archive readers, knows nothing of Tauri, the library or logging; the format's adapter in `src-tauri/src/format/` is the only code that uses it, and the app logs the errors it returns.
+
+### Files
+
+- **Suffixes:** `.mobi`, `.azw` and `.prc`, added like any dictionary ("Add file" or a folder scan). Not `.azw3`.
+- **Folder scans** add a file with one of these suffixes only if it is a dictionary: a cheap peek at the PDB header and record 0 must find a MOBI header that declares an orthographic index, or a KF8 header (file version 8: whether a KF8 dictionary declares one there is unknown, so a KF8-only file is always added, to show its KF8 error). Ordinary Kindle e-books, PalmDOC files without a MOBI header, and files that aren't a Kindle file at all (no Palm database header signed BOOKMOBI) are skipped. A Kindle file whose record list or record 0 the peek can't read (cut short, records out of place, no record 0, a MOBI header cut before its orth index field) is added, to show why; so is one the system won't let it read.
+- **"Add file"** on a file that isn't a dictionary gives an `error` row: "Not a dictionary (no headword index)".
+- **DRM:** a non-zero encryption field gives `error` "This dictionary is DRM-protected and can't be read". DRM is never removed or bypassed.
+- **KF8:** a KF8-only file (record 0's file version 8) gives `error` "KF8-only Kindle dictionaries aren't supported yet". A combined MOBI 6 + KF8 file is read through its MOBI 6 part, which is complete by itself; the KF8 part is ignored.
+- **Unreadable** record 0 or indexes: `error` with the reader's reason.
+- **Encodings:** the text encoding is Windows-1252 or UTF-8 (record 0 says which); index keys are that, or code 65002 through the index's ORDT table.
+- No companion files.
+
+### Headwords
+
+- **Entries:** each orth entry with an article (a start and a length) is its own headword. Homographs are several entries with the same key, so several headword rows with the same text; they all show in the dictionary's section, in text order (the library orders a word's entries by locator, whose high bits are the article's record and offset). kindlegen writes homographs' articles in index order, so in its output the two agree; an index that lists homographs out of text order still shows them in text order.
+- **Index redirects** (an orth entry pointing at another, such as `24/7` → `twenty-four-seven`, `A` → `a`) are headwords whose entries redirect to the target entry's headword, through the existing redirect mechanism, so they appear in the results list and the article reports them as `redirect` ("24/7 → twenty-four-seven"). A redirect to its own spelling (MW has 1,172) adds nothing and is dropped, as is one to an entry number outside the index.
+- **Inflected forms**, from the inflection index's rules applied to each headword, are headwords redirecting to the headword they inflect, the same way: "ran" lists and opens "run". A form equal to its headword adds nothing; the same form of one headword (from several homographs or inflection groups) counts once. A rule that fails drops only that form. The rules work on the headword's bytes in the inflection index's encoding (UTF-8 for ORDT keys, otherwise the index's code page).
+- **Own entries first:** when an inflected form is also a headword of the same dictionary ("left" the adjective, and "left" of "leave"), its section shows the dictionary's own entries first, then the entries it inflects. Hover lookup's "word's own spelling first" rule applies as it is.
+- **Hover lookup and the clipboard hotkey:** an inflected form counts as a word the dictionary lists (see "The word and its article"), so hovering or copying "ran" shows "run".
+- **Ignored:** homograph numbers, part-of-speech classes and semantic labels, the inflection names, the ligature table (decoded only if the reference set shows keys come out wrong without it), and the full-text and navigation indexes. An inflection index in the older scheme (tag 7 instead of 26), not seen in the reference set, is ignored: the dictionary has no inflected forms. An orth index without article lengths (tag 2), also not seen, is refused as damaged.
+
+### Locator and reading
+
+- HUFF/CDIC text records decompress to varying sizes (at most 4096 bytes), so a text position can't be mapped to a record by division. The indexer, which decompresses the whole text once anyway, computes each entry's record number and offset in that record, and the adapter packs them with the entry's number in the orth index into the 64-bit `EntryLocator` (16 + 16 + 32 bits; a PDB has at most 65,535 records, and a record at most 64 KiB, below). The entry gives the article's length, and tells which entry is shown, for its links.
+- A redirect headword's locator (an index redirect or an inflected form) names record 0xFFFF, which no file has, and the target orth entry's number. The library lists a word's entries in locator order, as unsigned 64-bit numbers, so redirects come after the word's own articles. An article whose record can't be known (after a damaged HUFF/CDIC record, see "Limits and damaged input") names record 0.
+- Opening a reader parses record 0 and the indexes (enough for redirects and link targets), never the whole text. Reading an entry decompresses only the records it covers, strips their trailing entries as the extra-data flags say, joins them and only then decodes the text (a UTF-8 character can span two records).
+- The text is clamped to record 0's text length: a dictionary's records can run past it with a trailing script (MW).
+- **Front matter**, the text before the first entry, is not exposed, nor is the cover.
+
+### Rendering
+
+In Rust, when an entry is fetched, with the adapter's own stylesheet put before every entry, as the DSL adapter does.
+
+- **Mobipocket markup:** `<mbp:*>` elements, `<vr>`, `<tts>`, `<frontmatterhead>` and `<defanghtml>` are unwrapped, keeping their content; `<mbp:pagebreak>` is dropped. So are the `<html>` and `<body>` tags some articles repeat (MW), keeping their content, and a `<head>` with its content.
+- **Always removed**, whatever "Allow scripts" says: `<script>`, forms and their inputs (`<form>`, `<input>`, `<button>`, `<select>`, `<textarea>`, with their content), every `on*` attribute, `javascript:` URLs, and the Mobipocket search guide (`<guide>`). A Kindle dictionary's scripts call a reader API that doesn't exist here. Elements that embed or redirect to another document (`<iframe>`, `<frame>`, `<frameset>`, `<object>`, `<embed>`, `<applet>`, `<meta>`, `<base>`) go too.
+- **Kept:** presentational HTML (`<font>`, `<b>`, `<i>`, `<blockquote>`, `<table>`, …), as written. Formatting elements left open at the article's end (`<b>`, `<i>`, `<font>`, …, as in MW's) are closed there, so they don't run on into the next entry.
+- **`width` and `height`** on block elements (`p`, `div`, `blockquote`, `center`, headings, lists and their items, `pre`, `address`) become CSS, in the order written: `height` is `margin-top` (the space above), a `width` of zero or more `margin-left` (the block's indent), a negative `width` a hanging indent (`margin-left` of its size and the negative `text-indent`). A number without a unit is in pixels; a value that isn't a plain length (a number with `px`, `pt`, `pc`, `em`, `ex`, `rem`, `%`, `in`, `cm` or `mm`), or a negative `height`, is dropped. Tables, cells, images and rules keep their `width` and `height` as the HTML attributes they are. Settled against the reference set: its only non-zero widths are Dsl2Mobi's indent levels (`<div width="9">`, `18`, `27`, `36` for DSL's `[m1]` to `[m4]`, whose whole block is indented, hence `margin-left` rather than Mobipocket's first-line indent); Collins's `<p height="15" width="0">` opens every entry with a gap and no indent, and its `<blockquote width="0">` is not indented.
+- **The adapter's stylesheet**, before every entry, sets paragraphs without margins and block quotes with only a 1.5em left indent, as Kindle readers do, so spacing comes from the dictionary's own `height` and `width`.
+- **Images:** an `<img>` with `recindex`, `hirecindex` or `lorecindex` points at the resource `img/<n>.<ext>`, using the highest resolution present (`hirecindex`, then `recindex`, then `lorecindex`). `<n>` is the 1-based record index from the first image record; the extension and the MIME type come from sniffing the image's bytes (GIF, JPEG as `jpg`, PNG, BMP). An index whose record isn't an image (a `RESC` record among them, or none at all) is passed over for the next lower one, and an `<img>` none of whose indexes names an image is dropped, rather than shown broken; the `src` it had is replaced. Only `img/<n>.<ext>` with the record's own extension is served; any other path, or a record that isn't an image, is a 404. They are the dictionary's own resources (`Dictionary::resource`), served by the `dict` scheme like any other.
+- **Links:** `filepos=N` becomes `entry://<headword>` for the entry whose article contains position N (found through the parsed orth index), which opens the whole word, not one homograph. A target inside the same entry or a homograph of the word shown (either would only open that word again), or outside every entry (front matter, the guide), becomes plain text, as does a `filepos` that isn't a number. The headword is percent-encoded in the link.
+- No sounds or other non-image resources.
+
+### Metadata
+
+- **Title:** EXTH 503, else record 0's full name, else the file name (the existing fallback).
+- **Details:** the format "Kindle (MOBI)"; author and publisher (EXTH 100, 101); the input and output languages (EXTH 531, 532, else record 0's locale codes); the creator tool (EXTH 204–207 and 535); the description (EXTH 103) when present.
+- **Icon:** only an icon file beside the dictionary (`x.bmp`, `x.ico`, `x.png` or `x.jpg`), as for other formats. The cover isn't used.
+
+### Limits and damaged input
+
+- **Limits:** a decompressed text record over 64 KiB, an article over 16 MiB, a HUFF code length outside 1 to 32, a CDIC phrase nested more than 20 levels deep, and any index offset outside its record are refused.
+- **Damaged article:** one that fails to decompress or breaks a limit fails alone: its section shows the error, and the rest of the dictionary works. No article ever shows another's text. A PalmDOC text record that won't decompress is taken to be 4096 bytes (what every PalmDOC record but the last is), so the articles after it are located exactly; those covering it fail. A HUFF/CDIC record that won't decompress could have held any size up to 64 KiB, so where every later record starts is unknown: the articles before it that run into it fail when read, and every article starting in it or after it is still a headword, whose locator names record 0 (the headers, never text) with its entry number, and whose entry is the error "a damaged text record before this article hides where the article is". If the first text record is the damaged one, nothing can be located and the dictionary is `error`.
+- **Damaged header or index:** the dictionary is `error` with the reader's reason.
+
+### Library
+
+A Kindle dictionary is enabled, disabled, reordered, renamed, reindexed, re-located and removed like any other, and the startup check handles it like any other. No schema change: locators, redirects and statuses use the existing columns.
+
+### Testing
+
+- **Reader crate**, over generated fixtures: open; orth entries with redirects and inflected forms; entry text by locator parts; images; the refusals (DRM, KF8-only, no orth index, damaged input, every limit); a damaged HUFF/CDIC record losing the articles from it on; PalmDOC and HUFF/CDIC (with the multibyte flag); 65002/ORDT2 and cp1252 keys; the text-length clamp.
+- **Format layer:** opening through the registry; headwords and redirects; the rendered HTML (markup clean-up, image URLs, `filepos` → `entry://`, same-entry and front-matter links as plain text, scripts dropped); metadata and details; the folder-scan peek accepting a dictionary and a damaged Kindle file, and rejecting an e-book.
+- **Library:** add, index and search; articles for homographs, an inflected form, a word that is both a headword and an inflected form (own entries first), an index redirect; `hover_article` on an inflected form; a folder scan skipping an e-book; the DRM, KF8-only and not-a-dictionary error rows.
+- **Protocol:** an image served at `img/<n>.<ext>` with the right MIME type.
+- **Fixtures:** the fixtures tool generates small dictionaries for every case above, with `kindling-mobi` (MIT) as a fixtures-only dependency if it can write them, hand-written writers otherwise; `--check` verifies them. Nothing of it ships.
+- **Reference set and indexing benchmark:** extended to Kindle dictionaries, as a manual smoke test (a HUFF/CDIC dictionary, a Dsl2Mobi PalmDOC one, a cp1252 one with image glyphs).
+
+### Out of scope
+
+Removing or bypassing DRM; KF8-only dictionaries and `.azw3`; front matter, the cover and a "dictionary info" view of them; running a dictionary's scripts or forms; MOBI e-books as reading material; homograph numbers, part-of-speech classes, semantic labels, full-text and navigation indexes; jumping to one homograph from a `filepos` link; Kindle sounds and other non-image resources.
+
 ## Build order
 
 1. **Spike** (throwaway, done): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour. See "Spike findings".
@@ -117,3 +191,10 @@ The spike (#86) measured the fallback on a 4K screen at 175%; the section above 
 1. **Spike** (throwaway, done; see "OCR spike findings"): the time per OCR pass and for all installed languages on the band; accuracy on Anki's longer text (English and Russian, against the element's text), the Reddit feed in Firefox (and why UI Automation fails there), text in an image on a web page, and small (about 12 px) text with and without a 2× upscale; the band size that reliably holds the line; whether Windows offers Ukrainian OCR (from Microsoft's docs); that `WDA_EXCLUDEFROMCAPTURE` keeps the popup out of a GDI capture. Its findings are written into this spec before step 2.
 2. **OCR reading in the worker:** the capture band, one pass per language, the line's script choosing the engines, then the headword match, the check against Qt's text, once per resting position, the popup excluded from captures.
 3. **Setting and languages line:** the checkbox, `hoverLookup.ocr`, and the installed-languages line with its hint.
+
+### Kindle dictionaries build order
+
+1. **Research doc and spec section** (done): `docs/research/mobi-format.md` and "Kindle dictionaries" above.
+2. **Reader crate** with its generated fixtures: record 0 and EXTH, the DRM/KF8/not-a-dictionary refusals, PalmDOC and HUFF/CDIC with trailing entries, the orth and inflection indexes, entry text by locator parts, images, the limits.
+3. **Adapter:** headwords, redirects, inflected forms, locators, the folder-scan peek, the DRM, KF8 and e-book errors, metadata; the reference set and indexing benchmark.
+4. **Rendering:** the markup clean-up, images, `filepos` links.

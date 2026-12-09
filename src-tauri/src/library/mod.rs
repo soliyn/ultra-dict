@@ -569,12 +569,12 @@ impl Library {
     /// The article also lists the other spellings that fold like `headword`
     /// (`résumé` for `resume`), whether or not it has sections itself.
     pub fn article(&self, headword: &str) -> Result<Article, LibraryError> {
-        let mut stmt = self.db.prepare_cached(
+        let mut stmt = self.db.prepare_cached(&format!(
             "SELECT d.id, COALESCE(d.user_title, d.title), d.path, d.allow_scripts, h.locator
              FROM headwords h JOIN dictionaries d ON d.id = h.dictionary_id
              WHERE h.folded = ?1 AND h.headword = ?2 AND d.enabled AND d.status = 'ready'
-             ORDER BY d.position, d.id, h.locator",
-        )?;
+             ORDER BY d.position, d.id, {LOCATOR_ORDER}"
+        ))?;
         let rows = stmt.query_map(params![fold(headword), headword], |row| {
             Ok((
                 DictionaryId(row.get(0)?),
@@ -658,13 +658,13 @@ impl Library {
         word: &str,
         preferred: Option<DictionaryId>,
     ) -> Result<Option<HoverArticle>, LibraryError> {
-        let mut stmt = self.db.prepare_cached(
+        let mut stmt = self.db.prepare_cached(&format!(
             "SELECT d.id, COALESCE(d.user_title, d.title), d.path, d.allow_scripts,
                     d.icon_path IS NOT NULL, h.headword, h.locator
              FROM headwords h JOIN dictionaries d ON d.id = h.dictionary_id
              WHERE h.folded = ?1 AND d.enabled AND d.status = 'ready'
-             ORDER BY d.position, d.id, h.headword <> ?2, h.headword, h.locator",
-        )?;
+             ORDER BY d.position, d.id, h.headword <> ?2, h.headword, {LOCATOR_ORDER}"
+        ))?;
         /// One dictionary's first spelling and its entries, before they are read.
         struct Candidate {
             id: DictionaryId,
@@ -824,11 +824,11 @@ impl Library {
         id: DictionaryId,
         target: &str,
     ) -> Result<Option<(String, Vec<EntryLocator>)>, LibraryError> {
-        let mut stmt = self.db.prepare_cached(
-            "SELECT headword, locator FROM headwords
+        let mut stmt = self.db.prepare_cached(&format!(
+            "SELECT headword, locator FROM headwords h
              WHERE dictionary_id = ?1 AND folded = ?2
-             ORDER BY headword <> ?3, headword, locator",
-        )?;
+             ORDER BY headword <> ?3, headword, {LOCATOR_ORDER}"
+        ))?;
         let rows = stmt.query_map(params![id.0, fold(target), target], |row| {
             Ok((row.get::<_, String>(0)?, EntryLocator::from_raw(row.get::<_, i64>(1)? as u64)))
         })?;
@@ -1266,6 +1266,11 @@ pub struct Article {
     /// diacritics ("see also"), in search order.
     pub see_also: Vec<String>,
 }
+
+/// The `ORDER BY` terms putting headwords `h` in [`EntryLocator`] order. A
+/// locator is a `u64` stored bit for bit as SQLite's signed integer, so
+/// those with the top bit set (negative there) go last.
+const LOCATOR_ORDER: &str = "h.locator < 0, h.locator";
 
 /// How many redirects in a row an article follows before giving up (the
 /// loop guard).

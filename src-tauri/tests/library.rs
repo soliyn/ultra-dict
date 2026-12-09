@@ -2702,6 +2702,300 @@ fn a_file_that_isnt_a_sound_archive_ends_in_error() {
     assert!(matches!(&info.status, Status::Error(why) if why.contains("not a Lingvo sound archive")), "{:?}", info.status);
 }
 
+// --- Kindle (MOBI) dictionaries -------------------------------------------
+
+/// Each entry's article after the adapter's stylesheet, which every Kindle
+/// entry must start with.
+fn kindle_articles(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| {
+            let rest = entry.strip_prefix("<style>").unwrap_or_else(|| panic!("no stylesheet first: {entry}"));
+            let (_, article) = rest.split_once("</style>").unwrap_or_else(|| panic!("unclosed stylesheet: {entry}"));
+            article.to_owned()
+        })
+        .collect()
+}
+
+fn kindle_entries(library: &Library, headword: &str) -> Vec<String> {
+    kindle_articles(&entries(library, headword))
+}
+
+#[test]
+fn a_kindle_dictionary_is_added_and_indexed() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/basic.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Basic Kindle Test Dictionary");
+    assert_eq!(info.headword_count, 5, "every orth entry, homographs included");
+}
+
+#[test]
+fn a_kindle_dictionary_is_searched_by_prefix() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/basic.mobi");
+    assert_eq!(search_all(&library, "ba"), ["bank"]);
+    assert_eq!(search_all(&library, "lo"), ["long"]);
+    assert_eq!(search_all(&library, "ко"), ["кот"]);
+    assert_eq!(search_all(&library, ""), ["apple", "bank", "long", "кот"]);
+}
+
+#[test]
+fn a_kindle_article_is_read_after_indexing() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/basic.mobi");
+    let section = only_section(&library, "кот");
+    assert_eq!(section.dictionary_id, info.id);
+    assert_eq!(kindle_articles(section.entries.as_deref().unwrap()), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(kindle_entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
+}
+
+#[test]
+fn kindle_homographs_show_as_several_entries_in_index_order() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/basic.mobi");
+    assert_eq!(
+        kindle_entries(&library, "bank"),
+        [
+            "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
+            "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_articles_scripts_are_dropped_even_with_scripts_allowed() {
+    let (_dir, mut library) = new_library();
+    let id = add(&mut library, "mobi/markup.mobi").id;
+    assert!(library.set_allow_scripts(id, true).unwrap().allow_scripts);
+    assert_eq!(
+        kindle_entries(&library, "unsafe"),
+        ["<div class=\"a\"><b>unsafe</b>  <a>js</a> <img src=\"x.gif\"/></div>"]
+    );
+}
+
+#[test]
+fn a_kindle_index_redirect_is_listed_and_opens_its_target_as_a_redirect() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/redirects.mobi");
+    assert_eq!(search_all(&library, "24"), ["24/7"]);
+    let section = only_section(&library, "24/7");
+    assert_eq!(section.redirect.as_deref(), Some("twenty-four-seven"));
+    assert_eq!(
+        kindle_articles(section.entries.as_deref().unwrap()),
+        ["<div><b>twenty-four-seven</b> all the time.</div>"]
+    );
+    assert_eq!(only_section(&library, "A").redirect.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_kindle_redirect_to_a_homograph_shows_every_entry_of_its_key() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/redirects.mobi");
+    let section = only_section(&library, "home");
+    assert_eq!(section.redirect.as_deref(), Some("house"));
+    assert_eq!(
+        kindle_articles(section.entries.as_deref().unwrap()),
+        [
+            "<div><b>house</b> <sup>1</sup> a building to live in.</div>",
+            "<div><b>house</b> <sup>2</sup> to give a home to.</div>",
+        ]
+    );
+}
+
+#[test]
+fn kindle_redirects_outside_the_index_or_to_their_own_key_are_skipped() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/redirects.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 8, "5 articles and the redirects 24/7, A and home");
+    assert!(search_all(&library, "no").is_empty(), "nowhere points past the index");
+    let section = only_section(&library, "3-D");
+    assert_eq!(section.redirect, None);
+    assert_eq!(kindle_articles(section.entries.as_deref().unwrap()), ["<div><b>3-D</b> three-dimensional.</div>"]);
+}
+
+#[test]
+fn a_kindle_dictionary_is_listed_by_its_exth_title_else_full_name_else_file_name() {
+    let (_dir, mut library) = new_library();
+    for (rel, title) in [
+        ("mobi/basic.mobi", "Basic Kindle Test Dictionary"),
+        ("mobi/plain-keys.mobi", "Plain Keys Test"),
+        ("mobi/untitled.mobi", "untitled"),
+    ] {
+        let info = add(&mut library, rel);
+        assert_eq!(info.status, Status::Ready, "{rel}");
+        assert_eq!(info.title, title, "{rel}");
+    }
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_show_what_it_declares() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/metadata.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.description.as_deref(), Some("A <b>test</b> dictionary."));
+    assert_eq!(details.companions, []);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "Kindle (MOBI)");
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(
+        other,
+        [
+            ("Author", "Jane Doe; John Roe"),
+            ("Publisher", "Test Press"),
+            ("Input language", "en-gb"),
+            ("Output language", "ru"),
+            ("Creator", "kindlegen (Windows) 2.9.0, build 0730-890adc2"),
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_omit_what_it_doesn_t_declare() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/untitled.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.description, None);
+    assert_eq!(details.declared.expect("declared details").other, []);
+}
+
+#[test]
+fn a_kindle_dictionary_shows_the_icon_beside_it_not_its_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    // `metadata.mobi` declares a cover (EXTH 201), which is never the icon.
+    fs::copy(fixture("mobi/metadata.mobi"), dir.path().join("metadata.mobi")).unwrap();
+    let without = add_path(&mut library, &dir.path().join("metadata.mobi"));
+    assert!(!without.has_icon);
+    assert!(library.icon(without.id).unwrap().is_none());
+
+    fs::copy(fixture("mobi/basic.mobi"), dir.path().join("basic.mobi")).unwrap();
+    fs::copy(fixture("icon/icon.bmp"), dir.path().join("basic.bmp")).unwrap();
+    let with = add_path(&mut library, &dir.path().join("basic.mobi"));
+    assert!(with.has_icon);
+    assert_eq!(library.icon(with.id).unwrap().expect("the icon").content_type, "image/bmp");
+}
+
+// --- Kindle: HUFF/CDIC, Windows-1252, damaged articles ---------------------
+
+#[test]
+fn a_huff_cdic_kindle_dictionary_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/huff.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 8);
+    assert_eq!(search_all(&library, "t"), ["tea"]);
+    // Records 2 and 3 start after records that decompress to under 4096
+    // bytes.
+    assert_eq!(kindle_entries(&library, "wolf"), ["<div><b>wolf</b> a wild animal of the dog family; волк.</div>"]);
+    assert_eq!(kindle_entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal; зебра.</div>"]);
+    assert_eq!(kindle_entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2000))]);
+}
+
+#[test]
+fn a_windows_1252_kindle_dictionary_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/cp1252.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Windows-1252 Test — Café");
+    assert_eq!(search_all(&library, "caf"), ["café"]);
+    assert_eq!(
+        kindle_entries(&library, "café"),
+        ["<div><b>café</b> a small restaurant \u{2014} \u{201C}coffee house\u{201D}.</div>"]
+    );
+}
+
+#[test]
+fn a_kindle_article_that_wont_decompress_fails_alone() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/damaged-article.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert!(only_section(&library, "broken").entries.is_err());
+    assert_eq!(kindle_entries(&library, "apple"), ["<div><b>apple</b> a fruit.</div>"]);
+    assert_eq!(kindle_entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal.</div>"]);
+}
+
+#[test]
+fn kindle_articles_after_a_damaged_huff_record_fail_rather_than_show_wrong_text() {
+    // Its second text record won't decompress, so where the later records
+    // start is unknown: every article from there on fails alone, its
+    // headword still listed.
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/damaged-huff.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "broken", "inside", "zebra"]);
+    assert_eq!(kindle_entries(&library, "apple"), ["<div><b>apple</b> a fruit.</div>"]);
+    for word in ["broken", "inside", "zebra"] {
+        assert!(only_section(&library, word).entries.is_err(), "{word}");
+    }
+}
+
+// --- Kindle: inflected forms ----------------------------------------------
+
+#[test]
+fn kindle_inflected_forms_are_listed_in_search() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    assert_eq!(search_all(&library, "ra"), ["ran"]);
+    assert_eq!(search_all(&library, "run"), ["run", "running", "runs"]);
+    assert_eq!(search_all(&library, "hous"), ["house", "houses", "housing"]);
+    assert_eq!(search_all(&library, "кошк"), ["кошка", "кошки"]);
+}
+
+#[test]
+fn a_kindle_inflected_forms_article_is_its_base_entry_as_a_redirect() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let ran = only_section(&library, "ran");
+    assert_eq!(ran.redirect.as_deref(), Some("run"));
+    assert_eq!(kindle_articles(&ran.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
+
+    // A form of both homographs shows both, in index order.
+    let houses = only_section(&library, "houses");
+    assert_eq!(houses.redirect.as_deref(), Some("house"));
+    assert_eq!(
+        kindle_articles(&houses.entries.unwrap()),
+        [
+            "<div><b>house</b> <i>n.</i> a building.</div>",
+            "<div><b>house</b> <i>v.</i> to give a home to.</div>",
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_word_that_is_also_an_inflected_form_shows_its_own_entries_first() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let left = only_section(&library, "left");
+    assert_eq!(left.redirect, None, "some entries are its own");
+    assert_eq!(
+        kindle_articles(&left.entries.unwrap()),
+        ["<div><b>left</b> <i>adj.</i> on the west side.</div>", "<div><b>leave</b> to go away.</div>"]
+    );
+}
+
+#[test]
+fn hover_lookup_of_a_kindle_inflected_form_finds_its_base_entry() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let found = library.hover_article("Ran").unwrap().expect("ran");
+    assert_eq!(found.headword, "ran");
+    assert_eq!(found.section.redirect.as_deref(), Some("run"));
+    assert_eq!(kindle_articles(&found.section.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
+}
+
+#[test]
+fn a_failed_kindle_inflection_rule_drops_only_its_form() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/inflections.mobi");
+    assert_eq!(info.status, Status::Ready);
+    // 8 entries and 11 forms: run's 3 of its 7 rules, кошка's 1 of 3.
+    assert_eq!(info.headword_count, 19);
+    assert_eq!(search_all(&library, "кош"), ["кошка", "кошки"]);
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]
@@ -2919,4 +3213,50 @@ fn history_survives_reopening_and_can_be_cleared() {
     assert!(library.recent_lookups(10).unwrap().is_empty());
     drop(library);
     assert!(Library::open(&db).unwrap().recent_lookups(10).unwrap().is_empty(), "stays cleared");
+}
+
+// --- Kindle refusals and folder scans -------------------------------------
+
+#[test]
+fn kindle_files_that_cant_be_read_are_error_rows_with_their_reason() {
+    let (_dir, mut library) = new_library();
+    for (name, reason) in [
+        ("drm.mobi", "This dictionary is DRM-protected and can't be read"),
+        ("kf8-only.mobi", "KF8-only Kindle dictionaries aren't supported yet"),
+        ("ebook.mobi", "Not a dictionary (no headword index)"),
+    ] {
+        let info = add(&mut library, &format!("mobi/{name}"));
+        assert_eq!(info.status, Status::Error(reason.to_owned()), "{name}");
+    }
+}
+
+#[test]
+fn a_combined_kindle_file_indexes_from_its_mobi_6_part() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/combined.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "кот"]);
+    assert_eq!(kindle_entries(&library, "кот"), ["<div><b>кот</b> a cat.</div>"]);
+}
+
+#[test]
+fn a_folder_scan_adds_kindle_dictionaries_and_skips_kindle_e_books_beside_them() {
+    let (dir, mut library) = new_library();
+    let folder = dir.path().join("books");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["basic.mobi", "ebook.mobi", "kf8-only.mobi"] {
+        fs::copy(fixture(&format!("mobi/{name}")), folder.join(name)).unwrap();
+    }
+    fs::copy(fixture("mobi/ebook.mobi"), folder.join("novel.azw")).unwrap();
+    copy_fixture_folder(dir.path(), "books", "untitled");
+    let scan = add_folder(&mut library, &folder);
+    let statuses: Vec<_> = scan.added.iter().map(|d| (file_name(d), d.status.clone())).collect();
+    assert_eq!(
+        statuses,
+        [
+            ("basic.mobi", Status::Ready),
+            ("kf8-only.mobi", Status::Error("KF8-only Kindle dictionaries aren't supported yet".into())),
+            ("untitled.mdx", Status::Ready),
+        ]
+    );
 }

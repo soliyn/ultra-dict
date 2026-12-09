@@ -10,6 +10,7 @@
 mod dsl;
 mod lsa;
 mod mdict;
+mod mobi;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,16 @@ pub trait Format: Sync {
     /// [`is_sound_archive`]). Other formats keep the default.
     fn is_sound_archive(&self) -> bool {
         false
+    }
+
+    /// Whether the file at `path`, which has one of the format's suffixes,
+    /// holds a dictionary by its content, for [`is_dictionary_file`]: a
+    /// cheap peek for formats whose suffixes other files share too. A file
+    /// that can't be read counts as one, so that adding it reports why.
+    /// Formats whose suffix says enough keep the default.
+    fn holds_dictionary(&self, path: &Path) -> bool {
+        let _ = path;
+        true
     }
 
     /// Opens the dictionary at `path` and reads its metadata.
@@ -117,7 +128,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa, &mobi::Mobi];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -127,11 +138,12 @@ pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
 }
 
 /// Whether some compiled-in format opens files like `path` (by file-name
-/// suffix), as a dictionary of its own rather than part of another. The one
-/// check for what counts as a dictionary file.
+/// suffix), as a dictionary of its own rather than part of another, and the
+/// file holds one as far as that format's [peek](Format::holds_dictionary)
+/// tells. The one check for what counts as a dictionary file.
 pub fn is_dictionary_file(path: &Path) -> bool {
     let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
-    format_for(path).is_some_and(|format| !format.is_companion(&name))
+    format_for(path).is_some_and(|format| !format.is_companion(&name) && format.holds_dictionary(path))
 }
 
 /// Whether `path` (by file-name suffix) is a sound archive: a dictionary
@@ -316,6 +328,9 @@ pub enum FormatError {
     Unsupported(String),
     /// The file is damaged or not what its extension claims.
     Corrupt(String),
+    /// The file can't be read, for a reason the format words for the user
+    /// as a whole sentence, shown as it is (a DRM-protected Kindle book).
+    Refused(&'static str),
     /// A locator does not name an entry in this file.
     NoSuchEntry(EntryLocator),
 }
@@ -327,6 +342,7 @@ impl fmt::Display for FormatError {
             Self::NeedsRegistrationKey => f.write_str("unsupported: needs registration key"),
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Corrupt(what) => write!(f, "damaged dictionary file: {what}"),
+            Self::Refused(why) => f.write_str(why),
             Self::NoSuchEntry(locator) => write!(f, "no entry at position {}", locator.0),
         }
     }

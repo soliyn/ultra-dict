@@ -4,7 +4,7 @@ Tiny MDict and DSL dictionaries, and a Lingvo sound archive, for the automated R
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures` and the sound archive in `crates/lsa/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` and the Kindle dictionaries in `crates/mobi/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -153,6 +153,118 @@ A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the 
 | `last word.wav` | 15,500 | 3,000 | 2,000 Hz | a space in the name; it ends on the stream's last sample |
 
 The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that each sound decodes (with the `lsa` crate) to its length and pitch, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so its stream differs between platforms (Windows and Linux builds do). `--check` therefore requires the index to match a fresh build byte for byte, and accepts any stream that decodes to the sounds above. The encoder is used only here; the app decodes with Symphonia.
+
+### `mobi/` — `basic.mobi` + `plain-keys.mobi` + `inflections.mobi` + `markup.mobi`
+
+Kindle (MOBI 6) dictionaries (see `docs/research/mobi-format.md`), written byte by byte by `tools/make-fixtures/src/kindle.rs` (`kindling-mobi` builds whole books through kindlegen's choices and can't give this control of the bytes). Both are PalmDOC-compressed UTF-8 text in 4096-byte records, each record ending with trailing entries for extra-data flags `0x3`: the multibyte bytes (a copy of the continuation bytes the next record starts with, then their count) and one 3-byte entry. The orthographic index has tags 1 (start) and 2 (length) only.
+
+`basic.mobi` (EXTH 503 title "Basic Kindle Test Dictionary", full name "Basic Kindle (full name)") has ORDT2 keys (code 65002, one byte per key unit):
+
+| Headword | What it covers |
+|---|---|
+| `apple` | a plain article, with Cyrillic in it |
+| `bank` ×2 | homographs: two orth entries, `<sup>1</sup>` then `<sup>2</sup>` in index (and text) order |
+| `кот` | a Cyrillic key through ORDT2; it comes before `long` in the text but after it in the index |
+| `long` | 2,100 × `ж`: its article runs from the first text record into the second, and the boundary splits a `ж` |
+
+The text starts with front matter (`<mbp:pagebreak/>` included), padded so that the boundary falls inside a character.
+
+`plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
+
+`inflections.mobi` (no EXTH, full name "Inflections Test", ORDT2 keys, one text record) adds orth tag 42 (bits `0x18`) and an inflection index after the orth index (code 65001, TAGX tags 5, 26 and 27 as kindlegen writes them; one data record: a group entry per inflection group, empty key, tag 5 all 0 with no CNCX, tag 26 its rules, using the byte-count form for three or more values; then one entry per distinct rule, the rule as its key):
+
+| Headword | Rules (bytes) | Forms |
+|---|---|---|
+| `run` | `02 s`, `02 g n i n`, `03 n u 02 n a`, `03 x` (delete mismatch), `05 s` (no opcode), empty (the headword), `02 s` again | `runs`, `running`, `ran` |
+| `house` *n.*, `house` *v.* | noun: `02 s`; verb: group `02 s`, group `02 g n i 03 e`, `01 r e 02 s` | `houses` (from both), `housing`, `rehouses` |
+| `leave` | `02 s`, `03 e v a e 02 t f e` | `leaves`, `left` |
+| `left` | none: its own article, and a form of `leave` | |
+| `mother-in-law` | `11 s` (cursor 7 back) | `mothers-in-law` |
+| `unwind` | `04 u n 01 r e` | `rewind` |
+| `кошка` | `03 B0 D0 02 B8 D0`, `03 B0` (half a character), `13 13 s` (cursor before the start) | `кошки` |
+
+`metadata.mobi` and `untitled.mobi` (plain UTF-8 keys, one article, `apple`) are for the title and the dictionary's details. `metadata.mobi` has EXTH 503 "Metadata Test" (full name "Metadata Test (full name)"), two authors (EXTH 100 "Jane Doe", "John Roe"), a publisher (101 "Test Press"), a description (103 "A `<b>test</b>` dictionary."), a cover offset (201, which must not become the icon), the creator tool (204 = 200, kindlegen for Windows; 205–207 = 2.9.0; 535 build tag "0730-890adc2"), and the languages 524 "en", 531 "en-gb" and 532 "ru", which win over the header's locale codes. `untitled.mobi` has no EXTH, an empty full name and locale codes 0 (none), so its title is its file name and it declares nothing else; `make-fixtures` checks both read back with their metadata. The other fixtures' locale codes are English (`0x09`) to Russian (`0x19`).
+
+`make-fixtures` reads these back through the `mobi` crate and checks every key, start, length and article, and `inflections.mobi`'s forms. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+
+`markup.mobi` (no EXTH, full name "Markup Test", plain UTF-8 keys, one text record; only the app's tests read it) holds one article per kind of markup the adapter cleans up. Its front matter holds a search guide (`<guide>` with an `onclick` reference) and an `onclick` link. `make-fixtures` reads every article back as written.
+
+| Headword | What it covers |
+|---|---|
+| `mbp` | `<mbp:frameset>`, `<mbp:section>`, `<mbp:nu>`, `<vr>`, `<tts>`, `<frontmatterhead>`, `<defanghtml>`, and two page breaks (`<mbp:pagebreak/>`, `<MBP:PAGEBREAK />`) |
+| `unsafe` | `onclick` and `OnMouseOver` attributes, a `<script>` holding `"<b>"`, an upper-case `<SCRIPT>`, a form with a hidden `onload` input, a ` JavaScript:` link, an `onerror` image |
+| `wrapped` | the article inside `<html>`, a `<head>` with a guide, and a `<body>` with margins, as MW repeats them |
+| `spacing` | `width` and `height` on `div`, `p` and `blockquote` (unitless, `em`, zero, negative; a `style` of its own), invalid values, and the `width`/`height` of a table, a cell (`widht` misspelt, as in the reference set), a rule and an image |
+| `styled` | `<font>`, `<b>`, `<blockquote align>`, a `<b>` misnested in a `<span>`, and formatting elements left open at the end |
+
+#### `mobi/links.mobi`
+
+`links.mobi` (no EXTH, full name "Links Test", plain UTF-8 keys; only the app's tests read it, generated by `kindle_links.rs`) has the articles cat, dog, dog (homographs) and ice cream, linking to each other by `filepos` (ten digits, quoted or not): to another entry's start, into the middle of a homograph, to the same entry, to a homograph of the word shown, to the front matter, to the back matter, past the text and to no number at all. `make-fixtures` checks every article lies where the links say.
+
+#### `mobi/redirects.mobi`
+
+Plain UTF-8 keys, full name "Redirects Test", no EXTH. Its orthographic index adds tag 22 (one value, control bit `0x04`): article-less entries redirecting to another entry by its global number. In index order:
+
+| # | Key | What it is |
+|---|---|---|
+| 0 | `24/7` | redirect to 9, `twenty-four-seven` |
+| 1 | `3-D` | an article |
+| 2 | `3-D` | redirect to 1, its own key (the app leaves it out) |
+| 3 | `A` | redirect to 4, `a` (a key folding alike) |
+| 4 | `a` | an article |
+| 5 | `home` | redirect to 7, the second of the homographs `house` |
+| 6, 7 | `house` ×2 | homographs, `<sup>1</sup>` then `<sup>2</sup>` |
+| 8 | `nowhere` | redirect to 999, past the index (the app leaves it out) |
+| 9 | `twenty-four-seven` | an article |
+
+`make-fixtures` reads it back and checks every key, article and redirect number.
+
+#### `mobi/images.mobi`
+
+Plain UTF-8 keys, full name "Images Test", no EXTH, written by `tools/make-fixtures/src/kindle_images.rs`: a book of `kindle.rs` with six records appended after its orth index and record 0's first image record (0x6C) pointing at the first of them (`docs/research/mobi-format.md` section 7). By `recindex`:
+
+| # | Record |
+|---|---|
+| 1, 2, 3 | 1×1 GIFs, red, green and blue: one glyph in three resolutions |
+| 4 | a `RESC` record, not an image (Collins has one among its JPEGs) |
+| 5 | a JPEG's markers around a JFIF header, enough to sniff, not a picture |
+| 6 | a 2×2 PNG |
+
+| Headword | Its `<img>` |
+|---|---|
+| `glyph` | `lorecindex` 1, `recindex` 2, `hirecindex` 3, and an `align` |
+| `picture` | `recindex=00005`, unquoted |
+| `chart` | `lorecindex` 6 alone, and an `alt` |
+| `fallback` | `recindex` 1 and `hirecindex` 4, which is no image |
+| `missing` | `hirecindex` 99, past the file, and a `src` of its own |
+
+`make-fixtures` reads every article back as written and every record by its `recindex`. The `mobi` crate's tests read the same file.
+
+### `mobi/` — `drm.mobi`, `kf8-only.mobi`, `combined.mobi`, `ebook.mobi`
+
+What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md` section 9), written by `tools/make-fixtures/src/kindle_refusals.rs` from the books above:
+
+| File | What it is |
+|---|---|
+| `drm.mobi` | `basic.mobi` with encryption 2 (only the flag; the text isn't encrypted) |
+| `kf8-only.mobi` | `plain-keys.mobi` with file version 8 and no orth index declared, so that a folder scan must keep it by its version alone (no real KF8 dictionary was available to show what one declares) |
+| `combined.mobi` | `plain-keys.mobi` as the MOBI 6 part, EXTH 121 naming the KF8 part's record 0, then the `BOUNDARY` record and a KF8 part of only a version-8 record 0 |
+| `ebook.mobi` | a MOBI 6 book of plain text with no orth index |
+
+`make-fixtures` checks each refusal's error, that `combined.mobi` reads as `plain-keys.mobi` does, and what the folder-scan peek says of each. The `mobi` crate's tests read the same files.
+
+### `mobi/` — `huff.mobi` + `cp1252.mobi` + `damaged-article.mobi` + `damaged-huff.mobi`
+
+Written by `tools/make-fixtures/src/kindle_huff.rs`, whose HUFF/CDIC coder is a canonical Huffman code over a phrase dictionary laid out as the reader decodes it: codes of up to 8 bits and longer ones, multi-byte phrases, one phrase stored compressed, and two CDIC records (256 phrases each).
+
+- `huff.mobi` (EXTH title "HUFF/CDIC Test Dictionary"): HUFF/CDIC, UTF-8, ORDT2 keys, extra-data flags `0x3`. Its first two text records decompress to 4,090 and 4,065 bytes (as Collins's do), the first ending inside a `ж` of `long`'s 2,000. Headwords `apple`, `bank` ×2, `кот`, `long`, `wolf` (starting in record 2), `tea` (300 × "a cup of tea; ", crossing into record 3) and `zebra` (in record 3).
+- `cp1252.mobi` (EXTH title "Windows-1252 Test — Café" and author "Jürgen Müller", in Windows-1252): HUFF/CDIC, Windows-1252 text and plain code-1252 keys (`café`, `naïve`, `résumé`, `zone`; articles with `—`, `“ ”`, `€` and `…`), extra-data flags `0x6` (two entries, no multibyte bytes), as Merriam-Webster's. Its one text record runs past the header's text length with a `<script>`, which isn't text.
+- `damaged-article.mobi`: like `basic.mobi` (PalmDOC, flags `0x3`, ORDT2 keys), with its second text record damaged (it starts with a back-reference before the record's start). `broken`'s article covers that record and fails; `apple` (record 1) and `zebra` (record 3) read.
+- `damaged-huff.mobi`: HUFF/CDIC, UTF-8, ORDT2 keys, no trailing entries; its text records decompress to 1,000 bytes each but the last, and the second starts with a phrase stored compressed as its own code, so it won't decompress and its size is unknown. `apple` (record 1) reads; `broken` runs from record 1 into record 2 and fails; `inside` (starting in record 2) and `zebra` (past 1,000 + 4,096 bytes, where taking the damaged record to be 4,096 bytes would place it in record 3) can't be located.
+
+The `mobi` crate's fixtures also have `limits.mobi` (HUFF/CDIC): 257 records of two 32,767-byte phrases each (65,534 bytes, under the 64 KiB record limit; `huge`'s article covers 16 MiB + 1 byte of them), one of three (`over`, past the record limit) and one using a phrase stored compressed as its own code (`loop`, nested past the depth limit); `fine` reads.
+
+`make-fixtures` reads all of them back through the `mobi` crate and checks every key, start and length, and every readable article.
 
 ### Not covered
 

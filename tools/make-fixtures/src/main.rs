@@ -8,10 +8,12 @@
 //! cargo run -- <OUT_DIR>    # write somewhere else (laid out like the repo root)
 //! ```
 //!
-//! It writes three folders: the dictionaries in `src-tauri/tests/fixtures`,
+//! It writes four folders: the dictionaries in `src-tauri/tests/fixtures`,
 //! the Speex streams the `speex` crate's tests decode, in
-//! `crates/speex/tests/fixtures`, and the Lingvo sound archive the `lsa`
-//! crate's tests read, in `crates/lsa/tests/fixtures`.
+//! `crates/speex/tests/fixtures`, the Lingvo sound archive the `lsa`
+//! crate's tests read, in `crates/lsa/tests/fixtures`, and the Kindle
+//! dictionaries the `mobi` crate's tests read (see `kindle.rs`), in
+//! `crates/mobi/tests/fixtures`.
 //!
 //! Output is byte-for-byte deterministic: no timestamps, fixed insertion
 //! order, and no floating point except inside the Speex and Vorbis encoders
@@ -29,6 +31,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod kindle;
+mod kindle_huff;
+mod kindle_images;
+mod kindle_links;
+mod kindle_refusals;
+
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
 /// Relative path (with `/` separators) → file bytes.
@@ -38,6 +46,7 @@ type Files = BTreeMap<&'static str, Vec<u8>>;
 const DICTIONARY_FIXTURES: &str = "src-tauri/tests/fixtures";
 const SPEEX_FIXTURES: &str = "crates/speex/tests/fixtures";
 const LSA_FIXTURES: &str = "crates/lsa/tests/fixtures";
+const MOBI_FIXTURES: &str = "crates/mobi/tests/fixtures";
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -104,6 +113,18 @@ fn main() -> ExitCode {
     verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa"), "tones.lsa", LSA_SOUNDS);
     verify_lsa(&out_dir.join(LSA_FIXTURES), "tones.lsa", LSA_SOUNDS);
     verify_lsa(&out_dir.join(LSA_FIXTURES), "stereo.lsa", LSA_STEREO_SOUNDS);
+    let app_mobi = out_dir.join(DICTIONARY_FIXTURES).join("mobi");
+    let crate_mobi = out_dir.join(MOBI_FIXTURES);
+    for dir in [&app_mobi, &crate_mobi] {
+        kindle::verify(dir);
+        kindle_refusals::verify(dir);
+        kindle_images::verify(dir);
+    }
+    kindle::verify_markup(&app_mobi);
+    kindle_links::verify(&app_mobi);
+    // Only the crate's fixtures have `limits.mobi`.
+    kindle_huff::verify(&app_mobi, false);
+    kindle_huff::verify(&crate_mobi, true);
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -119,6 +140,10 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (DICTIONARY_FIXTURES, build_dictionaries()),
         (SPEEX_FIXTURES, build_speex_streams()),
         (LSA_FIXTURES, build_lsa_streams()),
+        (MOBI_FIXTURES, kindle::files().into_iter().collect()),
+        (MOBI_FIXTURES, kindle_huff::files().into_iter().collect()),
+        (MOBI_FIXTURES, kindle_refusals::files().into_iter().collect()),
+        (MOBI_FIXTURES, kindle_images::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -139,6 +164,12 @@ fn build_dictionaries() -> Files {
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
     build_lsa_archive(&mut files);
+    files.extend(kindle::dictionary_files());
+    files.extend(kindle::app_only_files());
+    files.extend(kindle_huff::dictionary_files());
+    files.extend(kindle_links::app_only_files());
+    files.extend(kindle_refusals::dictionary_files());
+    files.extend(kindle_images::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);
@@ -1079,7 +1110,7 @@ fn verify_dsl_basic(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/basic.dsl")).expect("read basic.dsl");
     let (bom, rest) = bytes.split_at(2);
     assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
-    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
     let text = String::from_utf16(&units).expect("valid UTF-16");
     assert!(text.starts_with("#NAME\t\"Basic DSL Test\"\n"));
     let headwords: Vec<&str> = text
@@ -1134,7 +1165,7 @@ const DSL_LATIN: &str = concat!(
 fn verify_dsl_encodings(dir: &Path) {
     let read = |name: &str| fs::read(dir.join("dsl-encodings").join(name)).expect("read encodings fixture");
     let utf16 = |bytes: &[u8], from: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|p| from([p[0], p[1]])).collect();
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|&p| from(p)).collect();
         String::from_utf16(&units).expect("valid UTF-16")
     };
     let le = read("utf16le.dsl");
@@ -1303,7 +1334,7 @@ fn verify_dsl_headwords(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/headwords.dsl")).expect("read headwords.dsl");
     let (bom, rest) = bytes.split_at(2);
     assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
-    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
     let text = String::from_utf16(&units).expect("valid UTF-16");
     let headwords: Vec<&str> = text
         .lines()
@@ -1342,7 +1373,7 @@ fn verify_dsl_markup(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/markup.dsl")).expect("read markup.dsl");
     let (bom, rest) = bytes.split_at(2);
     assert_eq!(bom, [0xFF, 0xFE], "UTF-16LE byte-order mark");
-    let units: Vec<u16> = rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
     let text = String::from_utf16(&units).expect("valid UTF-16");
     let headwords: Vec<&str> = text
         .lines()
@@ -1369,7 +1400,7 @@ const DSL_ABBREVIATIONS: &str = concat!(
 
 fn verify_dsl_abbreviations(dir: &Path) {
     let bytes = fs::read(dir.join("dsl/markup_abrv.dsl")).expect("read markup_abrv.dsl");
-    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
     let text = String::from_utf16(&units).expect("valid UTF-16");
     assert!(bytes.starts_with(&[0xFF, 0xFE]) && text.contains("\nn\n\tnoun\n"));
 }
@@ -1470,7 +1501,7 @@ fn verify_dsl_sounds(dir: &Path) {
     let read_utf16 = |name: &str| {
         let bytes = fs::read(dir.join("dsl-sounds").join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
         assert!(bytes.starts_with(&[0xFF, 0xFE]), "{name}: byte-order mark");
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|&p| u16::from_le_bytes(p)).collect();
         String::from_utf16(&units).expect("valid UTF-16")
     };
     assert!(read_utf16("sounds.dsl").contains("\nhigh\n\t[m1][s]High.wav[/s]"));

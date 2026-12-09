@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
 use tauri::webview::InvokeRequest;
-use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Context, Emitter, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 use tempfile::TempDir;
 use ultra_dict_lib::commands::INDEXING_EVENT;
 use ultra_dict_lib::library::Library;
@@ -35,7 +35,12 @@ struct TestApp {
     ticks: Arc<Mutex<Vec<(Checkbox, bool)>>>,
     /// One message per `settings-changed` event the main window got.
     settings_changed: Receiver<()>,
+    /// One message per [`SENTINEL`] event, see [`TestApp::flush_events`].
+    sentinels: Receiver<()>,
 }
+
+/// The event [`TestApp::flush_events`] emits to itself.
+const SENTINEL: &str = "test-sentinel";
 
 impl TestApp {
     /// An app without access control: every window may call every command.
@@ -104,6 +109,10 @@ impl TestApp {
         let ticks = Arc::new(Mutex::new(Vec::new()));
         let ticked = ticks.clone();
         app.manage(Ticks::new(move |checkbox, on| ticked.lock().unwrap().push((checkbox, on))));
+        let (send, sentinels) = mpsc::channel();
+        app.listen_any(SENTINEL, move |_| {
+            let _ = send.send(());
+        });
         let (send, indexing) = mpsc::channel();
         app.listen_any(INDEXING_EVENT, move |event| {
             let _ = send.send(serde_json::from_str(event.payload()).unwrap());
@@ -116,7 +125,42 @@ impl TestApp {
         webview.listen(SETTINGS_CHANGED_EVENT, move |_| {
             let _ = send.send(());
         });
-        Self { _dir: dir, app, webview, indexing, ticks, settings_changed }
+        Self { _dir: dir, app, webview, indexing, ticks, settings_changed, sentinels }
+    }
+
+    /// Delivers every event emitted so far. Tauri runs an emit's handlers
+    /// only if it gets their lock at once; otherwise it queues the emit
+    /// until a later emit runs a handler. An emit to this app's own
+    /// [`SENTINEL`] listener runs one, so once a sentinel arrives, every
+    /// event emitted before it has reached its listeners.
+    fn flush_events(&self) {
+        while self.sentinels.try_recv().is_ok() {}
+        for _ in 0..50 {
+            self.app.emit(SENTINEL, ()).unwrap();
+            if self.sentinels.recv_timeout(Duration::from_millis(100)).is_ok() {
+                return;
+            }
+        }
+        panic!("the sentinel event never arrived");
+    }
+
+    /// Every payload `received` got, once every event emitted so far is
+    /// delivered.
+    fn received(&self, received: &Receiver<Value>) -> Vec<Value> {
+        self.flush_events();
+        received.try_iter().collect()
+    }
+
+    /// The next payload `received` gets, flushing events (see
+    /// [`TestApp::flush_events`]) while it waits.
+    fn next_event(&self, received: &Receiver<Value>) -> Value {
+        for _ in 0..50 {
+            if let Ok(payload) = received.recv_timeout(Duration::from_millis(100)) {
+                return payload;
+            }
+            self.flush_events();
+        }
+        panic!("no event arrived");
     }
 
     /// The tray checkboxes' ticks since the last call.
@@ -127,6 +171,7 @@ impl TestApp {
     /// How many `settings-changed` events the main window got since the
     /// last call.
     fn settings_changes(&self) -> usize {
+        self.flush_events();
         self.settings_changed.try_iter().count()
     }
 
@@ -1142,7 +1187,7 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
     look_up_clipboard(&app, "a b&c");
     let window = lookup_window(&app).expect("the lookup window opens");
     assert!(window.url().unwrap().as_str().ends_with("/index.html?lookup"), "{}", window.url().unwrap());
-    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
+    let words = listen_to(&app, &window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     look_up_clipboard(&app, "hello");
     look_up_clipboard(&app, "\"went\"");
@@ -1157,8 +1202,7 @@ fn the_lookup_window_is_opened_once_and_then_given_each_word() {
     assert_eq!(waiting, json!({ "seq": 3, "word": "went" }), "the latest sent while the page loaded");
 
     look_up_clipboard(&app, "bank");
-    let received: Vec<Value> = words.try_iter().collect();
-    assert_eq!(received, [json!({ "seq": 4, "word": "bank" })], "sent once it is ready");
+    assert_eq!(app.received(&words), [json!({ "seq": 4, "word": "bank" })], "sent once it is ready");
 }
 
 #[test]
@@ -1167,12 +1211,12 @@ fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
     app.add("basic/basic.mdx");
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let words = listen_to(&window, ultra_dict_lib::lookup::LOOKUP_EVENT);
+    let words = listen_to(&app, &window, ultra_dict_lib::lookup::LOOKUP_EVENT);
 
     // Still loading: its listener isn't up yet.
     look_up_clipboard(&app, "went");
     look_up_clipboard(&app, "bank");
-    assert_eq!(words.try_iter().count(), 0, "nothing sent before the page is ready");
+    assert_eq!(app.received(&words), [] as [Value; 0], "nothing sent before the page is ready");
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
     assert_eq!(waiting, json!({ "seq": 3, "word": "bank" }), "the page takes the latest once it listens");
     assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None, "shown once presented");
@@ -1180,7 +1224,8 @@ fn words_sent_while_the_lookup_window_loads_wait_until_it_is_ready() {
     assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), Some(3));
 
     look_up_clipboard(&app, "Polish");
-    assert_eq!(words.try_iter().collect::<Vec<_>>(), [json!({ "seq": 4, "word": "Polish" })]);
+    assert_eq!(app.next_event(&words), json!({ "seq": 4, "word": "Polish" }));
+    assert_eq!(app.received(&words), [] as [Value; 0]);
     let waiting = invoke_in(&window, "lookup_ready", json!({})).unwrap();
     assert_eq!(waiting, Value::Null, "each word is given once");
 }
@@ -1192,12 +1237,12 @@ fn closing_the_lookup_window_asks_its_page_to_hide_it() {
     let app = TestApp::new();
     look_up_clipboard(&app, "hello");
     let window = lookup_window(&app).expect("the lookup window opens");
-    let hides = listen_to(&window, ultra_dict_lib::lookup::HIDE_EVENT);
+    let hides = listen_to(&app, &window, ultra_dict_lib::lookup::HIDE_EVENT);
     invoke_in(&window, "lookup_ready", json!({})).unwrap();
     invoke_in(&window, "lookup_present", json!({ "seq": 1 })).unwrap();
 
     ultra_dict_lib::lookup::dismiss(app.app.handle()); // as × does
-    let hide = hides.recv_timeout(Duration::from_secs(5)).expect("the page is asked to hide the window");
+    let hide = app.next_event(&hides);
     assert_eq!(hide, json!(1), "the word shown");
     invoke_in(&window, "lookup_hide", json!({ "seq": 1 })).unwrap();
     assert_eq!(ultra_dict_lib::lookup::shown(app.app.handle()), None);
@@ -1227,10 +1272,7 @@ fn an_outdated_present_or_hide_of_the_lookup_window_is_ignored() {
 fn the_lookup_window_opens_its_word_in_the_main_window() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");
-    let (send, opened) = mpsc::channel();
-    app.webview.listen(ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT, move |event| {
-        let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
-    });
+    let opened = listen_to(&app, &app.webview, ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT);
     // Hidden, as in the tray.
     app.webview.hide().unwrap();
     look_up_clipboard(&app, "hello");
@@ -1241,10 +1283,7 @@ fn the_lookup_window_opens_its_word_in_the_main_window() {
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
     // A word without an article opens unrecorded, as the lookup left it.
     invoke_in(&lookup, "open_in_main_window", json!({ "headword": "zzzz" })).unwrap();
-    assert_eq!(
-        opened.try_iter().collect::<Vec<_>>(),
-        [json!({ "headword": "hello" }), json!({ "headword": "zzzz" })]
-    );
+    assert_eq!(app.received(&opened), [json!({ "headword": "hello" }), json!({ "headword": "zzzz" })]);
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]), "only the word with an article");
 }
 
@@ -1390,12 +1429,15 @@ fn hover_at(app: &TestApp, word: &str, rect: Rect) -> Option<String> {
     ultra_dict_lib::hover::look_up_word(app.app.handle(), word, rect).unwrap().map(|found| found.headword)
 }
 
-/// Collects the payloads of `event` sent to `window`.
-fn listen_to(window: &WebviewWindow<MockRuntime>, event: &str) -> Receiver<Value> {
+/// Collects the payloads of `event` sent to `window`. The listener is in
+/// place once this returns (Tauri may queue adding it, see
+/// [`TestApp::flush_events`]).
+fn listen_to(app: &TestApp, window: &WebviewWindow<MockRuntime>, event: &str) -> Receiver<Value> {
     let (send, received) = mpsc::channel();
     window.listen(event, move |event| {
         let _ = send.send(serde_json::from_str::<Value>(event.payload()).unwrap());
     });
+    app.flush_events();
     received
 }
 
@@ -1408,7 +1450,7 @@ fn a_hover_lookup_opens_the_popup_once_and_sends_it_each_article() {
     assert_eq!(hover_at(&app, "hello", WORD).as_deref(), Some("hello"));
     let window = popup_window(&app).expect("the popup opens");
     assert!(window.url().unwrap().as_str().ends_with("/index.html?popup"), "{}", window.url().unwrap());
-    let shown = listen_to(&window, popup::SHOW_EVENT);
+    let shown = listen_to(&app, &window, popup::SHOW_EVENT);
 
     // Only the latest word waits while the page loads.
     hover_at(&app, "BANK", WORD);
@@ -1419,15 +1461,15 @@ fn a_hover_lookup_opens_the_popup_once_and_sends_it_each_article() {
     assert_eq!(waiting["article"]["hasIcon"], false);
     assert_eq!(waiting["article"]["section"]["dictionaryId"], basic["id"]);
     assert!(!waiting["article"]["section"]["entries"].as_array().unwrap().is_empty());
-    assert_eq!(shown.try_iter().count(), 0, "nothing sent before the page is ready");
+    assert_eq!(app.received(&shown), [] as [Value; 0], "nothing sent before the page is ready");
 
     hover_at(&app, "went", WORD);
-    let sent: Vec<Value> = shown.try_iter().collect();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["seq"], 3);
-    assert_eq!(sent[0]["article"]["section"]["redirect"], "go");
+    let sent = app.next_event(&shown);
+    assert_eq!(sent["seq"], 3);
+    assert_eq!(sent["article"]["section"]["redirect"], "go");
+    assert_eq!(app.received(&shown), [] as [Value; 0], "sent once");
     assert_eq!(hover_at(&app, "nope", WORD), None);
-    assert_eq!(shown.try_iter().count(), 0, "nothing found: the popup stays as it is");
+    assert_eq!(app.received(&shown), [] as [Value; 0], "nothing found: the popup stays as it is");
     let others: Vec<_> = app.app.webview_windows().into_keys().filter(|label| label != "main").collect();
     assert_eq!(others, ["popup"], "one popup, reused");
 }
@@ -1439,23 +1481,23 @@ fn the_chord_over_the_popups_own_text_replaces_its_article_in_place() {
     hover_at(&app, "hello", WORD);
     let window = popup_window(&app).expect("the popup opens");
     invoke_in(&window, "popup_ready", json!({})).unwrap();
-    let shown = listen_to(&window, popup::SHOW_EVENT);
+    let shown = listen_to(&app, &window, popup::SHOW_EVENT);
     // Not shown yet (the page shows it once it has rendered the word), so
     // a word anywhere opens afresh.
     hover_at(&app, "bank", Rect { left: 150, top: 300, width: 40, height: 20 });
-    assert_eq!(shown.recv().unwrap()["fresh"], true);
+    assert_eq!(app.next_event(&shown)["fresh"], true);
     invoke_in(&window, "popup_present", json!({ "seq": 2 })).unwrap();
     let popup = popup::shown(app.app.handle()).expect("shown");
     // Without monitors (the mock runtime has none), just below the word.
     assert_eq!(popup.popup, Rect { left: 150, top: 320, width: 420, height: 300 });
 
     hover_at(&app, "went", Rect { left: 200, top: 400, width: 40, height: 20 });
-    assert_eq!(shown.recv().unwrap()["fresh"], false, "inside the popup: a back step");
+    assert_eq!(app.next_event(&shown)["fresh"], false, "inside the popup: a back step");
     invoke_in(&window, "popup_present", json!({ "seq": 3 })).unwrap();
     assert_eq!(popup::shown(app.app.handle()).unwrap().popup, popup.popup, "it stays put");
 
     hover_at(&app, "hello", WORD);
-    assert_eq!(shown.recv().unwrap()["fresh"], true, "outside it: a new popup");
+    assert_eq!(app.next_event(&shown)["fresh"], true, "outside it: a new popup");
     invoke_in(&window, "popup_present", json!({ "seq": 4 })).unwrap();
     assert_eq!(popup::shown(app.app.handle()).unwrap().popup, Rect { left: 100, top: 220, width: 420, height: 300 });
 }
@@ -1485,12 +1527,12 @@ fn dismissing_the_popup_asks_its_page_to_blank_and_hide_it() {
     let window = popup_window(&app).expect("the popup opens");
     invoke_in(&window, "popup_ready", json!({})).unwrap();
     invoke_in(&window, "popup_present", json!({ "seq": 1 })).unwrap();
-    let hides = listen_to(&window, popup::HIDE_EVENT);
+    let hides = listen_to(&app, &window, popup::HIDE_EVENT);
 
     popup::dismiss(app.app.handle(), 7);
     assert!(popup::shown(app.app.handle()).is_some(), "not the word shown");
     popup::dismiss(app.app.handle(), 1);
-    assert_eq!(hides.recv_timeout(Duration::from_secs(5)).unwrap(), json!(1));
+    assert_eq!(app.next_event(&hides), json!(1));
     assert!(popup::shown(app.app.handle()).is_none(), "the worker stops watching at once");
     assert!(popup_window(&app).is_some(), "the window is kept for the next word");
 }
@@ -1527,11 +1569,11 @@ fn the_popup_refetches_a_step_from_the_dictionary_it_showed() {
 fn the_popup_opens_its_word_in_the_main_window_recorded() {
     let app = TestApp::with_app_capabilities();
     app.add("basic/basic.mdx");
-    let opened = listen_to(&app.webview, ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT);
+    let opened = listen_to(&app, &app.webview, ultra_dict_lib::lookup::OPEN_IN_MAIN_EVENT);
     hover_at(&app, "hello", WORD);
     let window = popup_window(&app).expect("the popup opens");
     invoke_in(&window, "open_in_main_window", json!({ "headword": "hello" })).unwrap();
-    assert_eq!(opened.try_iter().collect::<Vec<_>>(), [json!({ "headword": "hello" })]);
+    assert_eq!(app.received(&opened), [json!({ "headword": "hello" })]);
     assert_eq!(app.invoke("recent_lookups", json!({})).unwrap(), json!(["hello"]));
 }
 

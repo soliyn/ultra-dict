@@ -11,7 +11,7 @@
 //! replacement reader against the manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
-//! found (MDict, DSL, Lingvo sound archive) through the library, and for a
+//! found (MDict, DSL, Lingvo sound archive, Kindle) through the library, and for a
 //! sound archive, decoding its last sound.
 
 use std::ops::ControlFlow;
