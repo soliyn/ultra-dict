@@ -144,6 +144,68 @@ pub fn redirects() -> (Book, Extra) {
     (book, Extra { redirects, ..Extra::default() })
 }
 
+/// `markup.mobi`: one article per kind of markup the adapter cleans up, in
+/// the shapes the reference set uses (plain UTF-8 keys, one text record).
+/// The front matter holds the Mobipocket search guide.
+pub fn markup() -> Book {
+    Book {
+        pdb_name: "markup_test",
+        full_name: "Markup Test",
+        title: None,
+        keys: Keys::Utf8,
+        front: concat!(
+            "<html><head><guide><reference title=\"Look up\" type=\"search\" onclick=\"index_search()\"/></guide></head>",
+            "<body><a onclick=\"index_search('dic')\">Index</a><mbp:pagebreak/>",
+        )
+        .to_owned(),
+        articles: vec![
+            article(
+                "mbp",
+                concat!(
+                    "<mbp:frameset><mbp:section><b>mbp</b> <mbp:nu>numbered</mbp:nu> <vr>variant</vr> ",
+                    "<tts>spoken</tts><mbp:pagebreak/><MBP:PAGEBREAK /> <frontmatterhead>head</frontmatterhead> ",
+                    "<defanghtml>kept &lt;tag&gt;</defanghtml></mbp:section></mbp:frameset>",
+                ),
+            ),
+            article(
+                "unsafe",
+                concat!(
+                    "<div onclick=\"index_search()\" OnMouseOver='x()' class=\"a\"><b>unsafe</b>",
+                    "<script type=\"text/javascript\">alert(\"<b>\")</script><SCRIPT>go()</SCRIPT> ",
+                    "<form name=\"f\"><input name=\"f\" type=\"hidden\" onload=\"open('#f')\"/>form text</form> ",
+                    "<a href=\" JavaScript:alert(1)\">js</a> <img src=\"x.gif\" onerror=\"alert(1)\"/></div>",
+                ),
+            ),
+            article(
+                "wrapped",
+                concat!(
+                    "<html><head><guide><reference title=\"Look up\" onclick=\"index_search()\"/></guide></head>",
+                    "<body topmargin=\"0\" leftmargin=\"3%\"><b>wrapped</b></body></html>",
+                ),
+            ),
+            article(
+                "spacing",
+                concat!(
+                    "<div width=\"9\">one</div><div width=\"18\" style=\"color: red\">two</div>",
+                    "<p height=\"15\" width=\"0\" align=\"left\">three</p><blockquote width=\"-2em\">hanging</blockquote>",
+                    "<div height=\"10\"></div><p height=\"1em\" width=\"0em\">four</p>",
+                    "<div width=\"1;color:red\" height=\"-5\">bad</div>",
+                    "<table width=\"100%\" bgcolor=\"#992211\"><tr><th widht=\"100%\" height=\"2px\"></th></tr></table>",
+                    "<hr width=\"10%\"/><img width=\"20\" height=\"10\" src=\"a.gif\"/>",
+                ),
+            ),
+            article(
+                "styled",
+                concat!(
+                    "<font size=\"6\" color=\"#002984\"><b>styled</b></font> <blockquote align=\"left\">",
+                    "<span><font size=\"3\"><b>open</span> <i>tail",
+                ),
+            ),
+        ],
+        back: "</body></html>",
+    }
+}
+
 /// What a fixture holds beyond its articles: more EXTH records in record 0
 /// (after the title's), the dictionary's input and output locale codes, and
 /// index redirects.
@@ -649,6 +711,33 @@ fn verify_redirects(dir: &Path) {
             }
         }
     }
+}
+
+/// The fixtures only the app's tests read, in `mobi/`.
+pub fn app_only_files() -> BTreeMap<&'static str, Vec<u8>> {
+    BTreeMap::from([("mobi/markup.mobi", markup().write())])
+}
+
+/// Reads `markup.mobi` in `dir` back through the `mobi` crate and checks
+/// that every article reads as written.
+pub fn verify_markup(dir: &Path) {
+    let path = dir.join("markup.mobi");
+    let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let map = opened.text_map().unwrap_or_else(|e| panic!("markup.mobi: {e}"));
+    let read: Vec<(String, String)> = opened
+        .orth_entries()
+        .iter()
+        .map(|entry| {
+            let article = entry.article.unwrap_or_else(|| panic!("markup.mobi {}: no article", entry.key));
+            let locator = map.locate(article).unwrap_or_else(|| panic!("markup.mobi {}: not located", entry.key));
+            let html = opened.read(locator).unwrap_or_else(|e| panic!("markup.mobi {}: {e}", entry.key));
+            (entry.key.clone(), html)
+        })
+        .collect();
+    let mut expected: Vec<(String, String)> =
+        markup().articles.iter().map(|a| (a.headword.to_owned(), a.html.clone())).collect();
+    expected.sort();
+    assert_eq!(read, expected, "markup.mobi");
 }
 
 /// Checks that `metadata.mobi` and `untitled.mobi` read back with the

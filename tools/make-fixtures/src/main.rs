@@ -112,6 +112,7 @@ fn main() -> ExitCode {
     verify_lsa(&out_dir.join(LSA_FIXTURES), "stereo.lsa", LSA_STEREO_SOUNDS);
     kindle::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle::verify(&out_dir.join(MOBI_FIXTURES));
+    kindle::verify_markup(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(MOBI_FIXTURES));
     println!("verified the contents");
@@ -152,6 +153,7 @@ fn build_dictionaries() -> Files {
     build_speex_dictionary(&mut files);
     build_lsa_archive(&mut files);
     files.extend(kindle::dictionary_files());
+    files.extend(kindle::app_only_files());
     files.extend(kindle_refusals::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
