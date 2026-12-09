@@ -16,6 +16,7 @@ mod encoding;
 mod header;
 mod huff;
 mod index;
+mod info;
 mod pdb;
 mod text;
 
@@ -32,6 +33,10 @@ pub struct OrthEntry {
     pub key: String,
     /// Where the entry's article is in the text, if it has one.
     pub article: Option<Article>,
+    /// The entry this one redirects to (tag 22), by its global number: its
+    /// position in [`Book::orth_entries`], which may lie outside them in a
+    /// damaged index.
+    pub redirect: Option<u32>,
 }
 
 /// An article's place in the book's text: a byte position in the whole
@@ -68,15 +73,22 @@ impl Book {
         let pdb = Pdb::open(path)?;
         let mut records = pdb.reader(path)?;
         let header = Header::read(&records.read(0)?)?;
+        // KF8 first: whether a KF8 header declares an orth index is unknown.
+        if header.kf8 {
+            return Err(Error::Kf8Only);
+        }
+        let Some(orth_record) = header.orth_index else {
+            return Err(Error::NotADictionary);
+        };
+        if header.encryption != 0 {
+            return Err(Error::Drm);
+        }
         if let text::Compression::Unknown(n) = header.compression {
             return Err(corrupt(format!("unknown compression {n}")));
         }
         if ![encoding::UTF8, encoding::CP1252].contains(&header.encoding) {
             return Err(Error::Unsupported(format!("text encoding {} isn't supported yet", header.encoding)));
         }
-        let Some(orth_record) = header.orth_index else {
-            return Err(Error::Unsupported("not a dictionary (no headword index)".to_owned()));
-        };
         let orth = index::read_orth(&mut records, orth_record)?;
         // The HUFF/CDIC tables are not text: they are read here, once.
         let codec = match (header.compression, header.huff) {
@@ -102,6 +114,39 @@ impl Book {
     /// The full name record 0 gives the book.
     pub fn full_name(&self) -> &str {
         &self.header.full_name
+    }
+
+    /// The authors EXTH 100 names, in order.
+    pub fn authors(&self) -> Vec<&str> {
+        self.header.info.authors.iter().map(String::as_str).collect()
+    }
+
+    /// The publishers EXTH 101 names, in order.
+    pub fn publishers(&self) -> Vec<&str> {
+        self.header.info.publishers.iter().map(String::as_str).collect()
+    }
+
+    /// The description (EXTH 103), as written (it may hold HTML).
+    pub fn description(&self) -> Option<&str> {
+        self.header.info.description.as_deref()
+    }
+
+    /// The tool that built the book (EXTH 204 to 207 and 535), e.g.
+    /// "kindlegen (Windows) 2.9.0, build 0730-890adc2".
+    pub fn creator(&self) -> Option<String> {
+        self.header.info.creator.clone()
+    }
+
+    /// The dictionary's input language: EXTH 531 as written (`en-gb`),
+    /// else record 0's locale code as a language code (`en`).
+    pub fn input_language(&self) -> Option<String> {
+        self.header.info.input_language.clone()
+    }
+
+    /// The dictionary's output language, as [`Book::input_language`]
+    /// (EXTH 532, else record 0's locale code).
+    pub fn output_language(&self) -> Option<String> {
+        self.header.info.output_language.clone()
     }
 
     /// Decompresses the whole text once to learn each text record's size,
@@ -180,6 +225,19 @@ impl Book {
 /// The longest article [`Book::read`] reads.
 const ARTICLE_LIMIT: usize = 16 * 1024 * 1024;
 
+/// Whether the file at `path` is a Kindle dictionary as far as record 0
+/// tells, without reading anything else: a MOBI header that declares an
+/// orth index, or a KF8 header (a KF8-only file, taken so that opening it
+/// can say it isn't supported). E-books, and files that are no Kindle book
+/// at all, are not. Only failing to read the file is an error.
+pub fn declares_dictionary(path: &Path) -> Result<bool, std::io::Error> {
+    match Pdb::open(path).and_then(|pdb| pdb.reader(path)?.read(0)) {
+        Ok(record0) => Ok(header::declares_dictionary(&record0)),
+        Err(Error::Io(e)) => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
 /// The size of every text record once decompressed, which turns a position
 /// in the text into a [`Locator`].
 pub struct TextMap {
@@ -211,6 +269,12 @@ impl TextMap {
 pub enum Error {
     /// The file could not be read.
     Io(std::io::Error),
+    /// The file is DRM-protected (its encryption field isn't 0).
+    Drm,
+    /// The file is KF8 only, with no MOBI 6 part.
+    Kf8Only,
+    /// The book has no orth index: it is not a dictionary.
+    NotADictionary,
     /// The file uses something this reader doesn't read (yet).
     Unsupported(String),
     /// The file is not a Kindle book, or is damaged.
@@ -221,6 +285,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "cannot read file: {e}"),
+            Self::Drm => f.write_str("DRM-protected"),
+            Self::Kf8Only => f.write_str("KF8 only, with no MOBI 6 part"),
+            Self::NotADictionary => f.write_str("not a dictionary (no orth index)"),
             Self::Unsupported(what) | Self::Corrupt(what) => f.write_str(what),
         }
     }
@@ -230,7 +297,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(e) => Some(e),
-            Self::Unsupported(_) | Self::Corrupt(_) => None,
+            Self::Drm | Self::Kf8Only | Self::NotADictionary | Self::Unsupported(_) | Self::Corrupt(_) => None,
         }
     }
 }

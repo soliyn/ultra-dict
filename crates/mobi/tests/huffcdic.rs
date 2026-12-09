@@ -165,8 +165,10 @@ fn windows_1252_articles_are_decoded() {
 }
 
 #[test]
-fn a_windows_1252_title_is_decoded() {
-    assert_eq!(open("cp1252.mobi").title(), Some("Windows-1252 Test Dictionary"));
+fn windows_1252_exth_strings_are_decoded() {
+    let book = open("cp1252.mobi");
+    assert_eq!(book.title(), Some("Windows-1252 Test \u{2014} Café"));
+    assert_eq!(book.authors(), ["Jürgen Müller"]);
 }
 
 #[test]

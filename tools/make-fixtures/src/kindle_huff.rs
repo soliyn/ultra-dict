@@ -14,7 +14,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle::{Article, Book, Keys, orth_index, pdb, put_u16, put_u32};
+use crate::kindle::{Article, Book, Extra, Keys, OrthValue, pdb, put_u16, put_u32};
+
+/// The orth index of articles given as (headword, start, length).
+fn orth_index(keys: Keys, articles: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
+    let entries: Vec<(&str, OrthValue)> =
+        articles.iter().map(|&(key, start, length)| (key, OrthValue::Article(start, length))).collect();
+    crate::kindle::orth_index(keys, &entries)
+}
 
 /// `s` in Windows-1252, which must hold every character of it.
 pub fn cp1252(s: &str) -> Vec<u8> {
@@ -270,13 +277,15 @@ struct Layout<'a> {
     /// The HUFF and CDIC records, after the orth index.
     huff: Vec<Vec<u8>>,
     extra_flags: u16,
+    /// EXTH records beyond the book's title.
+    exth: Vec<(u32, Vec<u8>)>,
 }
 
 /// The file: record 0, the text records, the orth index, then HUFF/CDIC.
 fn assemble(layout: Layout<'_>) -> Vec<u8> {
     let first_orth = 1 + layout.text_records.len();
     let huff_at = first_orth + layout.orth.len();
-    let mut record0 = layout.book.record0(&[], layout.text_records.len(), first_orth, first_orth);
+    let mut record0 = layout.book.record0(&[], layout.text_records.len(), first_orth, first_orth, &Extra { exth: layout.exth, ..Extra::default() });
     let set = |r: &mut Vec<u8>, at: usize, value: u32| r[at..at + 4].copy_from_slice(&value.to_be_bytes());
     record0[0..2].copy_from_slice(&layout.compression.to_be_bytes());
     set(&mut record0, 4, layout.text_length as u32);
@@ -365,11 +374,16 @@ fn huff_write(book: &Book) -> Vec<u8> {
         orth: orth_index(book.keys, &index),
         huff: huffman.records(8),
         extra_flags: flags,
+        exth: Vec::new(),
     })
 }
 
 /// The script past `cp1252.mobi`'s text length, as Merriam-Webster's.
 pub const OVERRUN: &str = "<script>function index_search(){}</script>";
+
+/// `cp1252.mobi`'s title (EXTH 503) and author (EXTH 100), in Windows-1252.
+pub const CP1252_TITLE: &str = "Windows-1252 Test — Café";
+pub const CP1252_AUTHOR: &str = "Jürgen Müller";
 
 /// `cp1252.mobi`: HUFF/CDIC, Windows-1252 text and plain 1252 keys,
 /// extra-data flags 0x6 (two entries, no multibyte), and [`OVERRUN`] in its
@@ -378,7 +392,8 @@ pub fn cp1252_book() -> Book {
     Book {
         pdb_name: "cp1252_test",
         full_name: "Windows-1252 Test",
-        title: Some("Windows-1252 Test Dictionary"),
+        // In EXTH 503, written in Windows-1252: see `cp1252_write`.
+        title: None,
         keys: Keys::Cp1252,
         front: "<html><body><p>Front matter.</p>".to_owned(),
         articles: vec![
@@ -422,6 +437,7 @@ fn cp1252_write(book: &Book) -> Vec<u8> {
         orth: orth_index(book.keys, &index),
         huff: huffman.records(8),
         extra_flags: flags,
+        exth: vec![(503, cp1252(CP1252_TITLE)), (100, cp1252(CP1252_AUTHOR))],
     })
 }
 
@@ -486,6 +502,7 @@ fn limits_write() -> Vec<u8> {
         orth: orth_index(Keys::Utf8, &limits_index()),
         huff: huffman.records(8),
         extra_flags: 0,
+        exth: Vec::new(),
     })
 }
 
@@ -552,6 +569,9 @@ pub fn verify(dir: &Path, with_limits: bool) {
     check(&dir.join("cp1252.mobi"), &index, |start, length| {
         Some(encoding_rs::WINDOWS_1252.decode(&text[start..start + length]).0.into_owned())
     });
+    let path = dir.join("cp1252.mobi");
+    let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert_eq!((opened.title(), opened.authors()), (Some(CP1252_TITLE), vec![CP1252_AUTHOR]), "cp1252.mobi");
     let (text, index) = damaged().text_and_index();
     check(&dir.join("damaged-article.mobi"), &index, |start, length| {
         (start + length < 4096 || start > 2 * 4096).then(|| String::from_utf8(text[start..start + length].to_vec()).unwrap())

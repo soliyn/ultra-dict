@@ -33,6 +33,7 @@ use std::process::ExitCode;
 
 mod kindle;
 mod kindle_huff;
+mod kindle_refusals;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
@@ -114,6 +115,8 @@ fn main() -> ExitCode {
     kindle::verify(&out_dir.join(MOBI_FIXTURES));
     kindle_huff::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"), false);
     kindle_huff::verify(&out_dir.join(MOBI_FIXTURES), true);
+    kindle_refusals::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
+    kindle_refusals::verify(&out_dir.join(MOBI_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -131,6 +134,7 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (LSA_FIXTURES, build_lsa_streams()),
         (MOBI_FIXTURES, kindle::files().into_iter().collect()),
         (MOBI_FIXTURES, kindle_huff::files().into_iter().collect()),
+        (MOBI_FIXTURES, kindle_refusals::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -153,6 +157,7 @@ fn build_dictionaries() -> Files {
     build_lsa_archive(&mut files);
     files.extend(kindle::dictionary_files());
     files.extend(kindle_huff::dictionary_files());
+    files.extend(kindle_refusals::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);

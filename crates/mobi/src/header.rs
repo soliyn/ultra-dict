@@ -1,8 +1,12 @@
 //! Record 0: the PalmDOC header, the MOBI header, the EXTH block and the
 //! full name.
 
+use crate::info::Info;
 use crate::text::Compression;
 use crate::{Error, corrupt, u16_at, u32_at};
+
+/// The file version of a KF8 header.
+const KF8: u32 = 8;
 
 /// "None" in the MOBI header's record fields.
 const NONE: u32 = u32::MAX;
@@ -20,6 +24,11 @@ pub(crate) struct Header {
     /// The HUFF record and the number of HUFF and CDIC records, for
     /// HUFF/CDIC compression.
     pub huff: Option<(usize, usize)>,
+    /// The encryption field: 0 for none, else a kind of DRM.
+    pub encryption: u16,
+    /// Whether this is a KF8 header (file version 8), which a KF8-only
+    /// file's record 0 is.
+    pub kf8: bool,
     /// The text records are records 1 to this.
     pub text_records: u16,
     /// The text encoding, a Windows code page number.
@@ -30,6 +39,8 @@ pub(crate) struct Header {
     pub extra_flags: u16,
     pub full_name: String,
     pub title: Option<String>,
+    /// What else the book declares about itself.
+    pub info: Info,
 }
 
 impl Header {
@@ -42,6 +53,8 @@ impl Header {
         let text_length = u32_at(r, 4).unwrap_or(0);
         let text_records = u16_at(r, 8).unwrap_or(0);
         let record_size = u16_at(r, 10).unwrap_or(0);
+        let encryption = u16_at(r, 12).unwrap_or(0);
+        let kf8 = field(0x24)? >= KF8;
         let header_length = field(0x14)? as usize;
         let encoding = field(0x1C)?;
         let orth = field(0x28)?;
@@ -63,15 +76,25 @@ impl Header {
             .map(decode)
             .ok_or_else(|| corrupt("the full name lies outside record 0"))?;
         let mut title = None;
-        if field(0x80)? & 0x40 != 0 {
-            for (kind, data) in exth(r, 0x10 + header_length)? {
-                if kind == EXTH_TITLE {
-                    title = Some(decode(data));
-                }
+        let records = if field(0x80)? & 0x40 != 0 { exth(r, 0x10 + header_length)? } else { Vec::new() };
+        for &(kind, data) in &records {
+            if kind == EXTH_TITLE {
+                title = Some(decode(data));
             }
         }
-        Ok(Self { compression, text_length, record_size, huff, text_records, encoding, orth_index, extra_flags, full_name, title })
+        let info = Info::read(&records, (field(0x60)?, field(0x64)?), &decode);
+        Ok(Self { compression, text_length, record_size, huff, encryption, kf8, text_records, encoding, orth_index, extra_flags, full_name, title, info })
     }
+}
+
+/// Whether record 0 `r` is a MOBI header that declares an orth index, or a
+/// KF8 header (whose orth index field is unknown, so that a KF8-only file
+/// is taken, to be refused for what it is).
+pub(crate) fn declares_dictionary(r: &[u8]) -> bool {
+    if r.get(16..20) != Some(b"MOBI") {
+        return false;
+    }
+    u32_at(r, 0x24).is_some_and(|version| version >= KF8) || u32_at(r, 0x28).is_some_and(|orth| orth != NONE)
 }
 
 /// The EXTH records at `at` in record 0, as (type, data).

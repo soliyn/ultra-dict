@@ -171,14 +171,47 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
 
+`metadata.mobi` and `untitled.mobi` (plain UTF-8 keys, one article, `apple`) are for the title and the dictionary's details. `metadata.mobi` has EXTH 503 "Metadata Test" (full name "Metadata Test (full name)"), two authors (EXTH 100 "Jane Doe", "John Roe"), a publisher (101 "Test Press"), a description (103 "A `<b>test</b>` dictionary."), a cover offset (201, which must not become the icon), the creator tool (204 = 200, kindlegen for Windows; 205–207 = 2.9.0; 535 build tag "0730-890adc2"), and the languages 524 "en", 531 "en-gb" and 532 "ru", which win over the header's locale codes. `untitled.mobi` has no EXTH, an empty full name and locale codes 0 (none), so its title is its file name and it declares nothing else; `make-fixtures` checks both read back with their metadata. The other fixtures' locale codes are English (`0x09`) to Russian (`0x19`).
+
 `make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+
+#### `mobi/redirects.mobi`
+
+Plain UTF-8 keys, full name "Redirects Test", no EXTH. Its orthographic index adds tag 22 (one value, control bit `0x04`): article-less entries redirecting to another entry by its global number. In index order:
+
+| # | Key | What it is |
+|---|---|---|
+| 0 | `24/7` | redirect to 9, `twenty-four-seven` |
+| 1 | `3-D` | an article |
+| 2 | `3-D` | redirect to 1, its own key (the app leaves it out) |
+| 3 | `A` | redirect to 4, `a` (a key folding alike) |
+| 4 | `a` | an article |
+| 5 | `home` | redirect to 7, the second of the homographs `house` |
+| 6, 7 | `house` ×2 | homographs, `<sup>1</sup>` then `<sup>2</sup>` |
+| 8 | `nowhere` | redirect to 999, past the index (the app leaves it out) |
+| 9 | `twenty-four-seven` | an article |
+
+`make-fixtures` reads it back and checks every key, article and redirect number.
+
+### `mobi/` — `drm.mobi`, `kf8-only.mobi`, `combined.mobi`, `ebook.mobi`
+
+What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md` section 9), written by `tools/make-fixtures/src/kindle_refusals.rs` from the books above:
+
+| File | What it is |
+|---|---|
+| `drm.mobi` | `basic.mobi` with encryption 2 (only the flag; the text isn't encrypted) |
+| `kf8-only.mobi` | `plain-keys.mobi` with file version 8 and no orth index declared, so that a folder scan must keep it by its version alone (no real KF8 dictionary was available to show what one declares) |
+| `combined.mobi` | `plain-keys.mobi` as the MOBI 6 part, EXTH 121 naming the KF8 part's record 0, then the `BOUNDARY` record and a KF8 part of only a version-8 record 0 |
+| `ebook.mobi` | a MOBI 6 book of plain text with no orth index |
+
+`make-fixtures` checks each refusal's error, that `combined.mobi` reads as `plain-keys.mobi` does, and what the folder-scan peek says of each. The `mobi` crate's tests read the same files.
 
 ### `mobi/` — `huff.mobi` + `cp1252.mobi` + `damaged-article.mobi`
 
 Written by `tools/make-fixtures/src/kindle_huff.rs`, whose HUFF/CDIC coder is a canonical Huffman code over a phrase dictionary laid out as the reader decodes it: codes of up to 8 bits and longer ones, multi-byte phrases, one phrase stored compressed, and two CDIC records (256 phrases each).
 
 - `huff.mobi` (EXTH title "HUFF/CDIC Test Dictionary"): HUFF/CDIC, UTF-8, ORDT2 keys, extra-data flags `0x3`. Its first two text records decompress to 4,090 and 4,065 bytes (as Collins's do), the first ending inside a `ж` of `long`'s 2,000. Headwords `apple`, `bank` ×2, `кот`, `long`, `wolf` (starting in record 2), `tea` (300 × "a cup of tea; ", crossing into record 3) and `zebra` (in record 3).
-- `cp1252.mobi` (EXTH title "Windows-1252 Test Dictionary"): HUFF/CDIC, Windows-1252 text and plain code-1252 keys (`café`, `naïve`, `résumé`, `zone`; articles with `—`, `“ ”`, `€` and `…`), extra-data flags `0x6` (two entries, no multibyte bytes), as Merriam-Webster's. Its one text record runs past the header's text length with a `<script>`, which isn't text.
+- `cp1252.mobi` (EXTH title "Windows-1252 Test — Café" and author "Jürgen Müller", in Windows-1252): HUFF/CDIC, Windows-1252 text and plain code-1252 keys (`café`, `naïve`, `résumé`, `zone`; articles with `—`, `“ ”`, `€` and `…`), extra-data flags `0x6` (two entries, no multibyte bytes), as Merriam-Webster's. Its one text record runs past the header's text length with a `<script>`, which isn't text.
 - `damaged-article.mobi`: like `basic.mobi` (PalmDOC, flags `0x3`, ORDT2 keys), with its second text record damaged (it starts with a back-reference before the record's start). `broken`'s article covers that record and fails; `apple` (record 1) and `zebra` (record 3) read.
 
 The `mobi` crate's fixtures also have `limits.mobi` (HUFF/CDIC): 257 records of two 32,767-byte phrases each (65,534 bytes, under the 64 KiB record limit; `huge`'s article covers 16 MiB + 1 byte of them), one of three (`over`, past the record limit) and one using a phrase stored compressed as its own code (`loop`, nested past the depth limit); `fine` reads.
