@@ -10,6 +10,17 @@ use crate::{Error, corrupt, u16_at, u32_at};
 /// The size of the header before the record list.
 const HEADER: usize = 78;
 
+/// The type and creator a Kindle file's database header gives, at 60.
+const SIGNATURE: &[u8; 8] = b"BOOKMOBI";
+
+/// Whether the file at `path` starts with a Palm database header signed
+/// as a Kindle file (BOOKMOBI), whatever follows it.
+pub(crate) fn is_kindle_file(path: &Path) -> Result<bool, std::io::Error> {
+    let mut header = Vec::with_capacity(HEADER);
+    File::open(path)?.take(HEADER as u64).read_to_end(&mut header)?;
+    Ok(header.len() == HEADER && &header[60..68] == SIGNATURE)
+}
+
 /// Where every record of a database is.
 pub(crate) struct Pdb {
     /// Each record's start, then the file's length.
@@ -23,7 +34,7 @@ impl Pdb {
         let len = file.metadata()?.len();
         let mut header = [0u8; HEADER];
         file.read_exact(&mut header).map_err(|_| corrupt("not a Kindle file: too short"))?;
-        if &header[60..68] != b"BOOKMOBI" {
+        if &header[60..68] != SIGNATURE {
             return Err(corrupt("not a Kindle file: no BOOKMOBI signature"));
         }
         let count = usize::from(u16_at(&header, 76).unwrap_or(0));

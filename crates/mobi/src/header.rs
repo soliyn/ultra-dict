@@ -113,12 +113,20 @@ impl Header {
 
 /// Whether record 0 `r` is a MOBI header that declares an orth index, or a
 /// KF8 header (whose orth index field is unknown, so that a KF8-only file
-/// is taken, to be refused for what it is).
+/// is taken, to be refused for what it is). A record 0 too short to say
+/// either is taken too, to be refused as damaged; one without a MOBI header
+/// (a PalmDOC book's) is not.
 pub(crate) fn declares_dictionary(r: &[u8]) -> bool {
-    if r.get(16..20) != Some(b"MOBI") {
+    let Some(magic) = r.get(16..20) else {
+        return true;
+    };
+    if magic != b"MOBI" {
         return false;
     }
-    u32_at(r, 0x24).is_some_and(|version| version >= KF8) || u32_at(r, 0x28).is_some_and(|orth| orth != NONE)
+    match (u32_at(r, 0x24), u32_at(r, 0x28)) {
+        (Some(version), Some(orth)) => version >= KF8 || orth != NONE,
+        _ => true,
+    }
 }
 
 /// The EXTH records at `at` in record 0, as (type, data).

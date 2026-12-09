@@ -63,7 +63,9 @@ impl Format for Mobi {
 
     /// E-books share the suffixes: only a file whose record 0 declares an
     /// orth index, or is a KF8 header (whose orth index field is unknown;
-    /// opening it then says KF8-only isn't supported), is a dictionary.
+    /// opening it then says KF8-only isn't supported), is a dictionary. So
+    /// is a Kindle file the peek can't read (or can't read at all), so that
+    /// opening it shows why.
     fn holds_dictionary(&self, path: &Path) -> bool {
         mobi::declares_dictionary(path).unwrap_or(true)
     }

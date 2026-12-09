@@ -841,6 +841,17 @@ fn a_kindle_suffixed_file_that_is_no_kindle_book_is_skipped_by_a_folder_scan() {
 }
 
 #[test]
+fn a_damaged_kindle_file_is_taken_by_a_folder_scan_to_show_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cut.mobi");
+    let bytes = std::fs::read(fixture("mobi/basic.mobi")).unwrap();
+    // The record list cut short, just after the database header.
+    std::fs::write(&path, &bytes[..90]).unwrap();
+    assert!(format::is_dictionary_file(&path));
+    assert!(format::open(&path).is_err());
+}
+
+#[test]
 fn kindle_refusals_say_why() {
     for (name, reason) in [
         ("drm.mobi", "This dictionary is DRM-protected and can't be read"),

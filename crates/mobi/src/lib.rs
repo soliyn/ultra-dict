@@ -270,13 +270,18 @@ const ARTICLE_LIMIT: usize = 16 * 1024 * 1024;
 /// Whether the file at `path` is a Kindle dictionary as far as record 0
 /// tells, without reading anything else: a MOBI header that declares an
 /// orth index, or a KF8 header (a KF8-only file, taken so that opening it
-/// can say it isn't supported). E-books, and files that are no Kindle book
-/// at all, are not. Only failing to read the file is an error.
+/// can say it isn't supported). E-books, PalmDOC files without a MOBI
+/// header, and files that are no Kindle file (BOOKMOBI) at all, are not. A
+/// Kindle file whose record list or record 0 can't be read is, so that
+/// opening it can say why. Only failing to read the file is an error.
 pub fn declares_dictionary(path: &Path) -> Result<bool, std::io::Error> {
+    if !pdb::is_kindle_file(path)? {
+        return Ok(false);
+    }
     match Pdb::open(path).and_then(|pdb| pdb.reader(path)?.read(0)) {
         Ok(record0) => Ok(header::declares_dictionary(&record0)),
         Err(Error::Io(e)) => Err(e),
-        Err(_) => Ok(false),
+        Err(_) => Ok(true),
     }
 }
 
