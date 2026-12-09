@@ -81,7 +81,7 @@ pub fn basic() -> Book {
     let run_start = book.front.len()
         + book.articles[..4].iter().map(|a| a.html.len()).sum::<usize>()
         + "<div><b>long</b> ".len();
-    if (RECORD_SIZE - run_start) % 2 == 0 {
+    if (RECORD_SIZE - run_start).is_multiple_of(2) {
         book.front.push(' ');
     }
     book
@@ -278,7 +278,7 @@ pub fn untitled() -> (Book, Extra) {
     (book, Extra { languages: (0, 0), ..Extra::default() })
 }
 
-fn article(headword: &'static str, html: &str) -> Article {
+pub(crate) fn article(headword: &'static str, html: &str) -> Article {
     Article { headword, html: html.to_owned(), groups: Vec::new() }
 }
 
@@ -498,9 +498,7 @@ impl Book {
         r.extend(self.full_name.as_bytes());
         // The full name is followed by padding, as kindlegen writes it.
         r.extend([0, 0]);
-        while r.len() % 4 != 0 {
-            r.push(0);
-        }
+        pad(&mut r, 4);
         r
     }
 }
@@ -520,9 +518,7 @@ pub(crate) fn exth(records: &[(u32, &[u8])]) -> Vec<u8> {
     put_u32(&mut out, body.len() as u32 + 12);
     put_u32(&mut out, records.len() as u32);
     out.extend(body);
-    while out.len() % 4 != 0 {
-        out.push(0);
-    }
+    pad(&mut out, 4);
     out
 }
 
@@ -671,9 +667,7 @@ pub(crate) fn orth_index(keys: Keys, entries: &[(&str, OrthValue)], groups: Opti
         let op1 = meta.len();
         meta.extend(b"ORDT");
         meta.extend(units.iter().map(|_| 0u8)); // ORDT1, unused
-        while meta.len() % 4 != 0 {
-            meta.push(0);
-        }
+        pad(&mut meta, 4);
         let op2 = meta.len();
         meta.extend(b"ORDT");
         for &unit in &units {
@@ -717,17 +711,13 @@ pub(crate) fn orth_index(keys: Keys, entries: &[(&str, OrthValue)], groups: Opti
             data.extend(varint(group));
         }
     }
-    while data.len() % 2 != 0 {
-        data.push(0);
-    }
+    pad(&mut data, 2);
     let idxt = data.len();
     data.extend(b"IDXT");
     for offset in offsets {
         put_u16(&mut data, offset);
     }
-    while data.len() % 4 != 0 {
-        data.push(0);
-    }
+    pad(&mut data, 4);
     set(&mut data, 20, idxt as u32);
     set(&mut data, 24, entries.len() as u32);
     vec![meta, data]
@@ -817,17 +807,13 @@ fn inflection_index(entries: &[&[Group]]) -> (Vec<Vec<u32>>, Vec<Vec<u8>>) {
         data.extend(*rule);
         data.push(0); // no tags
     }
-    while data.len() % 2 != 0 {
-        data.push(0);
-    }
+    pad(&mut data, 2);
     let idxt = data.len();
     data.extend(b"IDXT");
     for offset in offsets {
         put_u16(&mut data, offset);
     }
-    while data.len() % 4 != 0 {
-        data.push(0);
-    }
+    pad(&mut data, 4);
     set(&mut data, 20, idxt as u32);
     set(&mut data, 24, total as u32);
     (numbers, vec![meta, data])
@@ -870,6 +856,36 @@ pub(crate) fn put_u16(out: &mut Vec<u8>, value: u16) {
 
 pub(crate) fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend(value.to_be_bytes());
+}
+
+/// Pads `out` with zeros to a multiple of `align` bytes.
+pub(crate) fn pad(out: &mut Vec<u8>, align: usize) {
+    out.resize(out.len().next_multiple_of(align), 0);
+}
+
+/// The records of the Palm database `bytes`, which [`pdb`] puts back
+/// together once they are patched.
+pub(crate) fn records_of(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let count = usize::from(u16::from_be_bytes([bytes[76], bytes[77]]));
+    let starts: Vec<usize> = (0..count).map(|i| u32_at(bytes, 78 + 8 * i) as usize).collect();
+    (0..count)
+        .map(|i| bytes[starts[i]..starts.get(i + 1).copied().unwrap_or(bytes.len())].to_vec())
+        .collect()
+}
+
+/// The big-endian `u32` at `at` in `bytes`.
+pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+/// Overwrites the big-endian `u16` at `at` in `bytes` with `value`.
+pub(crate) fn set_u16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+/// Overwrites the big-endian `u32` at `at` in `bytes` with `value`.
+pub(crate) fn set_u32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
 }
 
 /// The fixtures, by file name, for the `mobi` crate's tests.

@@ -5,8 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle;
-use crate::kindle_refusals::{put_u32, records_of};
+use crate::kindle::{self, article, records_of, set_u32};
 
 /// Record 0's first image record field.
 const FIRST_IMAGE: usize = 0x6C;
@@ -27,7 +26,6 @@ pub fn images() -> Vec<Vec<u8>> {
 
 /// The articles, one per way an `<img>` names its record.
 fn book() -> kindle::Book {
-    let article = |headword: &'static str, html: &str| kindle::Article { headword, html: html.to_owned(), groups: Vec::new() };
     kindle::Book {
         pdb_name: "images_test",
         full_name: "Images Test",
@@ -52,7 +50,7 @@ fn book() -> kindle::Book {
 fn write() -> Vec<u8> {
     let mut records = records_of(&book().write());
     let first_image = records.len() as u32;
-    put_u32(&mut records[0], FIRST_IMAGE, first_image);
+    set_u32(&mut records[0], FIRST_IMAGE, first_image);
     records.extend(images());
     kindle::pdb("images_test", &records)
 }

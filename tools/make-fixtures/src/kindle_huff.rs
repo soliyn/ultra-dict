@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle::{Article, Book, Extra, Indexes, Keys, OrthValue, pdb, put_u16, put_u32};
+use crate::kindle::{Book, Extra, Indexes, Keys, OrthValue, article, pdb, put_u16, put_u32, set_u32};
 
 /// The whole text, and each article's (headword, start, length), in index
 /// order: these books have no inflections.
@@ -293,13 +293,12 @@ fn assemble(layout: Layout<'_>) -> Vec<u8> {
     let first_orth = 1 + layout.text_records.len();
     let huff_at = first_orth + layout.orth.len();
     let mut record0 = layout.book.record0(&[], layout.text_records.len(), &Indexes { orth: first_orth, infl: None, first_non_book: first_orth }, &Extra { exth: layout.exth, ..Extra::default() });
-    let set = |r: &mut Vec<u8>, at: usize, value: u32| r[at..at + 4].copy_from_slice(&value.to_be_bytes());
     record0[0..2].copy_from_slice(&layout.compression.to_be_bytes());
-    set(&mut record0, 4, layout.text_length as u32);
-    set(&mut record0, 0x1C, layout.encoding);
+    set_u32(&mut record0, 4, layout.text_length as u32);
+    set_u32(&mut record0, 0x1C, layout.encoding);
     if !layout.huff.is_empty() {
-        set(&mut record0, 0x70, huff_at as u32);
-        set(&mut record0, 0x74, layout.huff.len() as u32);
+        set_u32(&mut record0, 0x70, huff_at as u32);
+        set_u32(&mut record0, 0x74, layout.huff.len() as u32);
     }
     record0[0xF2..0xF4].copy_from_slice(&layout.extra_flags.to_be_bytes());
     let mut records = vec![record0];
@@ -592,10 +591,6 @@ fn damaged_huff_write() -> Vec<u8> {
         extra_flags: 0,
         exth: Vec::new(),
     })
-}
-
-fn article(headword: &'static str, html: &str) -> Article {
-    Article { headword, html: html.to_owned(), groups: Vec::new() }
 }
 
 /// The fixtures, by file name, for the `mobi` crate's tests.

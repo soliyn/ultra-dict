@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle::{Article, Book, Keys};
+use crate::kindle::{Book, Keys, article};
 
 /// The articles in text order, each `@name@@…` a placeholder for a target's
 /// position (exactly ten characters, as the position replacing it).
@@ -59,7 +59,7 @@ fn links() -> Book {
         title: None,
         keys: Keys::Utf8,
         front: resolve(FRONT),
-        articles: ARTICLES.iter().map(|&(headword, html)| Article { headword, html: resolve(html), groups: Vec::new() }).collect(),
+        articles: ARTICLES.iter().map(|&(headword, html)| article(headword, &resolve(html))).collect(),
         back: BACK,
     }
 }

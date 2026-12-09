@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle;
+use crate::kindle::{self, records_of, set_u16, set_u32, u32_at};
 
 /// Offsets in record 0 (the PalmDOC header, then the MOBI header at 0x10).
 const ENCRYPTION: usize = 12;
@@ -24,7 +24,7 @@ const EXTH_KF8_BOUNDARY: u32 = 121;
 /// flag is set; the text is left as it was.
 fn drm() -> Vec<u8> {
     let mut records = records_of(&kindle::basic().write());
-    put_u16(&mut records[0], ENCRYPTION, 2);
+    set_u16(&mut records[0], ENCRYPTION, 2);
     kindle::pdb("drm_test", &records)
 }
 
@@ -33,8 +33,8 @@ fn drm() -> Vec<u8> {
 /// index, so that a folder scan must keep it by its version alone.
 fn kf8_only() -> Vec<u8> {
     let mut records = records_of(&kindle::plain_keys().write());
-    put_u32(&mut records[0], FILE_VERSION, 8);
-    put_u32(&mut records[0], ORTH_INDEX, u32::MAX);
+    set_u32(&mut records[0], FILE_VERSION, 8);
+    set_u32(&mut records[0], ORTH_INDEX, u32::MAX);
     kindle::pdb("kf8_only_test", &records)
 }
 
@@ -44,8 +44,8 @@ fn kf8_only() -> Vec<u8> {
 fn combined() -> Vec<u8> {
     let mut records = records_of(&kindle::plain_keys().write());
     let mut kf8 = records[0].clone();
-    put_u32(&mut kf8, FILE_VERSION, 8);
-    put_u32(&mut kf8, ORTH_INDEX, u32::MAX);
+    set_u32(&mut kf8, FILE_VERSION, 8);
+    set_u32(&mut kf8, ORTH_INDEX, u32::MAX);
     let boundary = records.len();
     let kf8_record0 = boundary as u32 + 1;
     with_exth(&mut records[0], &kindle::exth(&[(EXTH_KF8_BOUNDARY, &kf8_record0.to_be_bytes())]));
@@ -69,7 +69,7 @@ fn ebook() -> Vec<u8> {
     // Without articles the book still has its (empty) orth index's two
     // records last: drop them, and the header's pointer to them.
     records.truncate(records.len() - 2);
-    put_u32(&mut records[0], ORTH_INDEX, u32::MAX);
+    set_u32(&mut records[0], ORTH_INDEX, u32::MAX);
     kindle::pdb("ebook_test", &records)
 }
 
@@ -80,30 +80,9 @@ fn with_exth(record0: &mut Vec<u8>, exth: &[u8]) {
     let at = 0x10 + u32_at(record0, HEADER_LENGTH) as usize;
     record0.splice(at..at, exth.iter().copied());
     let flags = u32_at(record0, EXTH_FLAGS) | 0x40;
-    put_u32(record0, EXTH_FLAGS, flags);
+    set_u32(record0, EXTH_FLAGS, flags);
     let name = u32_at(record0, FULL_NAME_OFFSET) + exth.len() as u32;
-    put_u32(record0, FULL_NAME_OFFSET, name);
-}
-
-/// The records of the Palm database `bytes`.
-pub(crate) fn records_of(bytes: &[u8]) -> Vec<Vec<u8>> {
-    let count = usize::from(u16::from_be_bytes([bytes[76], bytes[77]]));
-    let starts: Vec<usize> = (0..count).map(|i| u32_at(bytes, 78 + 8 * i) as usize).collect();
-    (0..count)
-        .map(|i| bytes[starts[i]..starts.get(i + 1).copied().unwrap_or(bytes.len())].to_vec())
-        .collect()
-}
-
-pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-fn put_u16(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-pub(crate) fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    set_u32(record0, FULL_NAME_OFFSET, name);
 }
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
