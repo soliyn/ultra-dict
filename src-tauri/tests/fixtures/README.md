@@ -173,6 +173,19 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
 
+### `mobi/` — `drm.mobi`, `kf8-only.mobi`, `combined.mobi`, `ebook.mobi`
+
+What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md` section 9), written by `tools/make-fixtures/src/kindle_refusals.rs` from the books above:
+
+| File | What it is |
+|---|---|
+| `drm.mobi` | `basic.mobi` with encryption 2 (only the flag; the text isn't encrypted) |
+| `kf8-only.mobi` | `plain-keys.mobi` with file version 8 and no orth index declared, so that a folder scan must keep it by its version alone (no real KF8 dictionary was available to show what one declares) |
+| `combined.mobi` | `plain-keys.mobi` as the MOBI 6 part, EXTH 121 naming the KF8 part's record 0, then the `BOUNDARY` record and a KF8 part of only a version-8 record 0 |
+| `ebook.mobi` | a MOBI 6 book of plain text with no orth index |
+
+`make-fixtures` checks each refusal's error, that `combined.mobi` reads as `plain-keys.mobi` does, and what the folder-scan peek says of each. The `mobi` crate's tests read the same files.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.

@@ -2964,3 +2964,49 @@ fn history_survives_reopening_and_can_be_cleared() {
     drop(library);
     assert!(Library::open(&db).unwrap().recent_lookups(10).unwrap().is_empty(), "stays cleared");
 }
+
+// --- Kindle refusals and folder scans -------------------------------------
+
+#[test]
+fn kindle_files_that_cant_be_read_are_error_rows_with_their_reason() {
+    let (_dir, mut library) = new_library();
+    for (name, reason) in [
+        ("drm.mobi", "This dictionary is DRM-protected and can't be read"),
+        ("kf8-only.mobi", "KF8-only Kindle dictionaries aren't supported yet"),
+        ("ebook.mobi", "Not a dictionary (no headword index)"),
+    ] {
+        let info = add(&mut library, &format!("mobi/{name}"));
+        assert_eq!(info.status, Status::Error(reason.to_owned()), "{name}");
+    }
+}
+
+#[test]
+fn a_combined_kindle_file_indexes_from_its_mobi_6_part() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/combined.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "кот"]);
+    assert_eq!(entries(&library, "кот"), ["<div><b>кот</b> a cat.</div>"]);
+}
+
+#[test]
+fn a_folder_scan_adds_kindle_dictionaries_and_skips_kindle_e_books_beside_them() {
+    let (dir, mut library) = new_library();
+    let folder = dir.path().join("books");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["basic.mobi", "ebook.mobi", "kf8-only.mobi"] {
+        fs::copy(fixture(&format!("mobi/{name}")), folder.join(name)).unwrap();
+    }
+    fs::copy(fixture("mobi/ebook.mobi"), folder.join("novel.azw")).unwrap();
+    copy_fixture_folder(dir.path(), "books", "untitled");
+    let scan = add_folder(&mut library, &folder);
+    let statuses: Vec<_> = scan.added.iter().map(|d| (file_name(d), d.status.clone())).collect();
+    assert_eq!(
+        statuses,
+        [
+            ("basic.mobi", Status::Ready),
+            ("kf8-only.mobi", Status::Error("KF8-only Kindle dictionaries aren't supported yet".into())),
+            ("untitled.mdx", Status::Ready),
+        ]
+    );
+}

@@ -572,3 +572,39 @@ fn a_kindle_locator_that_is_no_article_is_an_error() {
         assert!(dict.entry(EntryLocator::from_raw(raw)).is_err(), "{raw}");
     }
 }
+
+#[test]
+fn a_folder_scan_takes_a_kindle_dictionary_and_skips_a_kindle_e_book() {
+    for name in ["basic.mobi", "drm.mobi", "kf8-only.mobi", "combined.mobi"] {
+        assert!(format::is_dictionary_file(&fixture(&format!("mobi/{name}"))), "{name}");
+    }
+    assert!(!format::is_dictionary_file(&fixture("mobi/ebook.mobi")));
+}
+
+#[test]
+fn a_kindle_suffixed_file_that_is_no_kindle_book_is_skipped_by_a_folder_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.prc");
+    std::fs::write(&path, "plain text, not a Palm database").unwrap();
+    assert!(!format::is_dictionary_file(&path));
+}
+
+#[test]
+fn kindle_refusals_say_why() {
+    for (name, reason) in [
+        ("drm.mobi", "This dictionary is DRM-protected and can't be read"),
+        ("kf8-only.mobi", "KF8-only Kindle dictionaries aren't supported yet"),
+        ("ebook.mobi", "Not a dictionary (no headword index)"),
+    ] {
+        let error = format::open(&fixture(&format!("mobi/{name}"))).err().unwrap_or_else(|| panic!("{name} opened"));
+        assert_eq!(error.to_string(), reason, "{name}");
+    }
+}
+
+#[test]
+fn a_combined_kindle_file_is_read_through_its_mobi_6_part() {
+    let dict = open("mobi/combined.mobi");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["apple", "кот"]);
+    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
+}

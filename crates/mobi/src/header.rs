@@ -7,6 +7,9 @@ use crate::{Error, corrupt, u16_at, u32_at};
 /// Text encoding 65001.
 pub(crate) const UTF8: u32 = 65001;
 
+/// The file version of a KF8 header.
+const KF8: u32 = 8;
+
 /// "None" in the MOBI header's record fields.
 const NONE: u32 = u32::MAX;
 
@@ -16,6 +19,11 @@ const EXTH_TITLE: u32 = 503;
 /// What record 0 says about the book.
 pub(crate) struct Header {
     pub compression: Compression,
+    /// The encryption field: 0 for none, else a kind of DRM.
+    pub encryption: u16,
+    /// Whether this is a KF8 header (file version 8), which a KF8-only
+    /// file's record 0 is.
+    pub kf8: bool,
     /// The text records are records 1 to this.
     pub text_records: u16,
     /// The text encoding, a Windows code page number.
@@ -36,6 +44,8 @@ impl Header {
         let field = |at: usize| u32_at(r, at).ok_or_else(|| corrupt(format!("record 0 ends before its field at {at:#x}")));
         let compression = Compression::from_code(u16_at(r, 0).unwrap_or(0));
         let text_records = u16_at(r, 8).unwrap_or(0);
+        let encryption = u16_at(r, 12).unwrap_or(0);
+        let kf8 = field(0x24)? >= KF8;
         let header_length = field(0x14)? as usize;
         let encoding = field(0x1C)?;
         let orth = field(0x28)?;
@@ -60,8 +70,18 @@ impl Header {
                 }
             }
         }
-        Ok(Self { compression, text_records, encoding, orth_index, extra_flags, full_name, title })
+        Ok(Self { compression, encryption, kf8, text_records, encoding, orth_index, extra_flags, full_name, title })
     }
+}
+
+/// Whether record 0 `r` is a MOBI header that declares an orth index, or a
+/// KF8 header (whose orth index field is unknown, so that a KF8-only file
+/// is taken, to be refused for what it is).
+pub(crate) fn declares_dictionary(r: &[u8]) -> bool {
+    if r.get(16..20) != Some(b"MOBI") {
+        return false;
+    }
+    u32_at(r, 0x24).is_some_and(|version| version >= KF8) || u32_at(r, 0x28).is_some_and(|orth| orth != NONE)
 }
 
 /// The EXTH records at `at` in record 0, as (type, data).

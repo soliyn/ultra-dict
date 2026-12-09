@@ -188,7 +188,7 @@ impl Book {
 const EXTRA_FLAGS: u16 = 0x3;
 
 /// An EXTH block of `(type, data)` records.
-fn exth(records: &[(u32, &[u8])]) -> Vec<u8> {
+pub(crate) fn exth(records: &[(u32, &[u8])]) -> Vec<u8> {
     let mut body = Vec::new();
     for (kind, data) in records {
         put_u32(&mut body, *kind);
@@ -379,7 +379,7 @@ fn varint(mut value: u32) -> Vec<u8> {
 }
 
 /// A Palm database of `records`.
-fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
     let mut out = vec![0u8; 78];
     out[..name.len()].copy_from_slice(name.as_bytes());
     out[60..68].copy_from_slice(b"BOOKMOBI");

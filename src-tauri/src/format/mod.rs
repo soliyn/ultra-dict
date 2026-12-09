@@ -328,6 +328,9 @@ pub enum FormatError {
     Unsupported(String),
     /// The file is damaged or not what its extension claims.
     Corrupt(String),
+    /// The file can't be read, for a reason the format words for the user
+    /// as a whole sentence, shown as it is (a DRM-protected Kindle book).
+    Refused(&'static str),
     /// A locator does not name an entry in this file.
     NoSuchEntry(EntryLocator),
 }
@@ -339,6 +342,7 @@ impl fmt::Display for FormatError {
             Self::NeedsRegistrationKey => f.write_str("unsupported: needs registration key"),
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Corrupt(what) => write!(f, "damaged dictionary file: {what}"),
+            Self::Refused(why) => f.write_str(why),
             Self::NoSuchEntry(locator) => write!(f, "no entry at position {}", locator.0),
         }
     }
