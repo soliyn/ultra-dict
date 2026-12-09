@@ -22,3 +22,5 @@ encoding_rs = "0.8"
 flate2 = "1"
 # The resource archives of the DSL fixtures, written uncompressed.
 zip = { version = "9.9.0", default-features = false }
+# Reads the Kindle fixtures back, to check them.
+mobi = { path = "../../crates/mobi" }

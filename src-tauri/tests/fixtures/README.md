@@ -4,7 +4,7 @@ Tiny MDict and DSL dictionaries, and a Lingvo sound archive, for the automated R
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures` and the sound archive in `crates/lsa/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` and the Kindle dictionaries in `crates/mobi/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -153,6 +153,25 @@ A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the 
 | `last word.wav` | 15,500 | 3,000 | 2,000 Hz | a space in the name; it ends on the stream's last sample |
 
 The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that each sound decodes (with the `lsa` crate) to its length and pitch, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so its stream differs between platforms (Windows and Linux builds do). `--check` therefore requires the index to match a fresh build byte for byte, and accepts any stream that decodes to the sounds above. The encoder is used only here; the app decodes with Symphonia.
+
+### `mobi/` — `basic.mobi` + `plain-keys.mobi`
+
+Kindle (MOBI 6) dictionaries (see `docs/research/mobi-format.md`), written byte by byte by `tools/make-fixtures/src/kindle.rs` (`kindling-mobi` builds whole books through kindlegen's choices and can't give this control of the bytes). Both are PalmDOC-compressed UTF-8 text in 4096-byte records, each record ending with trailing entries for extra-data flags `0x3`: the multibyte bytes (a copy of the continuation bytes the next record starts with, then their count) and one 3-byte entry. The orthographic index has tags 1 (start) and 2 (length) only.
+
+`basic.mobi` (EXTH 503 title "Basic Kindle Test Dictionary", full name "Basic Kindle (full name)") has ORDT2 keys (code 65002, one byte per key unit):
+
+| Headword | What it covers |
+|---|---|
+| `apple` | a plain article, with Cyrillic in it |
+| `bank` ×2 | homographs: two orth entries, `<sup>1</sup>` then `<sup>2</sup>` in index (and text) order |
+| `кот` | a Cyrillic key through ORDT2; it comes before `long` in the text but after it in the index |
+| `long` | 2,100 × `ж`: its article runs from the first text record into the second, and the boundary splits a `ж` |
+
+The text starts with front matter (`<mbp:pagebreak/>` included), padded so that the boundary falls inside a character.
+
+`plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
+
+`make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
 
 ### Not covered
 

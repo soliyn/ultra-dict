@@ -234,6 +234,7 @@ dependencies = [
  "flate2",
  "lsa",
  "mdictlib",
+ "mobi",
  "ogg",
  "speex",
  "vorbis_rs",
@@ -267,6 +268,10 @@ dependencies = [
  "adler2",
  "simd-adler32",
 ]
+
+[[package]]
+name = "mobi"
+version = "0.1.0"
 
 [[package]]
 name = "multiversion_no_op"

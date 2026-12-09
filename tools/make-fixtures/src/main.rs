@@ -8,10 +8,12 @@
 //! cargo run -- <OUT_DIR>    # write somewhere else (laid out like the repo root)
 //! ```
 //!
-//! It writes three folders: the dictionaries in `src-tauri/tests/fixtures`,
+//! It writes four folders: the dictionaries in `src-tauri/tests/fixtures`,
 //! the Speex streams the `speex` crate's tests decode, in
-//! `crates/speex/tests/fixtures`, and the Lingvo sound archive the `lsa`
-//! crate's tests read, in `crates/lsa/tests/fixtures`.
+//! `crates/speex/tests/fixtures`, the Lingvo sound archive the `lsa`
+//! crate's tests read, in `crates/lsa/tests/fixtures`, and the Kindle
+//! dictionaries the `mobi` crate's tests read (see `kindle.rs`), in
+//! `crates/mobi/tests/fixtures`.
 //!
 //! Output is byte-for-byte deterministic: no timestamps, fixed insertion
 //! order, and no floating point except inside the Speex and Vorbis encoders
@@ -29,6 +31,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod kindle;
+
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
 /// Relative path (with `/` separators) → file bytes.
@@ -38,6 +42,7 @@ type Files = BTreeMap<&'static str, Vec<u8>>;
 const DICTIONARY_FIXTURES: &str = "src-tauri/tests/fixtures";
 const SPEEX_FIXTURES: &str = "crates/speex/tests/fixtures";
 const LSA_FIXTURES: &str = "crates/lsa/tests/fixtures";
+const MOBI_FIXTURES: &str = "crates/mobi/tests/fixtures";
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -104,6 +109,8 @@ fn main() -> ExitCode {
     verify_lsa(&out_dir.join(DICTIONARY_FIXTURES).join("lsa"), "tones.lsa", LSA_SOUNDS);
     verify_lsa(&out_dir.join(LSA_FIXTURES), "tones.lsa", LSA_SOUNDS);
     verify_lsa(&out_dir.join(LSA_FIXTURES), "stereo.lsa", LSA_STEREO_SOUNDS);
+    kindle::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
+    kindle::verify(&out_dir.join(MOBI_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -119,6 +126,7 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (DICTIONARY_FIXTURES, build_dictionaries()),
         (SPEEX_FIXTURES, build_speex_streams()),
         (LSA_FIXTURES, build_lsa_streams()),
+        (MOBI_FIXTURES, kindle::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -139,6 +147,7 @@ fn build_dictionaries() -> Files {
     build_scripts(&mut files);
     build_speex_dictionary(&mut files);
     build_lsa_archive(&mut files);
+    files.extend(kindle::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);
