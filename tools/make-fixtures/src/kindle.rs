@@ -118,7 +118,7 @@ pub enum Target {
 /// (`24/7` to `twenty-four-seven`, `A` to `a`, `home` to the second of the
 /// homographs `house`), one to its own key (`3-D`) and one to an entry
 /// number past the index's end (`nowhere`).
-pub fn redirects() -> (Book, Vec<Redirect>) {
+pub fn redirects() -> (Book, Extra) {
     let book = Book {
         pdb_name: "redirects_test",
         full_name: "Redirects Test",
@@ -141,7 +141,72 @@ pub fn redirects() -> (Book, Vec<Redirect>) {
         Redirect { key: "home", target: Target::Entry("house", 1) },
         Redirect { key: "nowhere", target: Target::Number(999) },
     ];
-    (book, redirects)
+    (book, Extra { redirects, ..Extra::default() })
+}
+
+/// What a fixture holds beyond its articles: more EXTH records in record 0
+/// (after the title's), the dictionary's input and output locale codes, and
+/// index redirects.
+pub struct Extra {
+    pub exth: Vec<(u32, Vec<u8>)>,
+    pub languages: (u32, u32),
+    pub redirects: Vec<Redirect>,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        // English to Russian.
+        Self { exth: Vec::new(), languages: (0x09, 0x19), redirects: Vec::new() }
+    }
+}
+
+/// `metadata.mobi`: one article, and every EXTH record the Dictionaries
+/// page shows (two authors, a publisher, a description, the creator tool
+/// and the languages), plus a cover offset (EXTH 201) that must not become
+/// the icon.
+pub fn metadata() -> (Book, Extra) {
+    let text = |s: &str| s.as_bytes().to_vec();
+    let number = |n: u32| n.to_be_bytes().to_vec();
+    let book = Book {
+        pdb_name: "metadata_test",
+        full_name: "Metadata Test (full name)",
+        title: Some("Metadata Test"),
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    let exth = vec![
+        (100, text("Jane Doe")),
+        (100, text("John Roe")),
+        (101, text("Test Press")),
+        (103, text("A <b>test</b> dictionary.")),
+        (201, number(0)),
+        (204, number(200)),
+        (205, number(2)),
+        (206, number(9)),
+        (207, number(0)),
+        (535, text("0730-890adc2")),
+        (524, text("en")),
+        (531, text("en-gb")),
+        (532, text("ru")),
+    ];
+    (book, Extra { exth, languages: (0x09, 0x19), ..Extra::default() })
+}
+
+/// `untitled.mobi`: no EXTH, an empty full name and no locale codes, so
+/// its title is its file name and it declares no languages.
+pub fn untitled() -> (Book, Extra) {
+    let book = Book {
+        pdb_name: "untitled",
+        full_name: "",
+        title: None,
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    (book, Extra { languages: (0, 0), ..Extra::default() })
 }
 
 fn article(headword: &'static str, html: &str) -> Article {
@@ -166,7 +231,7 @@ impl Book {
 
     /// The `.mobi` file.
     pub fn write(&self) -> Vec<u8> {
-        self.write_with(&[])
+        self.write_with(&Extra::default())
     }
 
     /// The orth index's entries: the articles' and `redirects`, by key
@@ -199,23 +264,24 @@ impl Book {
             .collect()
     }
 
-    /// The `.mobi` file, its orth index holding `redirects` too.
-    pub fn write_with(&self, redirects: &[Redirect]) -> Vec<u8> {
+    /// The `.mobi` file, with `extra` in record 0 and its redirects in the
+    /// orth index.
+    pub fn write_with(&self, extra: &Extra) -> Vec<u8> {
         let (text, _) = self.text_and_index();
         let text_records = text_records(&text);
-        let orth = orth_index(self.keys, &self.orth_rows(redirects));
+        let orth = orth_index(self.keys, &self.orth_rows(&extra.redirects));
 
         // Records: 0, the text, the orth index (meta, data).
         let first_orth = 1 + text_records.len();
         let first_non_book = first_orth;
-        let record0 = self.record0(&text, text_records.len(), first_orth, first_non_book);
+        let record0 = self.record0(&text, text_records.len(), first_orth, first_non_book, extra);
         let mut records = vec![record0];
         records.extend(text_records);
         records.extend(orth);
         pdb(self.pdb_name, &records)
     }
 
-    fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize) -> Vec<u8> {
+    fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize, extra: &Extra) -> Vec<u8> {
         const HEADER_LENGTH: u32 = 0xE8;
         let mut r = Vec::new();
         // PalmDOC header.
@@ -241,14 +307,16 @@ impl Book {
         }
         set(0x50, first_non_book as u32);
         set(0x5C, 0x09); // English
-        set(0x60, 0x09);
-        set(0x64, 0x19); // English to Russian
+        set(0x60, extra.languages.0);
+        set(0x64, extra.languages.1);
         set(0x68, 6); // minimum reader version
         set(0x6C, u32::MAX); // no images
-        set(0x80, if self.title.is_some() { 0x40 } else { 0 });
+        let mut exth_records: Vec<(u32, &[u8])> = self.title.map(|title| (503, title.as_bytes())).into_iter().collect();
+        exth_records.extend(extra.exth.iter().map(|(kind, data)| (*kind, data.as_slice())));
+        set(0x80, if exth_records.is_empty() { 0 } else { 0x40 });
         // 0xF2: the extra-data flags (a u16), in the high half of the u32 at 0xF0.
         set(0xF0, u32::from(EXTRA_FLAGS));
-        let exth = self.title.map(|title| exth(&[(503, title.as_bytes())])).unwrap_or_default();
+        let exth = if exth_records.is_empty() { Vec::new() } else { exth(&exth_records) };
         let name_offset = 16 + mobi.len() + exth.len();
         mobi[0x54 - 0x10..0x58 - 0x10].copy_from_slice(&(name_offset as u32).to_be_bytes());
         mobi[0x58 - 0x10..0x5C - 0x10].copy_from_slice(&(self.full_name.len() as u32).to_be_bytes());
@@ -509,25 +577,24 @@ fn put_u32(out: &mut Vec<u8>, value: u32) {
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
 pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([
-        ("basic.mobi", basic().write()),
-        ("plain-keys.mobi", plain_keys().write()),
-        ("redirects.mobi", write_redirects()),
-    ])
+    let mut files = BTreeMap::from([("basic.mobi", basic().write()), ("plain-keys.mobi", plain_keys().write())]);
+    files.insert("metadata.mobi", write(metadata()));
+    files.insert("untitled.mobi", write(untitled()));
+    files.insert("redirects.mobi", write(redirects()));
+    files
+}
+
+fn write((book, extra): (Book, Extra)) -> Vec<u8> {
+    book.write_with(&extra)
 }
 
 /// The same fixtures in `mobi/`, for the app's tests.
 pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([
-        ("mobi/basic.mobi", basic().write()),
-        ("mobi/plain-keys.mobi", plain_keys().write()),
-        ("mobi/redirects.mobi", write_redirects()),
-    ])
-}
-
-fn write_redirects() -> Vec<u8> {
-    let (book, redirects) = redirects();
-    book.write_with(&redirects)
+    let mut files = BTreeMap::from([("mobi/basic.mobi", basic().write()), ("mobi/plain-keys.mobi", plain_keys().write())]);
+    files.insert("mobi/metadata.mobi", write(metadata()));
+    files.insert("mobi/untitled.mobi", write(untitled()));
+    files.insert("mobi/redirects.mobi", write(redirects()));
+    files
 }
 
 /// Reads the fixtures in `dir` back through the `mobi` crate and checks
@@ -550,6 +617,7 @@ pub fn verify(dir: &Path) {
             assert_eq!(read.as_bytes(), &text[start..start + length], "{name} {headword}");
         }
     }
+    verify_metadata(dir);
     verify_redirects(dir);
     let (text, _) = basic().text_and_index();
     assert!(text.len() > RECORD_SIZE && text[RECORD_SIZE] & 0xC0 == 0x80, "basic.mobi splits a character");
@@ -560,9 +628,9 @@ pub fn verify(dir: &Path) {
 fn verify_redirects(dir: &Path) {
     let path = dir.join("redirects.mobi");
     let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let (book, redirects) = redirects();
+    let (book, extra) = redirects();
     let (text, _) = book.text_and_index();
-    let rows = book.orth_rows(&redirects);
+    let rows = book.orth_rows(&extra.redirects);
     let map = opened.text_map().unwrap_or_else(|e| panic!("redirects.mobi: {e}"));
     assert_eq!(opened.orth_entries().len(), rows.len(), "redirects.mobi");
     for (entry, &(key, value)) in opened.orth_entries().iter().zip(&rows) {
@@ -581,4 +649,21 @@ fn verify_redirects(dir: &Path) {
             }
         }
     }
+}
+
+/// Checks that `metadata.mobi` and `untitled.mobi` read back with the
+/// metadata they were written with.
+fn verify_metadata(dir: &Path) {
+    let open = |name: &str| {
+        let path = dir.join(name);
+        mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let book = open("metadata.mobi");
+    assert_eq!(book.title(), Some("Metadata Test"), "metadata.mobi");
+    assert_eq!(book.authors(), ["Jane Doe", "John Roe"], "metadata.mobi");
+    assert_eq!(book.publishers(), ["Test Press"], "metadata.mobi");
+    assert_eq!(book.input_language().as_deref(), Some("en-gb"), "metadata.mobi");
+    let untitled = open("untitled.mobi");
+    assert_eq!((untitled.title(), untitled.full_name()), (None, ""), "untitled.mobi");
+    assert_eq!(untitled.input_language(), None, "untitled.mobi");
 }

@@ -1,6 +1,7 @@
 //! Record 0: the PalmDOC header, the MOBI header, the EXTH block and the
 //! full name.
 
+use crate::info::Info;
 use crate::text::Compression;
 use crate::{Error, corrupt, u16_at, u32_at};
 
@@ -26,6 +27,8 @@ pub(crate) struct Header {
     pub extra_flags: u16,
     pub full_name: String,
     pub title: Option<String>,
+    /// What else the book declares about itself.
+    pub info: Info,
 }
 
 impl Header {
@@ -53,14 +56,14 @@ impl Header {
             .map(decode)
             .ok_or_else(|| corrupt("the full name lies outside record 0"))?;
         let mut title = None;
-        if field(0x80)? & 0x40 != 0 {
-            for (kind, data) in exth(r, 0x10 + header_length)? {
-                if kind == EXTH_TITLE {
-                    title = Some(decode(data));
-                }
+        let records = if field(0x80)? & 0x40 != 0 { exth(r, 0x10 + header_length)? } else { Vec::new() };
+        for &(kind, data) in &records {
+            if kind == EXTH_TITLE {
+                title = Some(decode(data));
             }
         }
-        Ok(Self { compression, text_records, encoding, orth_index, extra_flags, full_name, title })
+        let info = Info::read(&records, (field(0x60)?, field(0x64)?), &decode);
+        Ok(Self { compression, text_records, encoding, orth_index, extra_flags, full_name, title, info })
     }
 }
 

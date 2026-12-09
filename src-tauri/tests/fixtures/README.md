@@ -171,6 +171,8 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
 
+`metadata.mobi` and `untitled.mobi` (plain UTF-8 keys, one article, `apple`) are for the title and the dictionary's details. `metadata.mobi` has EXTH 503 "Metadata Test" (full name "Metadata Test (full name)"), two authors (EXTH 100 "Jane Doe", "John Roe"), a publisher (101 "Test Press"), a description (103 "A `<b>test</b>` dictionary."), a cover offset (201, which must not become the icon), the creator tool (204 = 200, kindlegen for Windows; 205–207 = 2.9.0; 535 build tag "0730-890adc2"), and the languages 524 "en", 531 "en-gb" and 532 "ru", which win over the header's locale codes. `untitled.mobi` has no EXTH, an empty full name and locale codes 0 (none), so its title is its file name and it declares nothing else; `make-fixtures` checks both read back with their metadata. The other fixtures' locale codes are English (`0x09`) to Russian (`0x19`).
+
 `make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
 
 #### `mobi/redirects.mobi`

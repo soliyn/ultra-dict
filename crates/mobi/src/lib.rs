@@ -14,6 +14,7 @@
 
 mod header;
 mod index;
+mod info;
 mod pdb;
 mod text;
 
@@ -98,6 +99,39 @@ impl Book {
     /// The full name record 0 gives the book.
     pub fn full_name(&self) -> &str {
         &self.header.full_name
+    }
+
+    /// The authors EXTH 100 names, in order.
+    pub fn authors(&self) -> Vec<&str> {
+        self.header.info.authors.iter().map(String::as_str).collect()
+    }
+
+    /// The publishers EXTH 101 names, in order.
+    pub fn publishers(&self) -> Vec<&str> {
+        self.header.info.publishers.iter().map(String::as_str).collect()
+    }
+
+    /// The description (EXTH 103), as written (it may hold HTML).
+    pub fn description(&self) -> Option<&str> {
+        self.header.info.description.as_deref()
+    }
+
+    /// The tool that built the book (EXTH 204 to 207 and 535), e.g.
+    /// "kindlegen (Windows) 2.9.0, build 0730-890adc2".
+    pub fn creator(&self) -> Option<String> {
+        self.header.info.creator.clone()
+    }
+
+    /// The dictionary's input language: EXTH 531 as written (`en-gb`),
+    /// else record 0's locale code as a language code (`en`).
+    pub fn input_language(&self) -> Option<String> {
+        self.header.info.input_language.clone()
+    }
+
+    /// The dictionary's output language, as [`Book::input_language`]
+    /// (EXTH 532, else record 0's locale code).
+    pub fn output_language(&self) -> Option<String> {
+        self.header.info.output_language.clone()
     }
 
     /// Decompresses the whole text once to learn each text record's size,
