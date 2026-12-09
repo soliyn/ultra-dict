@@ -6,11 +6,17 @@
 //!
 //! Each orthographic index entry with an article is a headword; homographs
 //! are several. Since text records may decompress to varying sizes, a
-//! headword's locator packs the article's text record (16 bits), its offset
-//! in that record (16 bits) and its length (32 bits), computed while
-//! enumerating the headwords, which decompresses the whole text once.
-//! Opening reads only the headers and the index. An article is cleaned up
-//! (`markup.rs`) and put after the adapter's stylesheet.
+//! headword's locator packs the article's text record (16 bits) and its
+//! offset in that record (16 bits), computed while enumerating the
+//! headwords, which decompresses the whole text once, and its orth entry's
+//! number (32 bits), which gives the article's length and tells which entry
+//! is shown. Opening reads only the headers and the index. An article is
+//! cleaned up (`markup.rs`) and put after the adapter's stylesheet.
+//!
+//! A `filepos` link becomes an `entry://` link to the headword whose article
+//! holds the position, found through the orth index; one into front or back
+//! matter, or to the word shown (its own entry or a homograph, which would
+//! only open it again), becomes plain text.
 //!
 //! The book's images are its resources, at `img/<recindex>.<ext>` with the
 //! extension of the kind their bytes show; the cleanup points each
@@ -70,7 +76,10 @@ impl Format for Mobi {
             description: book.description().map(str::to_owned),
             details: details(&book),
         };
-        Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
+        let mut by_start: Vec<(mobi::Article, usize)> =
+            book.orth_entries().iter().enumerate().filter_map(|(i, e)| Some((e.article?, i))).collect();
+        by_start.sort_by_key(|(article, _)| article.start);
+        Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned(), by_start }))
     }
 }
 
@@ -78,6 +87,9 @@ struct MobiDictionary {
     book: mobi::Book,
     metadata: Metadata,
     path: PathBuf,
+    /// The orth entries with an article, each with its number, by the
+    /// article's start in the text.
+    by_start: Vec<(mobi::Article, usize)>,
 }
 
 impl Dictionary for MobiDictionary {
@@ -100,8 +112,8 @@ impl Dictionary for MobiDictionary {
         };
         Box::new(self.targets().map(move |(text, target)| {
             let locator = match target {
-                Target::Article(article) => match map.locate(article) {
-                    Some(at) => pack(at),
+                Target::Article(article, n) => match map.locate(article) {
+                    Some(at) => pack(at.record, at.offset, n),
                     None => return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text"))),
                 },
                 Target::Redirect(to) => redirect_to(to),
@@ -111,19 +123,23 @@ impl Dictionary for MobiDictionary {
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
-        let at = unpack(locator);
-        if (at.record, at.offset) == REDIRECT_AT {
-            let target = self
-                .book
-                .orth_entries()
-                .get(at.length as usize)
-                .ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
+        let (record, offset, n) = unpack(locator);
+        let entry = self.book.orth_entries().get(n);
+        if (record, offset) == REDIRECT_AT {
+            let target =
+                entry.ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
             return Ok(format!("{REDIRECT}{}", target.key));
         }
-        let html = self.book.read(at).map_err(convert_error)?;
+        let (entry, article) = entry
+            .and_then(|e| Some((e, e.article?)))
+            .ok_or_else(|| FormatError::Corrupt("no such article in the headword index".to_owned()))?;
+        let html = self.book.read(mobi::Locator { record, offset, length: article.length }).map_err(convert_error)?;
         let mut extensions = HashMap::new();
         let mut image = |n| *extensions.entry(n).or_insert_with(|| self.image(n).map(|i| i.kind.extension()));
-        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html, &mut image)))
+        // A link to the word shown, this entry or a homograph, would only
+        // open it again.
+        let link = |position: u64| Some(self.entry_at(position)?.key.clone()).filter(|key| *key != entry.key);
+        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html, &mut image, &link)))
     }
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
@@ -153,7 +169,7 @@ impl MobiDictionary {
         let mut seen: HashSet<(String, String)> = HashSet::new();
         self.book.orth_entries().iter().enumerate().flat_map(move |(i, entry)| {
             let own = match entry.article {
-                Some(article) => Some(Target::Article(article)),
+                Some(article) => Some(Target::Article(article, i)),
                 None => self.index_redirect(entry).map(Target::Redirect),
             };
             let forms: Vec<(String, Target)> = self
@@ -173,6 +189,14 @@ impl MobiDictionary {
         self.book.image(recindex).ok().flatten()
     }
 
+    /// The orth entry whose article holds text position `position`, if
+    /// any: the last to start at or before it, if it reaches it.
+    fn entry_at(&self, position: u64) -> Option<&mobi::OrthEntry> {
+        let i = self.by_start.partition_point(|(a, _)| u64::from(a.start) <= position).checked_sub(1)?;
+        let (article, n) = self.by_start[i];
+        (position < u64::from(article.start) + u64::from(article.length)).then(|| &self.book.orth_entries()[n])
+    }
+
     /// The orth entry number an article-less `entry` redirects to (tag 22),
     /// unless it points outside the index or to an entry of its own key,
     /// which adds nothing.
@@ -185,7 +209,8 @@ impl MobiDictionary {
 
 /// What a headword leads to.
 enum Target {
-    Article(mobi::Article),
+    /// The article of the orth entry at this position.
+    Article(mobi::Article, usize),
     /// A redirect to the key of the orth entry at this position: an index
     /// redirect's target, or the headword an inflected form inflects.
     Redirect(usize),
@@ -203,11 +228,11 @@ const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
 const REDIRECT: &str = "\0redirect:";
 
 /// The locator of a headword redirecting to orth entry `to`: record
-/// and offset [`REDIRECT_AT`], the entry number in the length's place.
-/// Index redirects and inflected forms both use it.
+/// and offset [`REDIRECT_AT`], and the target's entry number. Index
+/// redirects and inflected forms both use it.
 fn redirect_to(to: usize) -> EntryLocator {
     let (record, offset) = REDIRECT_AT;
-    pack(mobi::Locator { record, offset, length: to as u32 })
+    pack(record, offset, to)
 }
 
 /// What the book declares about itself, omitting what it doesn't.
@@ -227,14 +252,19 @@ fn details(book: &mobi::Book) -> FileDetails {
     }
 }
 
-/// `at` as a locator: record, offset and length in 16, 16 and 32 bits.
-fn pack(at: mobi::Locator) -> EntryLocator {
-    EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
+/// A locator: a text record, an offset in it and an orth entry number, in
+/// 16, 16 and 32 bits. The entry gives the article's length, and which
+/// entry is shown (for its links).
+fn pack(record: u16, offset: u16, entry: usize) -> EntryLocator {
+    // An index of more than 2^32 entries can't fit in a PDB's records.
+    let entry = entry as u32;
+    EntryLocator::from_raw((u64::from(record) << 48) | (u64::from(offset) << 32) | u64::from(entry))
 }
 
-fn unpack(locator: EntryLocator) -> mobi::Locator {
+/// What [`pack`] packed.
+fn unpack(locator: EntryLocator) -> (u16, u16, usize) {
     let raw = locator.to_raw();
-    mobi::Locator { record: (raw >> 48) as u16, offset: (raw >> 32) as u16, length: raw as u32 }
+    ((raw >> 48) as u16, (raw >> 32) as u16, raw as u32 as usize)
 }
 
 fn convert_error(error: mobi::Error) -> FormatError {

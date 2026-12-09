@@ -13,7 +13,9 @@
 //! Rewriting `<img recindex>` and `<a filepos>` plugs in here: an arm of
 //! [`rewrite`] for the element, with whatever it needs passed to [`clean`].
 //! Images need the file extension of the record an index names
-//! ([`ImageExtension`]).
+//! ([`ImageExtension`]). A `filepos` link becomes an `entry://` link to the
+//! headword [`clean`]'s caller names for its position, or plain text if it
+//! names none.
 
 /// Elements unwrapped: the tag goes, the content stays. Every `mbp:` element
 /// too (`<mbp:pagebreak/>` is empty, so it simply goes).
@@ -90,7 +92,8 @@ impl Tag<'_> {
         self.attributes.iter().find(|a| a.name == name)?.value.as_deref()
     }
 
-    /// Sets attribute `name` to `value`, replacing any it had.
+    /// Sets attribute `name` to `value`, replacing any it had, after the
+    /// others.
     fn set(&mut self, name: &str, value: String) {
         self.take(name);
         self.attributes.push(Attribute { name: name.to_owned(), value: Some(value) });
@@ -148,8 +151,9 @@ impl Tag<'_> {
 }
 
 /// `html` cleaned up for display, its images pointed at their records'
-/// resources through `image`.
-pub(super) fn clean(html: &str, image: &mut ImageExtension) -> String {
+/// resources through `image`. `link` names the headword a `filepos` link
+/// to a text position opens, or `None` if the link leads nowhere useful.
+pub(super) fn clean(html: &str, image: &mut ImageExtension, link: &dyn Fn(u64) -> Option<String>) -> String {
     let mut out = String::with_capacity(html.len());
     // The open elements: name, and whether the start tag was written.
     let mut open: Vec<(String, bool)> = Vec::new();
@@ -177,7 +181,7 @@ pub(super) fn clean(html: &str, image: &mut ImageExtension) -> String {
                 }
             }
             Token::Start(mut tag) => {
-                let action = rewrite(&mut tag, image);
+                let action = rewrite(&mut tag, image, link);
                 let has_content = !tag.self_closing && !VOID.contains(&tag.name.as_str());
                 match action {
                     Action::Drop if has_content => match skip_element(&tag.name, rest) {
@@ -225,12 +229,19 @@ fn fate(name: &str) -> Action {
 }
 
 /// Decides a start tag's fate and rewrites its attributes.
-fn rewrite(tag: &mut Tag, image: &mut ImageExtension) -> Action {
+fn rewrite(tag: &mut Tag, image: &mut ImageExtension, link: &dyn Fn(u64) -> Option<String>) -> Action {
     let action = fate(&tag.name);
     if action != Action::Keep {
         return action;
     }
     tag.retain(|a| !a.name.starts_with("on") && !a.value.as_deref().is_some_and(is_script_url));
+    if tag.name == "a" && tag.attributes.iter().any(|a| a.name == "filepos") {
+        // A link leading nowhere useful becomes plain text.
+        let headword = tag.get("filepos").and_then(|v| v.trim().parse().ok()).and_then(link);
+        tag.take("filepos");
+        let Some(headword) = headword else { return Action::Unwrap };
+        tag.set("href", format!("entry://{}", url_encoded(&headword)));
+    }
     if BLOCKS.contains(&tag.name.as_str()) {
         let declarations = spacing(tag);
         tag.prepend_style(&declarations);
@@ -309,6 +320,18 @@ fn length(value: &str) -> Option<(bool, String)> {
         _ => return None,
     };
     Some((negative, format!("{number}{unit}")))
+}
+
+/// `text` for a URL, percent-encoding all but unreserved characters.
+fn url_encoded(text: &str) -> String {
+    let mut url = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => url.push(byte as char),
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
 }
 
 /// Whether an attribute value is a `javascript:` URL, as a browser would read

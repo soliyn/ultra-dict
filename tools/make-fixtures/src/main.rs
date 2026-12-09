@@ -34,6 +34,7 @@ use std::process::ExitCode;
 mod kindle;
 mod kindle_huff;
 mod kindle_images;
+mod kindle_links;
 mod kindle_refusals;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
@@ -117,6 +118,7 @@ fn main() -> ExitCode {
     kindle::verify_markup(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_huff::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"), false);
     kindle_huff::verify(&out_dir.join(MOBI_FIXTURES), true);
+    kindle_links::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(MOBI_FIXTURES));
     kindle_images::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
@@ -163,6 +165,7 @@ fn build_dictionaries() -> Files {
     files.extend(kindle::dictionary_files());
     files.extend(kindle::app_only_files());
     files.extend(kindle_huff::dictionary_files());
+    files.extend(kindle_links::app_only_files());
     files.extend(kindle_refusals::dictionary_files());
     files.extend(kindle_images::dictionary_files());
     build_dsl_basic(&mut files);
