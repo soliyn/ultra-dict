@@ -215,6 +215,27 @@ Plain UTF-8 keys, full name "Redirects Test", no EXTH. Its orthographic index ad
 
 `make-fixtures` reads it back and checks every key, article and redirect number.
 
+#### `mobi/images.mobi`
+
+Plain UTF-8 keys, full name "Images Test", no EXTH, written by `tools/make-fixtures/src/kindle_images.rs`: a book of `kindle.rs` with six records appended after its orth index and record 0's first image record (0x6C) pointing at the first of them (`docs/research/mobi-format.md` section 7). By `recindex`:
+
+| # | Record |
+|---|---|
+| 1, 2, 3 | 1×1 GIFs, red, green and blue: one glyph in three resolutions |
+| 4 | a `RESC` record, not an image (Collins has one among its JPEGs) |
+| 5 | a JPEG's markers around a JFIF header, enough to sniff, not a picture |
+| 6 | a 2×2 PNG |
+
+| Headword | Its `<img>` |
+|---|---|
+| `glyph` | `lorecindex` 1, `recindex` 2, `hirecindex` 3, and an `align` |
+| `picture` | `recindex=00005`, unquoted |
+| `chart` | `lorecindex` 6 alone, and an `alt` |
+| `fallback` | `recindex` 1 and `hirecindex` 4, which is no image |
+| `missing` | `hirecindex` 99, past the file, and a `src` of its own |
+
+`make-fixtures` reads every article back as written and every record by its `recindex`. The `mobi` crate's tests read the same file.
+
 ### `mobi/` — `drm.mobi`, `kf8-only.mobi`, `combined.mobi`, `ebook.mobi`
 
 What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md` section 9), written by `tools/make-fixtures/src/kindle_refusals.rs` from the books above:

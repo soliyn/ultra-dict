@@ -37,6 +37,8 @@ pub(crate) struct Header {
     pub orth_index: Option<usize>,
     /// The first record of the inflection index, if the book has one.
     pub infl_index: Option<usize>,
+    /// The first image record, from which `recindex` counts, if any.
+    pub first_image: Option<usize>,
     /// Which trailing entries end each text record.
     pub extra_flags: u16,
     pub full_name: String,
@@ -63,6 +65,8 @@ impl Header {
         let orth_index = (orth != NONE).then_some(orth as usize);
         let infl = field(0x2C)?;
         let infl_index = (infl != NONE).then_some(infl as usize);
+        let first_image = field(0x6C)?;
+        let first_image = (first_image != NONE).then_some(first_image as usize);
         let extra_flags = if header_length >= 0xE4 {
             u16_at(r, 0xF2).ok_or_else(|| corrupt("record 0 ends before its extra-data flags"))?
         } else {
@@ -98,6 +102,7 @@ impl Header {
             encoding,
             orth_index,
             infl_index,
+            first_image,
             extra_flags,
             full_name,
             title,

@@ -132,3 +132,29 @@ fn a_sound_its_dictionary_lacks_is_served_from_an_archive_as_wav() {
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     assert!(missing.body().is_empty());
 }
+
+#[test]
+fn a_kindle_image_is_served_by_its_recindex_with_its_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let kindle = library.add_file(&fixture("mobi/images.mobi")).unwrap().id.to_raw();
+    let mut indexer = library.indexer().unwrap();
+    while indexer.index_next(|_, _| ControlFlow::Continue(())).unwrap().is_some() {}
+
+    for (path, content_type, magic) in [
+        ("img/3.gif", "image/gif", &b"GIF89a"[..]),
+        ("img/5.jpg", "image/jpeg", &[0xff, 0xd8, 0xff][..]),
+        ("img/6.png", "image/png", &b"\x89PNG"[..]),
+    ] {
+        let response = respond(&library, &format!("/{kindle}/{path}"));
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(header_of(&response, header::CONTENT_TYPE), Some(content_type), "{path}");
+        assert!(response.body().starts_with(magic), "{path}");
+    }
+
+    for path in ["img/0.gif", "img/4.gif", "img/7.gif", "img/99.gif", "img/3.png"] {
+        let response = respond(&library, &format!("/{kindle}/{path}"));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(response.body().is_empty(), "{path}");
+    }
+}

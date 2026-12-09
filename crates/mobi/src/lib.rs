@@ -16,6 +16,7 @@
 mod encoding;
 mod header;
 mod huff;
+mod image;
 mod index;
 mod infl;
 mod info;
@@ -26,6 +27,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use header::Header;
+pub use image::{Image, ImageKind};
 use pdb::Pdb;
 
 /// One entry of the orthographic index: a headword and its article.
@@ -235,6 +237,23 @@ impl Book {
             record += 1;
         }
         Ok(encoding::decode(self.header.encoding, &bytes[usize::from(at.offset)..wanted]))
+    }
+
+    /// The image `recindex` names: record `n` counting from 1 at the first
+    /// image record. `None` if the book has no such record or it holds no
+    /// image (a `RESC` or `FLIS` record among them, say).
+    pub fn image(&self, recindex: u32) -> Result<Option<Image>, Error> {
+        let record = self
+            .header
+            .first_image
+            .zip(usize::try_from(recindex).ok())
+            .filter(|&(_, n)| n > 0)
+            .and_then(|(first, n)| first.checked_add(n - 1));
+        let Some(record) = record.filter(|&r| r > 0 && r < self.pdb.len()) else {
+            return Ok(None);
+        };
+        let bytes = self.pdb.reader(&self.path)?.read(record)?;
+        Ok(ImageKind::sniff(&bytes).map(|kind| Image { kind, bytes }))
     }
 
     /// Text record `n`, its trailing entries stripped, decompressed.

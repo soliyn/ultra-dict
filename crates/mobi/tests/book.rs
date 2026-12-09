@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mobi::{Article, Book, Error};
+use mobi::{Article, Book, Error, ImageKind};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
@@ -292,4 +292,54 @@ fn an_unknown_locale_code_is_given_as_a_number() {
     });
     let book = Book::open(&book.path).unwrap();
     assert_eq!(book.input_language().as_deref(), Some("locale 0x7f"));
+}
+
+/// The kind of image `book` has at `recindex` n, if any.
+fn image_kind(book: &Book, n: u32) -> Option<ImageKind> {
+    book.image(n).unwrap_or_else(|e| panic!("image {n}: {e}")).map(|i| i.kind)
+}
+
+#[test]
+fn images_are_the_records_from_the_first_image_record_by_recindex() {
+    let book = open("images.mobi");
+    let kinds: Vec<Option<ImageKind>> = (1..=6).map(|n| image_kind(&book, n)).collect();
+    assert_eq!(
+        kinds,
+        [
+            Some(ImageKind::Gif),
+            Some(ImageKind::Gif),
+            Some(ImageKind::Gif),
+            None, // a RESC record
+            Some(ImageKind::Jpeg),
+            Some(ImageKind::Png),
+        ]
+    );
+    let gif = book.image(3).unwrap().unwrap();
+    assert!(gif.bytes.starts_with(b"GIF89a") && gif.bytes.ends_with(b";"));
+    assert_ne!(book.image(1).unwrap().unwrap().bytes, gif.bytes, "each recindex is its own record");
+    assert!(book.image(5).unwrap().unwrap().bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(book.image(6).unwrap().unwrap().bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn image_kinds_name_their_file_extension() {
+    let extensions: Vec<&str> =
+        [ImageKind::Gif, ImageKind::Jpeg, ImageKind::Png, ImageKind::Bmp].iter().map(|k| k.extension()).collect();
+    assert_eq!(extensions, ["gif", "jpg", "png", "bmp"]);
+}
+
+#[test]
+fn a_recindex_outside_the_records_is_no_image() {
+    let book = open("images.mobi");
+    for n in [0, 7, 99, u32::MAX] {
+        assert_eq!(image_kind(&book, n), None, "recindex {n}");
+    }
+}
+
+#[test]
+fn a_book_without_images_has_none() {
+    let book = open("basic.mobi");
+    for n in [0, 1, 2, 3] {
+        assert_eq!(image_kind(&book, n), None, "recindex {n}");
+    }
 }

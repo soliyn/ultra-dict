@@ -821,3 +821,47 @@ fn a_combined_kindle_file_is_read_through_its_mobi_6_part() {
     assert_eq!(words, ["apple", "кот"]);
     assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
 }
+
+#[test]
+fn a_kindle_image_points_at_its_highest_resolution_record() {
+    let dict = open("mobi/images.mobi");
+    assert_eq!(kindle_entries(dict.as_ref(), "glyph"), [r#"<b>glyph</b> /<img align="middle" src="img/3.gif"/>/"#]);
+    assert_eq!(kindle_entries(dict.as_ref(), "picture"), [r#"<b>picture</b> <img src="img/5.jpg"/>"#]);
+    assert_eq!(kindle_entries(dict.as_ref(), "chart"), [r#"<b>chart</b> <img alt="chart" src="img/6.png">"#]);
+}
+
+#[test]
+fn a_kindle_image_whose_record_is_no_image_falls_back_to_a_lower_resolution() {
+    let dict = open("mobi/images.mobi");
+    assert_eq!(kindle_entries(dict.as_ref(), "fallback"), [r#"<b>fallback</b> <img src="img/1.gif"/>"#]);
+}
+
+#[test]
+fn a_kindle_image_without_an_image_record_is_dropped() {
+    let dict = open("mobi/images.mobi");
+    assert_eq!(kindle_entries(dict.as_ref(), "missing"), ["<b>missing</b> ."]);
+}
+
+#[test]
+fn kindle_images_are_the_dictionary_s_resources_by_recindex_and_kind() {
+    let dict = open("mobi/images.mobi");
+    let gif = dict.resource("img/3.gif").unwrap().expect("img/3.gif");
+    assert!(gif.starts_with(b"GIF89a"));
+    assert_ne!(dict.resource("img/1.gif").unwrap(), Some(gif), "each number is its own record");
+    assert!(dict.resource("img/5.jpg").unwrap().expect("img/5.jpg").starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(dict.resource("img/6.png").unwrap().expect("img/6.png").starts_with(b"\x89PNG"));
+    for missing in [
+        "img/0.gif",
+        "img/4.gif", // a RESC record
+        "img/7.gif",
+        "img/3.png", // the wrong kind
+        "img/3",
+        "img/x.gif",
+        "img/-1.gif",
+        "img/3.gif/x",
+        "3.gif",
+        "images/3.gif",
+    ] {
+        assert_eq!(dict.resource(missing).unwrap(), None, "{missing}");
+    }
+}

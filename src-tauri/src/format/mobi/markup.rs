@@ -12,6 +12,8 @@
 //!
 //! Rewriting `<img recindex>` and `<a filepos>` plugs in here: an arm of
 //! [`rewrite`] for the element, with whatever it needs passed to [`clean`].
+//! Images need the file extension of the record an index names
+//! ([`ImageExtension`]).
 
 /// Elements unwrapped: the tag goes, the content stays. Every `mbp:` element
 /// too (`<mbp:pagebreak/>` is empty, so it simply goes).
@@ -46,6 +48,13 @@ const BLOCKS: &[&str] = &[
     "pre", "address",
 ];
 
+/// The image attributes naming a record, highest resolution first.
+const IMAGE_INDEXES: &[&str] = &["hirecindex", "recindex", "lorecindex"];
+
+/// The file extension of the image record `recindex` names, or `None` if
+/// it names none.
+pub(super) type ImageExtension<'a> = dyn FnMut(u32) -> Option<&'static str> + 'a;
+
 /// What becomes of an element.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
@@ -76,6 +85,18 @@ struct Attribute {
 }
 
 impl Tag<'_> {
+    /// The value of attribute `name`, if the tag has it with a value.
+    fn get(&self, name: &str) -> Option<&str> {
+        self.attributes.iter().find(|a| a.name == name)?.value.as_deref()
+    }
+
+    /// Sets attribute `name` to `value`, replacing any it had.
+    fn set(&mut self, name: &str, value: String) {
+        self.take(name);
+        self.attributes.push(Attribute { name: name.to_owned(), value: Some(value) });
+        self.changed = true;
+    }
+
     fn retain(&mut self, mut keep: impl FnMut(&Attribute) -> bool) {
         let before = self.attributes.len();
         self.attributes.retain(|a| keep(a));
@@ -126,8 +147,9 @@ impl Tag<'_> {
     }
 }
 
-/// `html` cleaned up for display.
-pub(super) fn clean(html: &str) -> String {
+/// `html` cleaned up for display, its images pointed at their records'
+/// resources through `image`.
+pub(super) fn clean(html: &str, image: &mut ImageExtension) -> String {
     let mut out = String::with_capacity(html.len());
     // The open elements: name, and whether the start tag was written.
     let mut open: Vec<(String, bool)> = Vec::new();
@@ -155,7 +177,7 @@ pub(super) fn clean(html: &str) -> String {
                 }
             }
             Token::Start(mut tag) => {
-                let action = rewrite(&mut tag);
+                let action = rewrite(&mut tag, image);
                 let has_content = !tag.self_closing && !VOID.contains(&tag.name.as_str());
                 match action {
                     Action::Drop if has_content => match skip_element(&tag.name, rest) {
@@ -203,7 +225,7 @@ fn fate(name: &str) -> Action {
 }
 
 /// Decides a start tag's fate and rewrites its attributes.
-fn rewrite(tag: &mut Tag) -> Action {
+fn rewrite(tag: &mut Tag, image: &mut ImageExtension) -> Action {
     let action = fate(&tag.name);
     if action != Action::Keep {
         return action;
@@ -213,7 +235,30 @@ fn rewrite(tag: &mut Tag) -> Action {
         let declarations = spacing(tag);
         tag.prepend_style(&declarations);
     }
+    if tag.name == "img" && IMAGE_INDEXES.iter().any(|&name| tag.get(name).is_some()) {
+        return image_source(tag, image);
+    }
     action
+}
+
+/// Points an `<img>` naming image records at the resource of the highest
+/// resolution that is an image (`img/<n>.<ext>`), in place of its own
+/// `src`; with none, the image goes.
+fn image_source(tag: &mut Tag, image: &mut ImageExtension) -> Action {
+    let source = IMAGE_INDEXES.iter().find_map(|&name| {
+        let n: u32 = tag.get(name)?.trim().parse().ok()?;
+        Some(format!("img/{n}.{}", image(n)?))
+    });
+    for name in IMAGE_INDEXES {
+        tag.take(name);
+    }
+    match source {
+        Some(source) => {
+            tag.set("src", source);
+            Action::Keep
+        }
+        None => Action::Drop,
+    }
 }
 
 /// Kindle's `height` and `width` on a block element as CSS, in the order

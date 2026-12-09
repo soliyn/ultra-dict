@@ -12,6 +12,10 @@
 //! Opening reads only the headers and the index. An article is cleaned up
 //! (`markup.rs`) and put after the adapter's stylesheet.
 //!
+//! The book's images are its resources, at `img/<recindex>.<ext>` with the
+//! extension of the kind their bytes show; the cleanup points each
+//! `<img recindex>` there.
+//!
 //! An index redirect (an article-less orth entry naming another by number,
 //! `24/7` → `twenty-four-seven`) is a headword too, whose entry redirects to
 //! the target's headword through [`Dictionary::redirect_target`], so the
@@ -25,7 +29,7 @@
 //! article's, so a word that is also a form of another shows its own
 //! entries first.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod markup;
@@ -117,15 +121,26 @@ impl Dictionary for MobiDictionary {
             return Ok(format!("{REDIRECT}{}", target.key));
         }
         let html = self.book.read(at).map_err(convert_error)?;
-        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html)))
+        let mut extensions = HashMap::new();
+        let mut image = |n| *extensions.entry(n).or_insert_with(|| self.image(n).map(|i| i.kind.extension()));
+        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html, &mut image)))
     }
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
         entry.strip_prefix(REDIRECT)
     }
 
-    fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
-        Ok(None)
+    /// Images only, at `img/<recindex>.<ext>`, the extension their kind's.
+    fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        let Some((n, extension)) = path.trim_start_matches('/').strip_prefix("img/").and_then(|name| name.split_once('.'))
+        else {
+            return Ok(None);
+        };
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(None);
+        }
+        let image = n.parse().ok().and_then(|n| self.image(n));
+        Ok(image.filter(|i| i.kind.extension().eq_ignore_ascii_case(extension)).map(|i| i.bytes))
     }
 }
 
@@ -150,6 +165,12 @@ impl MobiDictionary {
                 .collect();
             own.map(|target| (entry.key.clone(), target)).into_iter().chain(forms)
         })
+    }
+
+    /// The image `recindex` names, if it is one. A record that can't be
+    /// read counts as none: the image just doesn't show.
+    fn image(&self, recindex: u32) -> Option<mobi::Image> {
+        self.book.image(recindex).ok().flatten()
     }
 
     /// The orth entry number an article-less `entry` redirects to (tag 22),

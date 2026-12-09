@@ -41,6 +41,11 @@ impl Pdb {
         Ok(Self { bounds })
     }
 
+    /// How many records the database has.
+    pub fn len(&self) -> usize {
+        self.bounds.len() - 1
+    }
+
     /// A reader of the records, over a new handle on `path`.
     pub fn reader(&self, path: &Path) -> Result<Reader<'_>, Error> {
         Ok(Reader { file: File::open(path)?, bounds: &self.bounds })
