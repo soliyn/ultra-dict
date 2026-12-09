@@ -30,6 +30,10 @@ pub struct OrthEntry {
     pub key: String,
     /// Where the entry's article is in the text, if it has one.
     pub article: Option<Article>,
+    /// The entry this one redirects to (tag 22), by its global number: its
+    /// position in [`Book::orth_entries`], which may lie outside them in a
+    /// damaged index.
+    pub redirect: Option<u32>,
 }
 
 /// An article's place in the book's text: a byte position in the whole

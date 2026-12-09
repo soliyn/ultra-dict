@@ -141,3 +141,25 @@ fn a_file_that_is_no_palm_database_is_corrupt() {
 fn a_missing_file_is_an_io_error() {
     assert!(matches!(Book::open(&fixture("no-such.mobi")), Err(Error::Io(_))));
 }
+
+#[test]
+fn an_index_redirect_names_the_global_number_of_its_target_entry() {
+    let book = open("redirects.mobi");
+    let entries: Vec<(&str, bool, Option<u32>)> =
+        book.orth_entries().iter().map(|e| (e.key.as_str(), e.article.is_some(), e.redirect)).collect();
+    assert_eq!(
+        entries,
+        [
+            ("24/7", false, Some(9)),
+            ("3-D", true, None),
+            ("3-D", false, Some(1)),
+            ("A", false, Some(4)),
+            ("a", true, None),
+            ("home", false, Some(7)),
+            ("house", true, None),
+            ("house", true, None),
+            ("nowhere", false, Some(999)),
+            ("twenty-four-seven", true, None),
+        ]
+    );
+}

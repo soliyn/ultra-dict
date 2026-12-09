@@ -173,6 +173,24 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
 
+#### `mobi/redirects.mobi`
+
+Plain UTF-8 keys, full name "Redirects Test", no EXTH. Its orthographic index adds tag 22 (one value, control bit `0x04`): article-less entries redirecting to another entry by its global number. In index order:
+
+| # | Key | What it is |
+|---|---|---|
+| 0 | `24/7` | redirect to 9, `twenty-four-seven` |
+| 1 | `3-D` | an article |
+| 2 | `3-D` | redirect to 1, its own key (the app leaves it out) |
+| 3 | `A` | redirect to 4, `a` (a key folding alike) |
+| 4 | `a` | an article |
+| 5 | `home` | redirect to 7, the second of the homographs `house` |
+| 6, 7 | `house` ×2 | homographs, `<sup>1</sup>` then `<sup>2</sup>` |
+| 8 | `nowhere` | redirect to 999, past the index (the app leaves it out) |
+| 9 | `twenty-four-seven` | an article |
+
+`make-fixtures` reads it back and checks every key, article and redirect number.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.

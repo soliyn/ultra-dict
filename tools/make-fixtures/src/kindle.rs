@@ -99,6 +99,51 @@ pub fn plain_keys() -> Book {
     }
 }
 
+/// An orth entry without an article that redirects (tag 22) to another.
+pub struct Redirect {
+    pub key: &'static str,
+    pub target: Target,
+}
+
+/// What a [`Redirect`] points to.
+#[derive(Clone, Copy)]
+pub enum Target {
+    /// The `n`th (from 0) orth entry with an article whose key is this.
+    Entry(&'static str, usize),
+    /// This global entry number, as it is (to point outside the index).
+    Number(u32),
+}
+
+/// `redirects.mobi`: plain UTF-8 keys, index redirects among the articles
+/// (`24/7` to `twenty-four-seven`, `A` to `a`, `home` to the second of the
+/// homographs `house`), one to its own key (`3-D`) and one to an entry
+/// number past the index's end (`nowhere`).
+pub fn redirects() -> (Book, Vec<Redirect>) {
+    let book = Book {
+        pdb_name: "redirects_test",
+        full_name: "Redirects Test",
+        title: None,
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![
+            article("3-D", "<div><b>3-D</b> three-dimensional.</div>"),
+            article("a", "<div><b>a</b> the first letter.</div>"),
+            article("house", "<div><b>house</b> <sup>1</sup> a building to live in.</div>"),
+            article("house", "<div><b>house</b> <sup>2</sup> to give a home to.</div>"),
+            article("twenty-four-seven", "<div><b>twenty-four-seven</b> all the time.</div>"),
+        ],
+        back: "</body></html>",
+    };
+    let redirects = vec![
+        Redirect { key: "24/7", target: Target::Entry("twenty-four-seven", 0) },
+        Redirect { key: "3-D", target: Target::Entry("3-D", 0) },
+        Redirect { key: "A", target: Target::Entry("a", 0) },
+        Redirect { key: "home", target: Target::Entry("house", 1) },
+        Redirect { key: "nowhere", target: Target::Number(999) },
+    ];
+    (book, redirects)
+}
+
 fn article(headword: &'static str, html: &str) -> Article {
     Article { headword, html: html.to_owned() }
 }
@@ -121,9 +166,44 @@ impl Book {
 
     /// The `.mobi` file.
     pub fn write(&self) -> Vec<u8> {
-        let (text, index) = self.text_and_index();
+        self.write_with(&[])
+    }
+
+    /// The orth index's entries: the articles' and `redirects`, by key
+    /// bytes (an article before a redirect of the same key), each redirect
+    /// given the global number of its target.
+    pub fn orth_rows(&self, redirects: &[Redirect]) -> Vec<(&'static str, OrthValue)> {
+        let (_, index) = self.text_and_index();
+        let mut rows: Vec<(&'static str, Option<Target>, OrthValue)> = index
+            .into_iter()
+            .map(|(key, start, length)| (key, None, OrthValue::Article(start, length)))
+            .chain(redirects.iter().map(|r| (r.key, Some(r.target), OrthValue::Redirect(0))))
+            .collect();
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let articles: Vec<(&'static str, bool)> = rows.iter().map(|r| (r.0, r.1.is_none())).collect();
+        rows.into_iter()
+            .map(|(key, target, value)| match target {
+                None => (key, value),
+                Some(Target::Number(n)) => (key, OrthValue::Redirect(n)),
+                Some(Target::Entry(to, nth)) => {
+                    let n = articles
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &(k, is_article))| k == to && is_article)
+                        .nth(nth)
+                        .map(|(i, _)| i as u32)
+                        .unwrap_or_else(|| panic!("no article {to} #{nth}"));
+                    (key, OrthValue::Redirect(n))
+                }
+            })
+            .collect()
+    }
+
+    /// The `.mobi` file, its orth index holding `redirects` too.
+    pub fn write_with(&self, redirects: &[Redirect]) -> Vec<u8> {
+        let (text, _) = self.text_and_index();
         let text_records = text_records(&text);
-        let orth = orth_index(self.keys, &index);
+        let orth = orth_index(self.keys, &self.orth_rows(redirects));
 
         // Records: 0, the text, the orth index (meta, data).
         let first_orth = 1 + text_records.len();
@@ -273,14 +353,28 @@ pub fn palmdoc(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// What an orth entry holds.
+#[derive(Clone, Copy, Debug)]
+pub enum OrthValue {
+    /// An article's start and length (tags 1 and 2).
+    Article(usize, usize),
+    /// A redirect to this global entry number (tag 22).
+    Redirect(u32),
+}
+
 /// The orthographic index: a meta record (INDX header, TAGX, the ORDT
 /// tables for ORDT keys) and one data record of entries with tags 1 (start)
-/// and 2 (length).
-fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
+/// and 2 (length), or tag 22 (a redirect) if any entry is one.
+fn orth_index(keys: Keys, entries: &[(&str, OrthValue)]) -> Vec<Vec<u8>> {
     const HEADER: usize = 0xC0;
-    // TAGX: tag 1 and 2, one value each, bits 0x01 and 0x02 of one control byte.
+    // TAGX: tag 1 and 2, one value each, bits 0x01 and 0x02 of one control
+    // byte; tag 22 at bit 0x04 if there are redirects.
     let mut tagx = b"TAGX".to_vec();
-    let tags: [[u8; 4]; 3] = [[1, 1, 0x01, 0], [2, 1, 0x02, 0], [0, 0, 0, 1]];
+    let mut tags: Vec<[u8; 4]> = vec![[1, 1, 0x01, 0], [2, 1, 0x02, 0]];
+    if entries.iter().any(|e| matches!(e.1, OrthValue::Redirect(_))) {
+        tags.push([22, 1, 0x04, 0]);
+    }
+    tags.push([0, 0, 0, 1]);
     put_u32(&mut tagx, 12 + 4 * tags.len() as u32);
     put_u32(&mut tagx, 1);
     for tag in tags {
@@ -341,14 +435,22 @@ fn orth_index(keys: Keys, entries: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
     set(&mut data, 4, HEADER as u32);
     set(&mut data, 12, 1);
     let mut offsets = Vec::new();
-    for &(key, start, length) in entries {
+    for &(key, value) in entries {
         offsets.push(data.len() as u16);
         let key = key_bytes(key);
         data.push(key.len() as u8);
         data.extend(&key);
-        data.push(0x03); // tags 1 and 2, one value each
-        data.extend(varint(start as u32));
-        data.extend(varint(length as u32));
+        match value {
+            OrthValue::Article(start, length) => {
+                data.push(0x03); // tags 1 and 2, one value each
+                data.extend(varint(start as u32));
+                data.extend(varint(length as u32));
+            }
+            OrthValue::Redirect(target) => {
+                data.push(0x04); // tag 22, one value
+                data.extend(varint(target));
+            }
+        }
     }
     while data.len() % 2 != 0 {
         data.push(0);
@@ -407,12 +509,25 @@ fn put_u32(out: &mut Vec<u8>, value: u32) {
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
 pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([("basic.mobi", basic().write()), ("plain-keys.mobi", plain_keys().write())])
+    BTreeMap::from([
+        ("basic.mobi", basic().write()),
+        ("plain-keys.mobi", plain_keys().write()),
+        ("redirects.mobi", write_redirects()),
+    ])
 }
 
 /// The same fixtures in `mobi/`, for the app's tests.
 pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([("mobi/basic.mobi", basic().write()), ("mobi/plain-keys.mobi", plain_keys().write())])
+    BTreeMap::from([
+        ("mobi/basic.mobi", basic().write()),
+        ("mobi/plain-keys.mobi", plain_keys().write()),
+        ("mobi/redirects.mobi", write_redirects()),
+    ])
+}
+
+fn write_redirects() -> Vec<u8> {
+    let (book, redirects) = redirects();
+    book.write_with(&redirects)
 }
 
 /// Reads the fixtures in `dir` back through the `mobi` crate and checks
@@ -435,6 +550,35 @@ pub fn verify(dir: &Path) {
             assert_eq!(read.as_bytes(), &text[start..start + length], "{name} {headword}");
         }
     }
+    verify_redirects(dir);
     let (text, _) = basic().text_and_index();
     assert!(text.len() > RECORD_SIZE && text[RECORD_SIZE] & 0xC0 == 0x80, "basic.mobi splits a character");
+}
+
+/// Reads `redirects.mobi` back: every key in index order, each article's
+/// bounds and text, and each redirect's target number.
+fn verify_redirects(dir: &Path) {
+    let path = dir.join("redirects.mobi");
+    let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (book, redirects) = redirects();
+    let (text, _) = book.text_and_index();
+    let rows = book.orth_rows(&redirects);
+    let map = opened.text_map().unwrap_or_else(|e| panic!("redirects.mobi: {e}"));
+    assert_eq!(opened.orth_entries().len(), rows.len(), "redirects.mobi");
+    for (entry, &(key, value)) in opened.orth_entries().iter().zip(&rows) {
+        assert_eq!(entry.key, key, "redirects.mobi");
+        match value {
+            OrthValue::Article(start, length) => {
+                let article = entry.article.unwrap_or_else(|| panic!("redirects.mobi {key}: no article"));
+                assert_eq!((article.start as usize, article.length as usize), (start, length), "redirects.mobi {key}");
+                assert_eq!(entry.redirect, None, "redirects.mobi {key}");
+                let locator = map.locate(article).unwrap_or_else(|| panic!("redirects.mobi {key}: not located"));
+                let read = opened.read(locator).unwrap_or_else(|e| panic!("redirects.mobi {key}: {e}"));
+                assert_eq!(read.as_bytes(), &text[start..start + length], "redirects.mobi {key}");
+            }
+            OrthValue::Redirect(n) => {
+                assert_eq!((entry.article, entry.redirect), (None, Some(n)), "redirects.mobi {key}");
+            }
+        }
+    }
 }
