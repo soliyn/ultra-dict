@@ -43,6 +43,8 @@ speex = { path = "../crates/speex" }
 dsl = { path = "../crates/dsl" }
 # Lingvo sound archives (`.lsa`). Used only inside src/format/lsa.rs.
 lsa = { path = "../crates/lsa" }
+# Kindle (MOBI) dictionaries. Used only inside src/format/mobi.rs.
+mobi = { path = "../crates/mobi" }
 # The resource archives (`.files.zip`) of DSL dictionaries. Used only inside src/format/dsl.rs.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Strips Unicode punctuation from clipboard text (src/lookup.rs). Already in the tree through tauri-utils.

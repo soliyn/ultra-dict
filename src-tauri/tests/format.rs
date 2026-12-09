@@ -479,3 +479,96 @@ fn a_damaged_compressed_dsl_file_is_an_error_not_a_panic() {
     });
     assert!(outcome.is_err(), "{outcome:?}");
 }
+
+// --- Kindle (MOBI) dictionaries ---------------------------------------------
+
+#[test]
+fn kindle_dictionaries_are_recognised_by_their_file_name_suffix() {
+    for name in ["a.mobi", "A.MOBI", "a.azw", "A.Azw", "a.prc", "A.PRC"] {
+        assert!(format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+    for name in ["a.azw3", "a.mobi.bak", ".mobi", "mobi"] {
+        assert!(!format::is_dictionary_file(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_kindle_dictionarys_headwords_are_its_orth_entries_in_index_order() {
+    let dict = open("mobi/basic.mobi");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["apple", "bank", "bank", "long", "кот"]);
+    assert_eq!(dict.headword_count(), 5);
+}
+
+#[test]
+fn a_kindle_entry_is_its_article_as_stored() {
+    let dict = open("mobi/basic.mobi");
+    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(
+        entries_for(dict.as_ref(), "long"),
+        [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]
+    );
+}
+
+#[test]
+fn kindle_homographs_are_separate_entries_in_index_order() {
+    let dict = open("mobi/basic.mobi");
+    assert_eq!(
+        entries_for(dict.as_ref(), "bank"),
+        [
+            "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
+            "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
+        ]
+    );
+}
+
+#[test]
+fn kindle_locators_are_distinct_and_survive_persistence() {
+    let dict = open("mobi/basic.mobi");
+    let words = headwords(dict.as_ref());
+    let mut raw: Vec<u64> = words.iter().map(|h| h.locator.to_raw()).collect();
+    raw.sort();
+    raw.dedup();
+    assert_eq!(raw.len(), words.len(), "one locator per entry");
+
+    let apple = words.iter().find(|h| h.text == "apple").unwrap();
+    let reopened = open("mobi/basic.mobi");
+    let restored = EntryLocator::from_raw(apple.locator.to_raw());
+    assert!(reopened.entry(restored).unwrap().contains("a round fruit"));
+}
+
+#[test]
+fn a_kindle_dictionary_reads_plain_utf8_keys() {
+    let dict = open("mobi/plain-keys.mobi");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    assert_eq!(words, ["apple", "кот"]);
+    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
+}
+
+#[test]
+fn a_kindle_dictionary_is_titled_by_its_exth_title_else_its_full_name() {
+    let dict = open("mobi/basic.mobi");
+    assert_eq!(dict.metadata().title, "Basic Kindle Test Dictionary");
+    assert_eq!(dict.metadata().details.format, "Kindle (MOBI)");
+    assert_eq!(open("mobi/plain-keys.mobi").metadata().title, "Plain Keys Test");
+}
+
+#[test]
+fn azw_and_prc_files_open_as_kindle_dictionaries() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["basic.azw", "basic.prc"] {
+        let path = dir.path().join(name);
+        std::fs::copy(fixture("mobi/basic.mobi"), &path).unwrap();
+        let dict = format::open(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(dict.metadata().title, "Basic Kindle Test Dictionary", "{name}");
+        assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"], "{name}");
+    }
+}
+
+#[test]
+fn a_kindle_locator_that_is_no_article_is_an_error() {
+    let dict = open("mobi/basic.mobi");
+    for raw in [0, u64::MAX] {
+        assert!(dict.entry(EntryLocator::from_raw(raw)).is_err(), "{raw}");
+    }
+}

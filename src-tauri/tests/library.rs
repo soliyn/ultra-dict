@@ -2702,6 +2702,50 @@ fn a_file_that_isnt_a_sound_archive_ends_in_error() {
     assert!(matches!(&info.status, Status::Error(why) if why.contains("not a Lingvo sound archive")), "{:?}", info.status);
 }
 
+// --- Kindle (MOBI) dictionaries -------------------------------------------
+
+#[test]
+fn a_kindle_dictionary_is_added_and_indexed() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/basic.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Basic Kindle Test Dictionary");
+    assert_eq!(info.headword_count, 5, "every orth entry, homographs included");
+}
+
+#[test]
+fn a_kindle_dictionary_is_searched_by_prefix() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/basic.mobi");
+    assert_eq!(search_all(&library, "ba"), ["bank"]);
+    assert_eq!(search_all(&library, "lo"), ["long"]);
+    assert_eq!(search_all(&library, "ко"), ["кот"]);
+    assert_eq!(search_all(&library, ""), ["apple", "bank", "long", "кот"]);
+}
+
+#[test]
+fn a_kindle_article_is_read_after_indexing() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/basic.mobi");
+    let section = only_section(&library, "кот");
+    assert_eq!(section.dictionary_id, info.id);
+    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
+}
+
+#[test]
+fn kindle_homographs_show_as_several_entries_in_index_order() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/basic.mobi");
+    assert_eq!(
+        entries(&library, "bank"),
+        [
+            "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
+            "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
+        ]
+    );
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]

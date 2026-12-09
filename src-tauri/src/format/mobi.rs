@@ -1,0 +1,103 @@
+//! Kindle (MOBI 6) dictionaries (`.mobi`, `.azw`, `.prc`), through the
+//! `mobi` crate.
+//!
+//! This is the only file that uses that crate; its types and errors stay
+//! here.
+//!
+//! Each orthographic index entry with an article is a headword; homographs
+//! are several. Since text records may decompress to varying sizes, a
+//! headword's locator packs the article's text record (16 bits), its offset
+//! in that record (16 bits) and its length (32 bits), computed while
+//! enumerating the headwords, which decompresses the whole text once.
+//! Opening reads only the headers and the index. Articles are returned as
+//! stored.
+
+use std::path::{Path, PathBuf};
+
+use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+
+/// The format's name, also given as a dictionary's declared format.
+const FORMAT_NAME: &str = "Kindle (MOBI)";
+
+pub(super) struct Mobi;
+
+impl Format for Mobi {
+    fn name(&self) -> &'static str {
+        FORMAT_NAME
+    }
+
+    fn suffixes(&self) -> &'static [&'static str] {
+        &["mobi", "azw", "prc"]
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
+        let book = mobi::Book::open(path).map_err(convert_error)?;
+        let title = book.title().filter(|t| !t.trim().is_empty()).unwrap_or(book.full_name());
+        let metadata = Metadata {
+            title: display_title(Some(title), path),
+            description: None,
+            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+        };
+        Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
+    }
+}
+
+struct MobiDictionary {
+    book: mobi::Book,
+    metadata: Metadata,
+    path: PathBuf,
+}
+
+impl Dictionary for MobiDictionary {
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+
+    fn icon_file(&self) -> Option<PathBuf> {
+        super::icon_beside(&self.path)
+    }
+
+    fn headword_count(&self) -> u64 {
+        self.book.orth_entries().iter().filter(|e| e.article.is_some()).count() as u64
+    }
+
+    fn headwords(&self) -> Box<dyn Iterator<Item = Result<Headword, FormatError>> + '_> {
+        let map = match self.book.text_map() {
+            Ok(map) => map,
+            Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
+        };
+        Box::new(self.book.orth_entries().iter().filter_map(move |entry| {
+            let article = entry.article?;
+            Some(match map.locate(article) {
+                Some(at) => Ok(Headword { text: entry.key.clone(), locator: pack(at) }),
+                None => Err(FormatError::Corrupt(format!("the article of {:?} lies outside the text", entry.key))),
+            })
+        }))
+    }
+
+    fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
+        self.book.read(unpack(locator)).map_err(convert_error)
+    }
+
+    fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        Ok(None)
+    }
+}
+
+/// `at` as a locator: record, offset and length in 16, 16 and 32 bits.
+fn pack(at: mobi::Locator) -> EntryLocator {
+    EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
+}
+
+fn unpack(locator: EntryLocator) -> mobi::Locator {
+    let raw = locator.to_raw();
+    mobi::Locator { record: (raw >> 48) as u16, offset: (raw >> 32) as u16, length: raw as u32 }
+}
+
+fn convert_error(error: mobi::Error) -> FormatError {
+    match error {
+        mobi::Error::Io(e) => FormatError::Io(e),
+        mobi::Error::Unsupported(what) => FormatError::Unsupported(what),
+        mobi::Error::Corrupt(what) => FormatError::Corrupt(what),
+    }
+}
