@@ -64,9 +64,11 @@ impl Info {
 }
 
 /// The creator tool, e.g. "kindlegen (Windows) 2.9.0, build 0730-890adc2".
+/// The software ids are libmobi's (`tools/common.c`, `print_summary`).
 fn creator(software: Option<u32>, version: Option<String>, build_tag: Option<String>) -> Option<String> {
     let name = software.map(|id| match id {
-        1 => "mobigen".to_owned(),
+        0 => "Mobipocket reader".to_owned(),
+        1 | 101 => "mobigen".to_owned(),
         2 => "Mobipocket Creator".to_owned(),
         200 => "kindlegen (Windows)".to_owned(),
         201 => "kindlegen (Linux)".to_owned(),
@@ -158,4 +160,25 @@ fn locale(code: u32) -> Option<String> {
         _ => return Some(format!("locale {code:#x}")),
     };
     Some(language.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn creator_of(software: u32) -> Option<String> {
+        let id = software.to_be_bytes();
+        let major = 6u32.to_be_bytes();
+        let records = [(CREATOR_SOFTWARE, &id[..]), (CREATOR_MAJOR, &major[..])];
+        Info::read(&records, (0, 0), &|b| String::from_utf8_lossy(b).into_owned()).creator
+    }
+
+    #[test]
+    fn every_creator_id_libmobi_names_is_named() {
+        assert_eq!(creator_of(0).as_deref(), Some("Mobipocket reader 6"));
+        assert_eq!(creator_of(1).as_deref(), Some("mobigen 6"));
+        assert_eq!(creator_of(101).as_deref(), Some("mobigen 6"));
+        assert_eq!(creator_of(2).as_deref(), Some("Mobipocket Creator 6"));
+        assert_eq!(creator_of(7).as_deref(), Some("creator 7 6"));
+    }
 }
