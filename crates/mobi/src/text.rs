@@ -1,6 +1,11 @@
 //! Text records: their trailing entries and their compression.
 
+use crate::huff::Huff;
 use crate::{Error, corrupt};
+
+/// The most a text record may decompress to: a locator's offset in its
+/// record is 16 bits.
+pub(crate) const RECORD_LIMIT: usize = 64 * 1024;
 
 /// How the text records are compressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +60,22 @@ pub(crate) fn strip_trailing_entries(record: &[u8], flags: u16) -> Result<&[u8],
     Ok(&record[..end])
 }
 
-/// `data`, a text record without its trailing entries, decompressed.
-pub(crate) fn decompress(compression: Compression, data: &[u8]) -> Result<Vec<u8>, Error> {
-    match compression {
-        Compression::None => Ok(data.to_vec()),
-        Compression::PalmDoc => palmdoc(data),
-        Compression::Huff | Compression::Unknown(_) => Err(Error::Unsupported("unsupported compression".to_owned())),
+/// How to decompress the text records.
+pub(crate) enum Codec {
+    None,
+    PalmDoc,
+    Huff(Box<Huff>),
+}
+
+impl Codec {
+    /// `data`, a text record without its trailing entries, decompressed.
+    pub fn decompress(&self, data: &[u8]) -> Result<Vec<u8>, Error> {
+        match self {
+            Self::None if data.len() > RECORD_LIMIT => Err(corrupt("a text record is over 64 KiB")),
+            Self::None => Ok(data.to_vec()),
+            Self::PalmDoc => palmdoc(data),
+            Self::Huff(huff) => huff.decompress(data),
+        }
     }
 }
 
@@ -92,12 +107,18 @@ fn palmdoc(data: &[u8]) -> Result<Vec<u8>, Error> {
                 for _ in 0..length {
                     out.push(out[out.len() - distance]);
                 }
+                if out.len() > RECORD_LIMIT {
+                    return Err(corrupt("a text record decompresses to over 64 KiB"));
+                }
             }
             0xC0..=0xFF => {
                 out.push(b' ');
                 out.push(c ^ 0x80);
             }
         }
+    }
+    if out.len() > RECORD_LIMIT {
+        return Err(corrupt("a text record decompresses to over 64 KiB"));
     }
     Ok(out)
 }

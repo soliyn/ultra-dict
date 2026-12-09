@@ -5,9 +5,6 @@ use crate::info::Info;
 use crate::text::Compression;
 use crate::{Error, corrupt, u16_at, u32_at};
 
-/// Text encoding 65001.
-pub(crate) const UTF8: u32 = 65001;
-
 /// The file version of a KF8 header.
 const KF8: u32 = 8;
 
@@ -20,6 +17,13 @@ const EXTH_TITLE: u32 = 503;
 /// What record 0 says about the book.
 pub(crate) struct Header {
     pub compression: Compression,
+    /// The length of the text, which the text records may run past.
+    pub text_length: u32,
+    /// The size of a text record before compression (4096).
+    pub record_size: u16,
+    /// The HUFF record and the number of HUFF and CDIC records, for
+    /// HUFF/CDIC compression.
+    pub huff: Option<(usize, usize)>,
     /// The encryption field: 0 for none, else a kind of DRM.
     pub encryption: u16,
     /// Whether this is a KF8 header (file version 8), which a KF8-only
@@ -46,7 +50,9 @@ impl Header {
         }
         let field = |at: usize| u32_at(r, at).ok_or_else(|| corrupt(format!("record 0 ends before its field at {at:#x}")));
         let compression = Compression::from_code(u16_at(r, 0).unwrap_or(0));
+        let text_length = u32_at(r, 4).unwrap_or(0);
         let text_records = u16_at(r, 8).unwrap_or(0);
+        let record_size = u16_at(r, 10).unwrap_or(0);
         let encryption = u16_at(r, 12).unwrap_or(0);
         let kf8 = field(0x24)? >= KF8;
         let header_length = field(0x14)? as usize;
@@ -58,7 +64,11 @@ impl Header {
         } else {
             0
         };
-        let decode = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let huff = match compression {
+            Compression::Huff => Some((field(0x70)? as usize, field(0x74)? as usize)),
+            _ => None,
+        };
+        let decode = |bytes: &[u8]| crate::encoding::decode(encoding, bytes);
         let name_at = field(0x54)? as usize;
         let name_length = field(0x58)? as usize;
         let full_name = r
@@ -73,7 +83,7 @@ impl Header {
             }
         }
         let info = Info::read(&records, (field(0x60)?, field(0x64)?), &decode);
-        Ok(Self { compression, encryption, kf8, text_records, encoding, orth_index, extra_flags, full_name, title, info })
+        Ok(Self { compression, text_length, record_size, huff, encryption, kf8, text_records, encoding, orth_index, extra_flags, full_name, title, info })
     }
 }
 

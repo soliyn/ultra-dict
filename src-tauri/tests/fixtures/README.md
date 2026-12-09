@@ -216,6 +216,18 @@ What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md`
 
 `make-fixtures` checks each refusal's error, that `combined.mobi` reads as `plain-keys.mobi` does, and what the folder-scan peek says of each. The `mobi` crate's tests read the same files.
 
+### `mobi/` — `huff.mobi` + `cp1252.mobi` + `damaged-article.mobi`
+
+Written by `tools/make-fixtures/src/kindle_huff.rs`, whose HUFF/CDIC coder is a canonical Huffman code over a phrase dictionary laid out as the reader decodes it: codes of up to 8 bits and longer ones, multi-byte phrases, one phrase stored compressed, and two CDIC records (256 phrases each).
+
+- `huff.mobi` (EXTH title "HUFF/CDIC Test Dictionary"): HUFF/CDIC, UTF-8, ORDT2 keys, extra-data flags `0x3`. Its first two text records decompress to 4,090 and 4,065 bytes (as Collins's do), the first ending inside a `ж` of `long`'s 2,000. Headwords `apple`, `bank` ×2, `кот`, `long`, `wolf` (starting in record 2), `tea` (300 × "a cup of tea; ", crossing into record 3) and `zebra` (in record 3).
+- `cp1252.mobi` (EXTH title "Windows-1252 Test — Café" and author "Jürgen Müller", in Windows-1252): HUFF/CDIC, Windows-1252 text and plain code-1252 keys (`café`, `naïve`, `résumé`, `zone`; articles with `—`, `“ ”`, `€` and `…`), extra-data flags `0x6` (two entries, no multibyte bytes), as Merriam-Webster's. Its one text record runs past the header's text length with a `<script>`, which isn't text.
+- `damaged-article.mobi`: like `basic.mobi` (PalmDOC, flags `0x3`, ORDT2 keys), with its second text record damaged (it starts with a back-reference before the record's start). `broken`'s article covers that record and fails; `apple` (record 1) and `zebra` (record 3) read.
+
+The `mobi` crate's fixtures also have `limits.mobi` (HUFF/CDIC): 257 records of two 32,767-byte phrases each (65,534 bytes, under the 64 KiB record limit; `huge`'s article covers 16 MiB + 1 byte of them), one of three (`over`, past the record limit) and one using a phrase stored compressed as its own code (`loop`, nested past the depth limit); `fine` reads.
+
+`make-fixtures` reads all of them back through the `mobi` crate and checks every key, start and length, and every readable article.
+
 ### Not covered
 
 - MDX v1.2 files and LZO compression: `MdxBuilder` writes only v2.0 with zlib or no compression. These are covered by the manual reference set instead.
