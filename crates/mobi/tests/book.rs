@@ -141,3 +141,51 @@ fn a_file_that_is_no_palm_database_is_corrupt() {
 fn a_missing_file_is_an_io_error() {
     assert!(matches!(Book::open(&fixture("no-such.mobi")), Err(Error::Io(_))));
 }
+
+// --- Metadata ------------------------------------------------------------
+
+#[test]
+fn a_book_gives_the_metadata_its_exth_declares() {
+    let book = open("metadata.mobi");
+    assert_eq!(book.title(), Some("Metadata Test"));
+    assert_eq!(book.full_name(), "Metadata Test (full name)");
+    assert_eq!(book.authors(), ["Jane Doe", "John Roe"]);
+    assert_eq!(book.publishers(), ["Test Press"]);
+    assert_eq!(book.description(), Some("A <b>test</b> dictionary."));
+    assert_eq!(book.creator().as_deref(), Some("kindlegen (Windows) 2.9.0, build 0730-890adc2"));
+}
+
+#[test]
+fn exth_languages_win_over_the_header_s_locale_codes() {
+    let book = open("metadata.mobi");
+    assert_eq!(book.input_language().as_deref(), Some("en-gb"));
+    assert_eq!(book.output_language().as_deref(), Some("ru"));
+}
+
+#[test]
+fn without_exth_languages_the_locale_codes_name_them() {
+    let book = open("plain-keys.mobi");
+    assert_eq!(book.input_language().as_deref(), Some("en"));
+    assert_eq!(book.output_language().as_deref(), Some("ru"));
+}
+
+#[test]
+fn a_book_without_exth_declares_nothing_else() {
+    let book = open("untitled.mobi");
+    assert_eq!((book.title(), book.full_name()), (None, ""));
+    assert!(book.authors().is_empty() && book.publishers().is_empty());
+    assert_eq!(book.description(), None);
+    assert_eq!(book.creator(), None);
+    assert_eq!((book.input_language(), book.output_language()), (None, None));
+}
+
+#[test]
+fn an_unknown_locale_code_is_given_as_a_number() {
+    // The input language of `untitled.mobi` (no EXTH) at 0x60 in record 0.
+    let book = edited("untitled.mobi", |bytes| {
+        let record0 = u32::from_be_bytes(bytes[78..82].try_into().unwrap()) as usize;
+        bytes[record0 + 0x60..record0 + 0x64].copy_from_slice(&0x7Fu32.to_be_bytes());
+    });
+    let book = Book::open(&book.path).unwrap();
+    assert_eq!(book.input_language().as_deref(), Some("locale 0x7f"));
+}
