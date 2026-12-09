@@ -733,6 +733,35 @@ fn a_kindle_filepos_link_to_another_entry_opens_its_headword() {
 }
 
 #[test]
+fn kindle_filepos_links_open_the_whole_word_and_leading_nowhere_are_plain_text() {
+    let dict = open("mobi/links.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "cat"),
+        [concat!(
+            "<div><b>cat</b> a pet that is not a <a href=\"entry://dog\">dog</a>; see also ",
+            // Into the middle of the second homograph: the whole word.
+            "<a class=\"x\" href=\"entry://dog\"><i>dog</i></a>, <a href=\"entry://ice%20cream\">ice cream</a>, ",
+            // The same entry, the front matter, the back matter, past the
+            // text, and no position at all.
+            "above, <b>the guide</b>, the end, nowhere, bad ",
+            "and <a name=\"kept\">an anchor</a>.</div>",
+        )]
+    );
+}
+
+#[test]
+fn a_kindle_filepos_link_to_the_word_shown_is_plain_text() {
+    let dict = open("mobi/links.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "dog"),
+        [
+            "<div><b>dog</b> <sup>1</sup> a pet that barks; not a <a href=\"entry://cat\">cat</a>; dog 2.</div>",
+            "<div><b>dog</b> <sup>2</sup> to follow.</div>",
+        ]
+    );
+}
+
+#[test]
 fn a_folder_scan_takes_a_kindle_dictionary_and_skips_a_kindle_e_book() {
     for name in ["basic.mobi", "drm.mobi", "kf8-only.mobi", "combined.mobi"] {
         assert!(format::is_dictionary_file(&fixture(&format!("mobi/{name}"))), "{name}");
