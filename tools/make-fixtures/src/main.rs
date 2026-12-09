@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod kindle;
+mod kindle_links;
 mod kindle_refusals;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
@@ -113,6 +114,7 @@ fn main() -> ExitCode {
     kindle::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle::verify(&out_dir.join(MOBI_FIXTURES));
     kindle::verify_markup(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
+    kindle_links::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(DICTIONARY_FIXTURES).join("mobi"));
     kindle_refusals::verify(&out_dir.join(MOBI_FIXTURES));
     println!("verified the contents");
@@ -154,6 +156,7 @@ fn build_dictionaries() -> Files {
     build_lsa_archive(&mut files);
     files.extend(kindle::dictionary_files());
     files.extend(kindle::app_only_files());
+    files.extend(kindle_links::app_only_files());
     files.extend(kindle_refusals::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);

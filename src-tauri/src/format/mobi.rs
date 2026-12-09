@@ -60,7 +60,10 @@ impl Format for Mobi {
             description: book.description().map(str::to_owned),
             details: details(&book),
         };
-        Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
+        let mut by_start: Vec<(mobi::Article, usize)> =
+            book.orth_entries().iter().enumerate().filter_map(|(i, e)| Some((e.article?, i))).collect();
+        by_start.sort_by_key(|(article, _)| article.start);
+        Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned(), by_start }))
     }
 }
 
@@ -68,6 +71,9 @@ struct MobiDictionary {
     book: mobi::Book,
     metadata: Metadata,
     path: PathBuf,
+    /// The orth entries with an article, each with its number, by the
+    /// article's start in the text.
+    by_start: Vec<(mobi::Article, usize)>,
 }
 
 impl Dictionary for MobiDictionary {
@@ -112,7 +118,8 @@ impl Dictionary for MobiDictionary {
             return Ok(format!("{REDIRECT}{}", target.key));
         }
         let html = self.book.read(at).map_err(convert_error)?;
-        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html)))
+        let link = |position: u64| Some(self.entry_at(position)?.key.clone());
+        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html, &link)))
     }
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
@@ -125,6 +132,14 @@ impl Dictionary for MobiDictionary {
 }
 
 impl MobiDictionary {
+    /// The orth entry whose article holds text position `position`, if
+    /// any: the last to start at or before it, if it reaches it.
+    fn entry_at(&self, position: u64) -> Option<&mobi::OrthEntry> {
+        let i = self.by_start.partition_point(|(a, _)| u64::from(a.start) <= position).checked_sub(1)?;
+        let (article, n) = self.by_start[i];
+        (position < u64::from(article.start) + u64::from(article.length)).then(|| &self.book.orth_entries()[n])
+    }
+
     /// The orth entry number an article-less `entry` redirects to (tag 22),
     /// unless it points outside the index or to an entry of its own key,
     /// which adds nothing.

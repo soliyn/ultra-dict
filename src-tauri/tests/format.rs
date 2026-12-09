@@ -724,6 +724,15 @@ fn no_kindle_script_survives_whatever_the_markup() {
 }
 
 #[test]
+fn a_kindle_filepos_link_to_another_entry_opens_its_headword() {
+    let dict = open("mobi/links.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "ice cream"),
+        ["<div><b>ice cream</b> a frozen sweet; <a href=\"entry://cat\">Cat</A>.</div>"]
+    );
+}
+
+#[test]
 fn a_folder_scan_takes_a_kindle_dictionary_and_skips_a_kindle_e_book() {
     for name in ["basic.mobi", "drm.mobi", "kf8-only.mobi", "combined.mobi"] {
         assert!(format::is_dictionary_file(&fixture(&format!("mobi/{name}"))), "{name}");
