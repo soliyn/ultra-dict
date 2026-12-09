@@ -73,7 +73,7 @@ impl Dictionary for MobiDictionary {
         };
         Box::new(self.targets().map(move |(text, target)| {
             let locator = match target {
-                Target::Article(article) => match map.locate(article).and_then(pack) {
+                Target::Article(article) => match map.locate(article).map(pack) {
                     Some(locator) => locator,
                     None => return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text"))),
                 },
@@ -134,18 +134,15 @@ enum Target {
 /// key. No article starts with it, as no stored text holds a NUL there.
 const REDIRECT_MARK: &str = "\0redirect\0";
 
-/// The top 16 bits of a redirect's locator: above every article's (whose
-/// text record must be lower), so a word's own entries, in locator order,
-/// come before the entries it redirects to. Locators are compared as
-/// signed 64-bit integers, hence not 0xFFFF.
-const REDIRECT_RECORD: u16 = 0x7FFF;
+/// The top 16 bits of a redirect's locator, where an article's has its text
+/// record: no record has this number (a Palm database has at most 65,535,
+/// numbered from 0), and it puts redirects after every article in locator
+/// order, so a word's own entries come before those it redirects to.
+const REDIRECT_RECORD: u16 = 0xFFFF;
 
-/// `at` as a locator: record, offset and length in 16, 16 and 32 bits, or
-/// `None` if its record is too far into the file to sort before redirects.
-fn pack(at: mobi::Locator) -> Option<EntryLocator> {
-    (at.record < REDIRECT_RECORD).then(|| {
-        EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
-    })
+/// `at` as a locator: record, offset and length in 16, 16 and 32 bits.
+fn pack(at: mobi::Locator) -> EntryLocator {
+    EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
 }
 
 /// The locator of a redirect to orth entry `entry`.
