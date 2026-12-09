@@ -86,7 +86,7 @@ fn with_exth(record0: &mut Vec<u8>, exth: &[u8]) {
 }
 
 /// The records of the Palm database `bytes`.
-fn records_of(bytes: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn records_of(bytes: &[u8]) -> Vec<Vec<u8>> {
     let count = usize::from(u16::from_be_bytes([bytes[76], bytes[77]]));
     let starts: Vec<usize> = (0..count).map(|i| u32_at(bytes, 78 + 8 * i) as usize).collect();
     (0..count)
@@ -94,7 +94,7 @@ fn records_of(bytes: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
@@ -102,7 +102,7 @@ fn put_u16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
 }
 
-fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
+pub(crate) fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
 }
 
