@@ -2917,6 +2917,70 @@ fn a_kindle_article_that_wont_decompress_fails_alone() {
     assert_eq!(kindle_entries(&library, "zebra"), ["<div><b>zebra</b> a striped animal.</div>"]);
 }
 
+// --- Kindle: inflected forms ----------------------------------------------
+
+#[test]
+fn kindle_inflected_forms_are_listed_in_search() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    assert_eq!(search_all(&library, "ra"), ["ran"]);
+    assert_eq!(search_all(&library, "run"), ["run", "running", "runs"]);
+    assert_eq!(search_all(&library, "hous"), ["house", "houses", "housing"]);
+    assert_eq!(search_all(&library, "кошк"), ["кошка", "кошки"]);
+}
+
+#[test]
+fn a_kindle_inflected_forms_article_is_its_base_entry_as_a_redirect() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let ran = only_section(&library, "ran");
+    assert_eq!(ran.redirect.as_deref(), Some("run"));
+    assert_eq!(kindle_articles(&ran.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
+
+    // A form of both homographs shows both, in index order.
+    let houses = only_section(&library, "houses");
+    assert_eq!(houses.redirect.as_deref(), Some("house"));
+    assert_eq!(
+        kindle_articles(&houses.entries.unwrap()),
+        [
+            "<div><b>house</b> <i>n.</i> a building.</div>",
+            "<div><b>house</b> <i>v.</i> to give a home to.</div>",
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_word_that_is_also_an_inflected_form_shows_its_own_entries_first() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let left = only_section(&library, "left");
+    assert_eq!(left.redirect, None, "some entries are its own");
+    assert_eq!(
+        kindle_articles(&left.entries.unwrap()),
+        ["<div><b>left</b> <i>adj.</i> on the west side.</div>", "<div><b>leave</b> to go away.</div>"]
+    );
+}
+
+#[test]
+fn hover_lookup_of_a_kindle_inflected_form_finds_its_base_entry() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/inflections.mobi");
+    let found = library.hover_article("Ran").unwrap().expect("ran");
+    assert_eq!(found.headword, "ran");
+    assert_eq!(found.section.redirect.as_deref(), Some("run"));
+    assert_eq!(kindle_articles(&found.section.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
+}
+
+#[test]
+fn a_failed_kindle_inflection_rule_drops_only_its_form() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/inflections.mobi");
+    assert_eq!(info.status, Status::Ready);
+    // 8 entries and 11 forms: run's 3 of its 7 rules, кошка's 1 of 3.
+    assert_eq!(info.headword_count, 19);
+    assert_eq!(search_all(&library, "кош"), ["кошка", "кошки"]);
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]

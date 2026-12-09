@@ -131,6 +131,7 @@ Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster
 ### Locator and reading
 
 - HUFF/CDIC text records decompress to varying sizes (at most 4096 bytes), so a text position can't be mapped to a record by division. The indexer, which decompresses the whole text once anyway, computes each entry's record number, offset in that record and length, and the adapter packs them into the 64-bit `EntryLocator` (16 + 16 + 32 bits; a PDB has at most 65,535 records, and a record at most 64 KiB, below).
+- A redirect headword's locator (an index redirect or an inflected form) names record 0xFFFF, which no file has, and the target orth entry's number. The library lists a word's entries in locator order, as unsigned 64-bit numbers, so redirects come after the word's own articles.
 - Opening a reader parses record 0 and the indexes (enough for redirects and link targets), never the whole text. Reading an entry decompresses only the records it covers, strips their trailing entries as the extra-data flags say, joins them and only then decodes the text (a UTF-8 character can span two records).
 - The text is clamped to record 0's text length: a dictionary's records can run past it with a trailing script (MW).
 - **Front matter**, the text before the first entry, is not exposed, nor is the cover.

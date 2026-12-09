@@ -144,6 +144,86 @@ fn a_missing_file_is_an_io_error() {
     assert!(matches!(Book::open(&fixture("no-such.mobi")), Err(Error::Io(_))));
 }
 
+// --- Inflected forms -------------------------------------------------------
+
+/// Each orth entry's key and inflected forms, in index order.
+fn forms(book: &Book) -> Vec<(String, Vec<String>)> {
+    (0..book.orth_entries().len())
+        .map(|i| (book.orth_entries()[i].key.clone(), book.inflected_forms(i)))
+        .collect()
+}
+
+/// The inflected forms of each entry with `key`, in index order.
+fn forms_of<'a>(all: &'a [(String, Vec<String>)], key: &str) -> Vec<&'a [String]> {
+    all.iter().filter(|(k, _)| k == key).map(|(_, f)| f.as_slice()).collect()
+}
+
+#[test]
+fn inflection_rules_insert_at_the_end_and_delete_there() {
+    let all = forms(&open("inflections.mobi"));
+    // `02 s`; `02 g n i n` (stored reversed); `03 n u 02 n a`.
+    assert_eq!(forms_of(&all, "run"), [["runs", "running", "ran"]]);
+    // `03 e v a e 02 t f e`: deletes the whole ending, then inserts.
+    assert_eq!(forms_of(&all, "leave"), [["leaves", "left"]]);
+}
+
+#[test]
+fn inflection_rules_insert_and_delete_at_the_start() {
+    let all = forms(&open("inflections.mobi"));
+    // `02 g n i 03 e` and `01 r e 02 s`, in the verb's second group.
+    assert_eq!(forms_of(&all, "house")[1], ["houses", "housing", "rehouses"]);
+    // `04 u n 01 r e`: the cursor stays at the start between the two.
+    assert_eq!(forms_of(&all, "unwind"), [["rewind"]]);
+}
+
+#[test]
+fn inflection_rules_move_the_cursor_back_from_the_end() {
+    let all = forms(&open("inflections.mobi"));
+    // `11 s`: 7 bytes back from the end.
+    assert_eq!(forms_of(&all, "mother-in-law"), [["mothers-in-law"]]);
+}
+
+#[test]
+fn inflection_rules_work_on_utf8_bytes() {
+    let all = forms(&open("inflections.mobi"));
+    // `03 B0 D0 02 B8 D0`: а out, и in, byte by byte.
+    assert_eq!(forms_of(&all, "кошка"), [["кошки"]]);
+}
+
+#[test]
+fn a_rule_that_fails_drops_only_its_form() {
+    let all = forms(&open("inflections.mobi"));
+    // run's group also has a delete that doesn't match, a byte that is no
+    // opcode, an empty rule (the headword itself) and `runs` again; кошка's
+    // has a rule leaving half a character and one moving before the start.
+    assert_eq!(forms_of(&all, "run"), [["runs", "running", "ran"]]);
+    assert_eq!(forms_of(&all, "кошка"), [["кошки"]]);
+}
+
+#[test]
+fn each_homograph_has_its_own_groups_forms() {
+    let all = forms(&open("inflections.mobi"));
+    assert_eq!(forms_of(&all, "house"), [&["houses"][..], &["houses", "housing", "rehouses"][..]]);
+    assert_eq!(forms_of(&all, "left"), [&[] as &[String]]);
+}
+
+#[test]
+fn a_book_without_an_inflection_index_has_no_inflected_forms() {
+    let all = forms(&open("basic.mobi"));
+    assert!(all.iter().all(|(_, f)| f.is_empty()), "{all:?}");
+}
+
+#[test]
+fn a_damaged_inflection_index_is_corrupt() {
+    // The inflection index's meta record is the last but one.
+    let file = edited("inflections.mobi", |bytes| {
+        let count = usize::from(u16::from_be_bytes([bytes[76], bytes[77]]));
+        let at = record_offset(bytes, count - 2);
+        bytes[at..at + 4].copy_from_slice(b"XXXX");
+    });
+    assert!(matches!(Book::open(&file.path), Err(Error::Corrupt(_))));
+}
+
 #[test]
 fn an_index_redirect_names_the_global_number_of_its_target_entry() {
     let book = open("redirects.mobi");

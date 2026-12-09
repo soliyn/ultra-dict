@@ -651,6 +651,69 @@ fn a_kindle_locator_that_is_no_article_is_an_error() {
     }
 }
 
+/// Where each of `dict`'s headwords leads: `Some(target)` for a redirect,
+/// `None` for an article.
+fn kindle_targets(dict: &dyn Dictionary) -> Vec<(String, Option<String>)> {
+    headwords(dict)
+        .into_iter()
+        .map(|h| {
+            let entry = dict.entry(h.locator).unwrap_or_else(|e| panic!("{}: {e}", h.text));
+            let target = dict.redirect_target(&entry).map(str::to_owned);
+            (h.text, target)
+        })
+        .collect()
+}
+
+#[test]
+fn kindle_inflected_forms_are_headwords_redirecting_to_what_they_inflect() {
+    let dict = open("mobi/inflections.mobi");
+    let targets = kindle_targets(dict.as_ref());
+    let mut sorted: Vec<(&str, &str)> = targets
+        .iter()
+        .filter_map(|(word, target)| Some((word.as_str(), target.as_deref()?)))
+        .collect();
+    sorted.sort();
+    // "houses", a form of both homographs, counts once; failed rules and the
+    // empty one give nothing.
+    assert_eq!(
+        sorted,
+        [
+            ("houses", "house"),
+            ("housing", "house"),
+            ("leaves", "leave"),
+            ("left", "leave"),
+            ("mothers-in-law", "mother-in-law"),
+            ("ran", "run"),
+            ("rehouses", "house"),
+            ("rewind", "unwind"),
+            ("running", "run"),
+            ("runs", "run"),
+            ("кошки", "кошка"),
+        ]
+    );
+    assert_eq!(dict.headword_count(), targets.len() as u64);
+}
+
+#[test]
+fn a_kindle_word_that_is_also_an_inflected_form_keeps_its_own_entry() {
+    let dict = open("mobi/inflections.mobi");
+    let left: Vec<Option<String>> =
+        kindle_targets(dict.as_ref()).into_iter().filter(|(w, _)| w == "left").map(|(_, t)| t).collect();
+    assert_eq!(left.len(), 2, "its own entry and the redirect: {left:?}");
+    assert!(left.contains(&None) && left.contains(&Some("leave".to_owned())), "{left:?}");
+    // Articles' locators sort before redirects' (the library lists a word's
+    // entries in locator order).
+    let first = &entries_for(dict.as_ref(), "left")[0];
+    assert!(first.ends_with("<div><b>left</b> <i>adj.</i> on the west side.</div>"), "{first}");
+}
+
+#[test]
+fn kindle_articles_are_no_redirects() {
+    let dict = open("mobi/inflections.mobi");
+    assert_eq!(kindle_entries(dict.as_ref(), "run"), ["<div><b>run</b> to move fast.</div>"]);
+    assert_eq!(dict.redirect_target(&entries_for(dict.as_ref(), "run")[0]), None);
+}
+
 #[test]
 fn a_kindle_stylesheet_sets_paragraphs_tight() {
     let dict = open("mobi/markup.mobi");

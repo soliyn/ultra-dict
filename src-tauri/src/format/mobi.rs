@@ -16,10 +16,16 @@
 //! `24/7` → `twenty-four-seven`) is a headword too, whose entry redirects to
 //! the target's headword through [`Dictionary::redirect_target`], so the
 //! library follows it to every entry of that key. Its locator names record
-//! 0, which holds no text, and the target's entry number; its entry is a
+//! 0xFFFF, which no file has, and the target's entry number; its entry is a
 //! private marker, neither cleaned up nor styled. A redirect outside the
 //! index, or to its own key, is left out.
+//!
+//! Inflected forms are redirect headwords the same way, to the key of the
+//! orth entry they inflect. Redirects' locators sort after every
+//! article's, so a word that is also a form of another shows its own
+//! entries first.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod markup;
@@ -80,8 +86,7 @@ impl Dictionary for MobiDictionary {
     }
 
     fn headword_count(&self) -> u64 {
-        let entries = self.book.orth_entries();
-        entries.iter().filter(|e| e.article.is_some() || self.index_redirect(e).is_some()).count() as u64
+        self.targets().count() as u64
     }
 
     fn headwords(&self) -> Box<dyn Iterator<Item = Result<Headword, FormatError>> + '_> {
@@ -89,15 +94,15 @@ impl Dictionary for MobiDictionary {
             Ok(map) => map,
             Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
         };
-        Box::new(self.book.orth_entries().iter().filter_map(move |entry| {
-            let Some(article) = entry.article else {
-                let to = self.index_redirect(entry)?;
-                return Some(Ok(Headword { text: entry.key.clone(), locator: redirect_to(to) }));
+        Box::new(self.targets().map(move |(text, target)| {
+            let locator = match target {
+                Target::Article(article) => match map.locate(article) {
+                    Some(at) => pack(at),
+                    None => return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text"))),
+                },
+                Target::Redirect(to) => redirect_to(to),
             };
-            Some(match map.locate(article) {
-                Some(at) => Ok(Headword { text: entry.key.clone(), locator: pack(at) }),
-                None => Err(FormatError::Corrupt(format!("the article of {:?} lies outside the text", entry.key))),
-            })
+            Ok(Headword { text, locator })
         }))
     }
 
@@ -125,6 +130,28 @@ impl Dictionary for MobiDictionary {
 }
 
 impl MobiDictionary {
+    /// Every headword and what it leads to, in index order: each orth entry
+    /// with an article or an index redirect, then the forms it inflects
+    /// into (each form of one key once, however many homographs or groups
+    /// give it).
+    fn targets(&self) -> impl Iterator<Item = (String, Target)> + '_ {
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        self.book.orth_entries().iter().enumerate().flat_map(move |(i, entry)| {
+            let own = match entry.article {
+                Some(article) => Some(Target::Article(article)),
+                None => self.index_redirect(entry).map(Target::Redirect),
+            };
+            let forms: Vec<(String, Target)> = self
+                .book
+                .inflected_forms(i)
+                .into_iter()
+                .filter(|form| seen.insert((form.clone(), entry.key.clone())))
+                .map(|form| (form, Target::Redirect(i)))
+                .collect();
+            own.map(|target| (entry.key.clone(), target)).into_iter().chain(forms)
+        })
+    }
+
     /// The orth entry number an article-less `entry` redirects to (tag 22),
     /// unless it points outside the index or to an entry of its own key,
     /// which adds nothing.
@@ -135,10 +162,20 @@ impl MobiDictionary {
     }
 }
 
-/// The record and offset a redirect's locator names: record 0 holds the
-/// headers, never text, so no article's locator names it (and a locator of
-/// 0 names nothing).
-const REDIRECT_AT: (u16, u16) = (0, 1);
+/// What a headword leads to.
+enum Target {
+    Article(mobi::Article),
+    /// A redirect to the key of the orth entry at this position: an index
+    /// redirect's target, or the headword an inflected form inflects.
+    Redirect(usize),
+}
+
+/// The record and offset a redirect's locator names: no record has number
+/// 0xFFFF (a Palm database has at most 65,535, numbered from 0), so no
+/// article's locator names it, and it puts redirects after every article in
+/// locator order, so a word's own entries come before those it redirects
+/// to.
+const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
 
 /// What [`Dictionary::entry`] returns for a redirect: this, then the target
 /// headword. The NUL keeps it from being mistaken for an article.

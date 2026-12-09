@@ -14,13 +14,20 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::kindle::{Article, Book, Extra, Keys, OrthValue, pdb, put_u16, put_u32};
+use crate::kindle::{Article, Book, Extra, Indexes, Keys, OrthValue, pdb, put_u16, put_u32};
+
+/// The whole text, and each article's (headword, start, length), in index
+/// order: these books have no inflections.
+fn text_and_index(book: &Book) -> (Vec<u8>, Vec<(&'static str, usize, usize)>) {
+    let (text, index) = book.text_and_index();
+    (text, index.into_iter().map(|(headword, start, length, _)| (headword, start, length)).collect())
+}
 
 /// The orth index of articles given as (headword, start, length).
 fn orth_index(keys: Keys, articles: &[(&str, usize, usize)]) -> Vec<Vec<u8>> {
     let entries: Vec<(&str, OrthValue)> =
         articles.iter().map(|&(key, start, length)| (key, OrthValue::Article(start, length))).collect();
-    crate::kindle::orth_index(keys, &entries)
+    crate::kindle::orth_index(keys, &entries, None)
 }
 
 /// `s` in Windows-1252, which must hold every character of it.
@@ -285,7 +292,7 @@ struct Layout<'a> {
 fn assemble(layout: Layout<'_>) -> Vec<u8> {
     let first_orth = 1 + layout.text_records.len();
     let huff_at = first_orth + layout.orth.len();
-    let mut record0 = layout.book.record0(&[], layout.text_records.len(), first_orth, first_orth, &Extra { exth: layout.exth, ..Extra::default() });
+    let mut record0 = layout.book.record0(&[], layout.text_records.len(), &Indexes { orth: first_orth, infl: None, first_non_book: first_orth }, &Extra { exth: layout.exth, ..Extra::default() });
     let set = |r: &mut Vec<u8>, at: usize, value: u32| r[at..at + 4].copy_from_slice(&value.to_be_bytes());
     record0[0..2].copy_from_slice(&layout.compression.to_be_bytes());
     set(&mut record0, 4, layout.text_length as u32);
@@ -356,7 +363,7 @@ pub fn huff() -> Book {
 }
 
 fn huff_write(book: &Book) -> Vec<u8> {
-    let (text, index) = book.text_and_index();
+    let (text, index) = text_and_index(book);
     let mut huffman = Huffman::build(
         &[b"<div><b>", b"</b> ", b"</div>", "жжжж".as_bytes(), b"a cup of tea; ", b" the "],
         &[&text],
@@ -535,7 +542,7 @@ fn damaged_write() -> Vec<u8> {
 }
 
 fn article(headword: &'static str, html: &str) -> Article {
-    Article { headword, html: html.to_owned() }
+    Article { headword, html: html.to_owned(), groups: Vec::new() }
 }
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
@@ -562,7 +569,7 @@ pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
 /// the crate's own fixtures hold, its readable article). `damaged-article`
 /// is checked for its two readable articles.
 pub fn verify(dir: &Path, with_limits: bool) {
-    let (text, index) = huff().text_and_index();
+    let (text, index) = text_and_index(&huff());
     check(&dir.join("huff.mobi"), &index, |start, length| Some(String::from_utf8(text[start..start + length].to_vec()).unwrap()));
     let book = cp1252_book();
     let (text, index) = cp1252_text_and_index(&book);
@@ -572,7 +579,7 @@ pub fn verify(dir: &Path, with_limits: bool) {
     let path = dir.join("cp1252.mobi");
     let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!((opened.title(), opened.authors()), (Some(CP1252_TITLE), vec![CP1252_AUTHOR]), "cp1252.mobi");
-    let (text, index) = damaged().text_and_index();
+    let (text, index) = text_and_index(&damaged());
     check(&dir.join("damaged-article.mobi"), &index, |start, length| {
         (start + length < 4096 || start > 2 * 4096).then(|| String::from_utf8(text[start..start + length].to_vec()).unwrap())
     });
