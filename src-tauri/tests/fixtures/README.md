@@ -154,7 +154,7 @@ A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the 
 
 The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that each sound decodes (with the `lsa` crate) to its length and pitch, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so its stream differs between platforms (Windows and Linux builds do). `--check` therefore requires the index to match a fresh build byte for byte, and accepts any stream that decodes to the sounds above. The encoder is used only here; the app decodes with Symphonia.
 
-### `mobi/` — `basic.mobi` + `plain-keys.mobi` + `inflections.mobi`
+### `mobi/` — `basic.mobi` + `plain-keys.mobi` + `inflections.mobi` + `markup.mobi`
 
 Kindle (MOBI 6) dictionaries (see `docs/research/mobi-format.md`), written byte by byte by `tools/make-fixtures/src/kindle.rs` (`kindling-mobi` builds whole books through kindlegen's choices and can't give this control of the bytes). Both are PalmDOC-compressed UTF-8 text in 4096-byte records, each record ending with trailing entries for extra-data flags `0x3`: the multibyte bytes (a copy of the continuation bytes the next record starts with, then their count) and one 3-byte entry. The orthographic index has tags 1 (start) and 2 (length) only.
 
@@ -171,7 +171,7 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
 
-`inflections.mobi` (no EXTH, full name "Inflections Test", ORDT2 keys, one text record) adds orth tag 42 (bits `0x0C`) and an inflection index after the orth index (code 65001, TAGX tags 5, 26 and 27 as kindlegen writes them; one data record: a group entry per inflection group, empty key, tag 5 all 0 with no CNCX, tag 26 its rules, using the byte-count form for three or more values; then one entry per distinct rule, the rule as its key):
+`inflections.mobi` (no EXTH, full name "Inflections Test", ORDT2 keys, one text record) adds orth tag 42 (bits `0x18`) and an inflection index after the orth index (code 65001, TAGX tags 5, 26 and 27 as kindlegen writes them; one data record: a group entry per inflection group, empty key, tag 5 all 0 with no CNCX, tag 26 its rules, using the byte-count form for three or more values; then one entry per distinct rule, the rule as its key):
 
 | Headword | Rules (bytes) | Forms |
 |---|---|---|
@@ -186,6 +186,16 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 `metadata.mobi` and `untitled.mobi` (plain UTF-8 keys, one article, `apple`) are for the title and the dictionary's details. `metadata.mobi` has EXTH 503 "Metadata Test" (full name "Metadata Test (full name)"), two authors (EXTH 100 "Jane Doe", "John Roe"), a publisher (101 "Test Press"), a description (103 "A `<b>test</b>` dictionary."), a cover offset (201, which must not become the icon), the creator tool (204 = 200, kindlegen for Windows; 205–207 = 2.9.0; 535 build tag "0730-890adc2"), and the languages 524 "en", 531 "en-gb" and 532 "ru", which win over the header's locale codes. `untitled.mobi` has no EXTH, an empty full name and locale codes 0 (none), so its title is its file name and it declares nothing else; `make-fixtures` checks both read back with their metadata. The other fixtures' locale codes are English (`0x09`) to Russian (`0x19`).
 
 `make-fixtures` reads these back through the `mobi` crate and checks every key, start, length and article, and `inflections.mobi`'s forms. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+
+`markup.mobi` (no EXTH, full name "Markup Test", plain UTF-8 keys, one text record; only the app's tests read it) holds one article per kind of markup the adapter cleans up. Its front matter holds a search guide (`<guide>` with an `onclick` reference) and an `onclick` link. `make-fixtures` reads every article back as written.
+
+| Headword | What it covers |
+|---|---|
+| `mbp` | `<mbp:frameset>`, `<mbp:section>`, `<mbp:nu>`, `<vr>`, `<tts>`, `<frontmatterhead>`, `<defanghtml>`, and two page breaks (`<mbp:pagebreak/>`, `<MBP:PAGEBREAK />`) |
+| `unsafe` | `onclick` and `OnMouseOver` attributes, a `<script>` holding `"<b>"`, an upper-case `<SCRIPT>`, a form with a hidden `onload` input, a ` JavaScript:` link, an `onerror` image |
+| `wrapped` | the article inside `<html>`, a `<head>` with a guide, and a `<body>` with margins, as MW repeats them |
+| `spacing` | `width` and `height` on `div`, `p` and `blockquote` (unitless, `em`, zero, negative; a `style` of its own), invalid values, and the `width`/`height` of a table, a cell (`widht` misspelt, as in the reference set), a rule and an image |
+| `styled` | `<font>`, `<b>`, `<blockquote align>`, a `<b>` misnested in a `<span>`, and formatting elements left open at the end |
 
 #### `mobi/redirects.mobi`
 

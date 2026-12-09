@@ -2704,6 +2704,23 @@ fn a_file_that_isnt_a_sound_archive_ends_in_error() {
 
 // --- Kindle (MOBI) dictionaries -------------------------------------------
 
+/// Each entry's article after the adapter's stylesheet, which every Kindle
+/// entry must start with.
+fn kindle_articles(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| {
+            let rest = entry.strip_prefix("<style>").unwrap_or_else(|| panic!("no stylesheet first: {entry}"));
+            let (_, article) = rest.split_once("</style>").unwrap_or_else(|| panic!("unclosed stylesheet: {entry}"));
+            article.to_owned()
+        })
+        .collect()
+}
+
+fn kindle_entries(library: &Library, headword: &str) -> Vec<String> {
+    kindle_articles(&entries(library, headword))
+}
+
 #[test]
 fn a_kindle_dictionary_is_added_and_indexed() {
     let (_dir, mut library) = new_library();
@@ -2729,8 +2746,8 @@ fn a_kindle_article_is_read_after_indexing() {
     let info = add(&mut library, "mobi/basic.mobi");
     let section = only_section(&library, "кот");
     assert_eq!(section.dictionary_id, info.id);
-    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>кот</b> a tomcat.</div>"]);
-    assert_eq!(entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
+    assert_eq!(kindle_articles(section.entries.as_deref().unwrap()), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(kindle_entries(&library, "long"), [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]);
 }
 
 #[test]
@@ -2738,11 +2755,22 @@ fn kindle_homographs_show_as_several_entries_in_index_order() {
     let (_dir, mut library) = new_library();
     add(&mut library, "mobi/basic.mobi");
     assert_eq!(
-        entries(&library, "bank"),
+        kindle_entries(&library, "bank"),
         [
             "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
             "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
         ]
+    );
+}
+
+#[test]
+fn a_kindle_articles_scripts_are_dropped_even_with_scripts_allowed() {
+    let (_dir, mut library) = new_library();
+    let id = add(&mut library, "mobi/markup.mobi").id;
+    assert!(library.set_allow_scripts(id, true).unwrap().allow_scripts);
+    assert_eq!(
+        kindle_entries(&library, "unsafe"),
+        ["<div class=\"a\"><b>unsafe</b>  <a>js</a> <img src=\"x.gif\"/></div>"]
     );
 }
 
@@ -2753,7 +2781,10 @@ fn a_kindle_index_redirect_is_listed_and_opens_its_target_as_a_redirect() {
     assert_eq!(search_all(&library, "24"), ["24/7"]);
     let section = only_section(&library, "24/7");
     assert_eq!(section.redirect.as_deref(), Some("twenty-four-seven"));
-    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>twenty-four-seven</b> all the time.</div>"]);
+    assert_eq!(
+        kindle_articles(section.entries.as_deref().unwrap()),
+        ["<div><b>twenty-four-seven</b> all the time.</div>"]
+    );
     assert_eq!(only_section(&library, "A").redirect.as_deref(), Some("a"));
 }
 
@@ -2764,7 +2795,7 @@ fn a_kindle_redirect_to_a_homograph_shows_every_entry_of_its_key() {
     let section = only_section(&library, "home");
     assert_eq!(section.redirect.as_deref(), Some("house"));
     assert_eq!(
-        section.entries.as_deref().unwrap(),
+        kindle_articles(section.entries.as_deref().unwrap()),
         [
             "<div><b>house</b> <sup>1</sup> a building to live in.</div>",
             "<div><b>house</b> <sup>2</sup> to give a home to.</div>",
@@ -2781,7 +2812,7 @@ fn kindle_redirects_outside_the_index_or_to_their_own_key_are_skipped() {
     assert!(search_all(&library, "no").is_empty(), "nowhere points past the index");
     let section = only_section(&library, "3-D");
     assert_eq!(section.redirect, None);
-    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>3-D</b> three-dimensional.</div>"]);
+    assert_eq!(kindle_articles(section.entries.as_deref().unwrap()), ["<div><b>3-D</b> three-dimensional.</div>"]);
 }
 
 #[test]
@@ -2863,13 +2894,13 @@ fn a_kindle_inflected_forms_article_is_its_base_entry_as_a_redirect() {
     add(&mut library, "mobi/inflections.mobi");
     let ran = only_section(&library, "ran");
     assert_eq!(ran.redirect.as_deref(), Some("run"));
-    assert_eq!(ran.entries.unwrap(), ["<div><b>run</b> to move fast.</div>"]);
+    assert_eq!(kindle_articles(&ran.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
 
     // A form of both homographs shows both, in index order.
     let houses = only_section(&library, "houses");
     assert_eq!(houses.redirect.as_deref(), Some("house"));
     assert_eq!(
-        houses.entries.unwrap(),
+        kindle_articles(&houses.entries.unwrap()),
         [
             "<div><b>house</b> <i>n.</i> a building.</div>",
             "<div><b>house</b> <i>v.</i> to give a home to.</div>",
@@ -2884,7 +2915,7 @@ fn a_kindle_word_that_is_also_an_inflected_form_shows_its_own_entries_first() {
     let left = only_section(&library, "left");
     assert_eq!(left.redirect, None, "some entries are its own");
     assert_eq!(
-        left.entries.unwrap(),
+        kindle_articles(&left.entries.unwrap()),
         ["<div><b>left</b> <i>adj.</i> on the west side.</div>", "<div><b>leave</b> to go away.</div>"]
     );
 }
@@ -2896,7 +2927,7 @@ fn hover_lookup_of_a_kindle_inflected_form_finds_its_base_entry() {
     let found = library.hover_article("Ran").unwrap().expect("ran");
     assert_eq!(found.headword, "ran");
     assert_eq!(found.section.redirect.as_deref(), Some("run"));
-    assert_eq!(found.section.entries.unwrap(), ["<div><b>run</b> to move fast.</div>"]);
+    assert_eq!(kindle_articles(&found.section.entries.unwrap()), ["<div><b>run</b> to move fast.</div>"]);
 }
 
 #[test]
@@ -3149,7 +3180,7 @@ fn a_combined_kindle_file_indexes_from_its_mobi_6_part() {
     let info = add(&mut library, "mobi/combined.mobi");
     assert_eq!(info.status, Status::Ready);
     assert_eq!(search_all(&library, ""), ["apple", "кот"]);
-    assert_eq!(entries(&library, "кот"), ["<div><b>кот</b> a cat.</div>"]);
+    assert_eq!(kindle_entries(&library, "кот"), ["<div><b>кот</b> a cat.</div>"]);
 }
 
 #[test]

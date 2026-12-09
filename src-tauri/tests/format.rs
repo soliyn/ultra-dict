@@ -482,6 +482,19 @@ fn a_damaged_compressed_dsl_file_is_an_error_not_a_panic() {
 
 // --- Kindle (MOBI) dictionaries ---------------------------------------------
 
+/// The entries for `word`, each after the adapter's stylesheet, which every
+/// Kindle entry must start with.
+fn kindle_entries(dict: &dyn Dictionary, word: &str) -> Vec<String> {
+    entries_for(dict, word)
+        .into_iter()
+        .map(|entry| {
+            let rest = entry.strip_prefix("<style>").unwrap_or_else(|| panic!("no stylesheet first: {entry}"));
+            let (_, article) = rest.split_once("</style>").unwrap_or_else(|| panic!("unclosed stylesheet: {entry}"));
+            article.to_owned()
+        })
+        .collect()
+}
+
 #[test]
 fn kindle_dictionaries_are_recognised_by_their_file_name_suffix() {
     for name in ["a.mobi", "A.MOBI", "a.azw", "A.Azw", "a.prc", "A.PRC"] {
@@ -501,11 +514,11 @@ fn a_kindle_dictionarys_headwords_are_its_orth_entries_in_index_order() {
 }
 
 #[test]
-fn a_kindle_entry_is_its_article_as_stored() {
+fn a_kindle_entry_is_its_article_after_the_stylesheet() {
     let dict = open("mobi/basic.mobi");
-    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"]);
+    assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"]);
     assert_eq!(
-        entries_for(dict.as_ref(), "long"),
+        kindle_entries(dict.as_ref(), "long"),
         [format!("<div><b>long</b> {}</div>", "ж".repeat(2100))]
     );
 }
@@ -514,7 +527,7 @@ fn a_kindle_entry_is_its_article_as_stored() {
 fn kindle_homographs_are_separate_entries_in_index_order() {
     let dict = open("mobi/basic.mobi");
     assert_eq!(
-        entries_for(dict.as_ref(), "bank"),
+        kindle_entries(dict.as_ref(), "bank"),
         [
             "<div><b>bank</b> <sup>1</sup> the land beside a river.</div>",
             "<div><b>bank</b> <sup>2</sup> a place that keeps money.</div>",
@@ -542,7 +555,7 @@ fn a_kindle_dictionary_reads_plain_utf8_keys() {
     let dict = open("mobi/plain-keys.mobi");
     let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
     assert_eq!(words, ["apple", "кот"]);
-    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
+    assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
 }
 
 #[test]
@@ -600,7 +613,7 @@ fn azw_and_prc_files_open_as_kindle_dictionaries() {
         std::fs::copy(fixture("mobi/basic.mobi"), &path).unwrap();
         let dict = format::open(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(dict.metadata().title, "Basic Kindle Test Dictionary", "{name}");
-        assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"], "{name}");
+        assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a tomcat.</div>"], "{name}");
     }
 }
 
@@ -690,15 +703,87 @@ fn a_kindle_word_that_is_also_an_inflected_form_keeps_its_own_entry() {
     assert!(left.contains(&None) && left.contains(&Some("leave".to_owned())), "{left:?}");
     // Articles' locators sort before redirects' (the library lists a word's
     // entries in locator order).
-    assert_eq!(entries_for(dict.as_ref(), "left")[0], "<div><b>left</b> <i>adj.</i> on the west side.</div>");
+    let first = &entries_for(dict.as_ref(), "left")[0];
+    assert!(first.ends_with("<div><b>left</b> <i>adj.</i> on the west side.</div>"), "{first}");
 }
 
 #[test]
 fn kindle_articles_are_no_redirects() {
     let dict = open("mobi/inflections.mobi");
-    let run = entries_for(dict.as_ref(), "run");
-    assert_eq!(run, ["<div><b>run</b> to move fast.</div>"]);
-    assert_eq!(dict.redirect_target(&run[0]), None);
+    assert_eq!(kindle_entries(dict.as_ref(), "run"), ["<div><b>run</b> to move fast.</div>"]);
+    assert_eq!(dict.redirect_target(&entries_for(dict.as_ref(), "run")[0]), None);
+}
+
+#[test]
+fn a_kindle_stylesheet_sets_paragraphs_tight() {
+    let dict = open("mobi/markup.mobi");
+    let entry = entries_for(dict.as_ref(), "spacing").remove(0);
+    let stylesheet = &entry[..entry.find("</style>").expect("a stylesheet")];
+    assert!(stylesheet.contains("p { margin: 0; }"), "{stylesheet}");
+}
+
+#[test]
+fn kindle_mobipocket_tags_are_unwrapped_and_page_breaks_dropped() {
+    let dict = open("mobi/markup.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "mbp"),
+        ["<b>mbp</b> numbered variant spoken head kept &lt;tag&gt;"]
+    );
+}
+
+#[test]
+fn kindle_scripts_forms_handlers_and_script_urls_are_dropped() {
+    let dict = open("mobi/markup.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "unsafe"),
+        ["<div class=\"a\"><b>unsafe</b>  <a>js</a> <img src=\"x.gif\"/></div>"]
+    );
+}
+
+#[test]
+fn kindle_document_wrappers_and_the_search_guide_are_dropped() {
+    let dict = open("mobi/markup.mobi");
+    assert_eq!(kindle_entries(dict.as_ref(), "wrapped"), ["<b>wrapped</b>"]);
+}
+
+#[test]
+fn kindle_widths_and_heights_on_blocks_become_indents_and_spacing() {
+    let dict = open("mobi/markup.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "spacing"),
+        [concat!(
+            "<div style=\"margin-left: 9px\">one</div><div style=\"margin-left: 18px; color: red\">two</div>",
+            "<p align=\"left\" style=\"margin-top: 15px; margin-left: 0px\">three</p>",
+            "<blockquote style=\"margin-left: 2em; text-indent: -2em\">hanging</blockquote>",
+            "<div style=\"margin-top: 10px\"></div><p style=\"margin-top: 1em; margin-left: 0em\">four</p>",
+            "<div>bad</div>",
+            "<table width=\"100%\" bgcolor=\"#992211\"><tr><th widht=\"100%\" height=\"2px\"></th></tr></table>",
+            "<hr width=\"10%\"/><img width=\"20\" height=\"10\" src=\"a.gif\"/>",
+        )]
+    );
+}
+
+#[test]
+fn kindle_presentational_html_is_kept_and_formatting_left_open_is_closed() {
+    let dict = open("mobi/markup.mobi");
+    assert_eq!(
+        kindle_entries(dict.as_ref(), "styled"),
+        [concat!(
+            "<font size=\"6\" color=\"#002984\"><b>styled</b></font> <blockquote align=\"left\">",
+            "<span><font size=\"3\"><b>open</span> <i>tail</i></b></font>",
+        )]
+    );
+}
+
+#[test]
+fn no_kindle_script_survives_whatever_the_markup() {
+    let dict = open("mobi/markup.mobi");
+    for headword in headwords(dict.as_ref()) {
+        let entry = dict.entry(headword.locator).unwrap().to_ascii_lowercase();
+        for banned in ["<script", "<form", "<input", "onclick", "onload", "onerror", "onmouseover", "javascript:", "mbp:"] {
+            assert!(!entry.contains(banned), "{banned} in {}: {entry}", headword.text);
+        }
+    }
 }
 
 #[test]
@@ -734,5 +819,5 @@ fn a_combined_kindle_file_is_read_through_its_mobi_6_part() {
     let dict = open("mobi/combined.mobi");
     let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
     assert_eq!(words, ["apple", "кот"]);
-    assert_eq!(entries_for(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
+    assert_eq!(kindle_entries(dict.as_ref(), "кот"), ["<div><b>кот</b> a cat.</div>"]);
 }

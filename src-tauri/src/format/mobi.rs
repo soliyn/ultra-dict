@@ -9,15 +9,16 @@
 //! headword's locator packs the article's text record (16 bits), its offset
 //! in that record (16 bits) and its length (32 bits), computed while
 //! enumerating the headwords, which decompresses the whole text once.
-//! Opening reads only the headers and the index. Articles are returned as
-//! stored.
+//! Opening reads only the headers and the index. An article is cleaned up
+//! (`markup.rs`) and put after the adapter's stylesheet.
 //!
 //! An index redirect (an article-less orth entry naming another by number,
 //! `24/7` → `twenty-four-seven`) is a headword too, whose entry redirects to
 //! the target's headword through [`Dictionary::redirect_target`], so the
 //! library follows it to every entry of that key. Its locator names record
-//! 0xFFFF, which no file has, and the target's entry number. A redirect
-//! outside the index, or to its own key, is left out.
+//! 0xFFFF, which no file has, and the target's entry number; its entry is a
+//! private marker, neither cleaned up nor styled. A redirect outside the
+//! index, or to its own key, is left out.
 //!
 //! Inflected forms are redirect headwords the same way, to the key of the
 //! orth entry they inflect. Redirects' locators sort after every
@@ -27,10 +28,17 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+mod markup;
+
 use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
 
 /// The format's name, also given as a dictionary's declared format.
 const FORMAT_NAME: &str = "Kindle (MOBI)";
+
+/// The stylesheet put before every entry. Kindle readers set paragraphs
+/// and block quotes tight, leaving the spacing to the dictionary's own
+/// `height` and `width` (which `markup.rs` turns into CSS).
+const STYLESHEET: &str = "p { margin: 0; } blockquote { margin: 0 0 0 1.5em; }";
 
 pub(super) struct Mobi;
 
@@ -108,7 +116,8 @@ impl Dictionary for MobiDictionary {
                 .ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
             return Ok(format!("{REDIRECT}{}", target.key));
         }
-        self.book.read(at).map_err(convert_error)
+        let html = self.book.read(at).map_err(convert_error)?;
+        Ok(format!("<style>{STYLESHEET}</style>{}", markup::clean(&html)))
     }
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
