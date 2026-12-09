@@ -9,9 +9,14 @@ const ORDT_KEYS: u32 = 65002;
 /// Key encoding 65001: UTF-8.
 const UTF8_KEYS: u32 = 65001;
 
-/// Orthographic index tags: the article's start and length.
+/// Orthographic index tags: the article's start and length, and its
+/// inflection groups.
 const TAG_START: u8 = 1;
 const TAG_LENGTH: u8 = 2;
+const TAG_INFLECTION_GROUPS: u8 = 42;
+
+/// Inflection index tag: a group's rules.
+const TAG_RULES: u8 = 26;
 
 /// One TAGX entry.
 #[derive(Clone, Copy)]
@@ -32,6 +37,10 @@ impl Entry {
     fn first(&self, tag: u8) -> Option<u64> {
         self.tags.iter().find(|(t, _)| *t == tag).and_then(|(_, values)| values.first().copied())
     }
+
+    fn all(&self, tag: u8) -> &[u64] {
+        self.tags.iter().find(|(t, _)| *t == tag).map(|(_, values)| values.as_slice()).unwrap_or_default()
+    }
 }
 
 /// How keys are stored.
@@ -39,19 +48,27 @@ enum Keys {
     /// Through the ORDT2 table, in units of one byte or two.
     Ordt { wide: bool, table: Vec<u16> },
     Utf8,
+    /// Another encoding, by its code.
+    Other(u32),
 }
 
-/// The orthographic index starting at record `first`.
-pub(crate) fn read_orth(records: &mut Reader<'_>, first: usize) -> Result<Vec<OrthEntry>, Error> {
+/// The orthographic index starting at record `first`, and each entry's
+/// inflection groups (global entry numbers in the inflection index).
+pub(crate) fn read_orth(records: &mut Reader<'_>, first: usize) -> Result<(Vec<OrthEntry>, Vec<Vec<u64>>), Error> {
     let meta = records.read(first)?;
     let (tags, control_bytes, keys, data_records) = read_meta(&meta)?;
+    if let Keys::Other(code) = keys {
+        return Err(Error::Unsupported(format!("index key encoding {code} isn't supported yet")));
+    }
     if !tags.iter().any(|t| t.tag == TAG_LENGTH && !t.end) {
         return Err(corrupt("the headword index has no article lengths"));
     }
     let mut out = Vec::new();
+    let mut groups = Vec::new();
     for n in 1..=data_records {
         let record = records.read(first + n)?;
         for entry in read_entries(&record, &tags, control_bytes)? {
+            groups.push(entry.all(TAG_INFLECTION_GROUPS).to_vec());
             let key = decode_key(&keys, &entry.key);
             let article = match (entry.first(TAG_START), entry.first(TAG_LENGTH)) {
                 (Some(start), Some(length)) => Some(Article {
@@ -63,7 +80,38 @@ pub(crate) fn read_orth(records: &mut Reader<'_>, first: usize) -> Result<Vec<Or
             out.push(OrthEntry { key, article });
         }
     }
-    Ok(out)
+    Ok((out, groups))
+}
+
+/// An inflection index: its entries' raw keys (a rule entry's key is the
+/// rule) and rule numbers (a group entry's tag 26), in index order.
+pub(crate) struct InflectionIndex {
+    /// The key encoding: the encoding the rules' characters are in.
+    pub code: u32,
+    pub entries: Vec<(Vec<u8>, Vec<u64>)>,
+}
+
+/// The inflection index starting at record `first`, or `None` if it isn't
+/// in the scheme with rule numbers in tag 26 (the older one isn't read).
+pub(crate) fn read_inflections(records: &mut Reader<'_>, first: usize) -> Result<Option<InflectionIndex>, Error> {
+    let meta = records.read(first)?;
+    let (tags, control_bytes, keys, data_records) = read_meta(&meta)?;
+    if !tags.iter().any(|t| t.tag == TAG_RULES && !t.end) {
+        return Ok(None);
+    }
+    let code = match keys {
+        Keys::Ordt { .. } | Keys::Utf8 => UTF8_KEYS,
+        Keys::Other(code) => code,
+    };
+    let mut entries = Vec::new();
+    for n in 1..=data_records {
+        let record = records.read(first + n)?;
+        for entry in read_entries(&record, &tags, control_bytes)? {
+            let rules = entry.all(TAG_RULES).to_vec();
+            entries.push((entry.key, rules));
+        }
+    }
+    Ok(Some(InflectionIndex { code, entries }))
 }
 
 /// The meta record's TAGX, control byte count, key encoding and number of
@@ -104,7 +152,7 @@ fn read_meta(meta: &[u8]) -> Result<(Vec<Tag>, usize, Keys, usize), Error> {
     } else if code == UTF8_KEYS {
         Keys::Utf8
     } else {
-        return Err(Error::Unsupported(format!("index key encoding {code} isn't supported yet")));
+        Keys::Other(code)
     };
     Ok((tags, control_bytes, keys, data_records))
 }
@@ -219,7 +267,7 @@ fn varint(bytes: &[u8]) -> Option<(u64, usize)> {
 /// for itself, or as UTF-8.
 fn decode_key(keys: &Keys, raw: &[u8]) -> String {
     match keys {
-        Keys::Utf8 => String::from_utf8_lossy(raw).into_owned(),
+        Keys::Utf8 | Keys::Other(_) => String::from_utf8_lossy(raw).into_owned(),
         Keys::Ordt { wide, table } => {
             let map = |unit: u16| table.get(usize::from(unit)).copied().unwrap_or(unit);
             let units: Vec<u16> = if *wide {

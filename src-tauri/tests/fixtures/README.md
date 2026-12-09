@@ -154,7 +154,7 @@ A Lingvo sound archive (ABBYY's `.lsa`, see `docs/research/lsa-format.md`): the 
 
 The other records have the `FF` marker. `make-fixtures` checks the index, that the stream follows it, that each sound decodes (with the `lsa` crate) to its length and pitch, that a page ends inside `Mid.wav` and that the last page ends on the last sound's last sample. The `lsa` crate's tests decode the same file (`crates/lsa/tests/fixtures/tones.lsa`). The Vorbis encoder computes in floating point, so its stream differs between platforms (Windows and Linux builds do). `--check` therefore requires the index to match a fresh build byte for byte, and accepts any stream that decodes to the sounds above. The encoder is used only here; the app decodes with Symphonia.
 
-### `mobi/` — `basic.mobi` + `plain-keys.mobi`
+### `mobi/` — `basic.mobi` + `plain-keys.mobi` + `inflections.mobi`
 
 Kindle (MOBI 6) dictionaries (see `docs/research/mobi-format.md`), written byte by byte by `tools/make-fixtures/src/kindle.rs` (`kindling-mobi` builds whole books through kindlegen's choices and can't give this control of the bytes). Both are PalmDOC-compressed UTF-8 text in 4096-byte records, each record ending with trailing entries for extra-data flags `0x3`: the multibyte bytes (a copy of the continuation bytes the next record starts with, then their count) and one 3-byte entry. The orthographic index has tags 1 (start) and 2 (length) only.
 
@@ -171,7 +171,19 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 
 `plain-keys.mobi` (no EXTH, full name "Plain Keys Test") has plain UTF-8 keys (code 65001): `apple` (text bytes 12 to 44) and `кот` (44 to 75), in one text record.
 
-`make-fixtures` reads both back through the `mobi` crate and checks every key, start, length and article. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+`inflections.mobi` (no EXTH, full name "Inflections Test", ORDT2 keys, one text record) adds orth tag 42 (bits `0x0C`) and an inflection index after the orth index (code 65001, TAGX tags 5, 26 and 27 as kindlegen writes them; one data record: a group entry per inflection group, empty key, tag 5 all 0 with no CNCX, tag 26 its rules, using the byte-count form for three or more values; then one entry per distinct rule, the rule as its key):
+
+| Headword | Rules (bytes) | Forms |
+|---|---|---|
+| `run` | `02 s`, `02 g n i n`, `03 n u 02 n a`, `03 x` (delete mismatch), `05 s` (no opcode), empty (the headword), `02 s` again | `runs`, `running`, `ran` |
+| `house` *n.*, `house` *v.* | noun: `02 s`; verb: group `02 s`, group `02 g n i 03 e`, `01 r e 02 s` | `houses` (from both), `housing`, `rehouses` |
+| `leave` | `02 s`, `03 e v a e 02 t f e` | `leaves`, `left` |
+| `left` | none: its own article, and a form of `leave` | |
+| `mother-in-law` | `11 s` (cursor 7 back) | `mothers-in-law` |
+| `unwind` | `04 u n 01 r e` | `rewind` |
+| `кошка` | `03 B0 D0 02 B8 D0`, `03 B0` (half a character), `13 13 s` (cursor before the start) | `кошки` |
+
+`make-fixtures` reads all three back through the `mobi` crate and checks every key, start, length and article, and `inflections.mobi`'s forms. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
 
 ### Not covered
 

@@ -1,5 +1,6 @@
-//! Reads Kindle (MOBI 6) dictionaries: the headword (orthographic) index
-//! and the articles it points to.
+//! Reads Kindle (MOBI 6) dictionaries: the headword (orthographic) index,
+//! the articles it points to, and the inflected forms the inflection index
+//! gives its headwords.
 //!
 //! A Kindle file is a Palm database whose record 0 holds the headers, whose
 //! next records hold the book's compressed text, and whose orthographic
@@ -14,6 +15,7 @@
 
 mod header;
 mod index;
+mod infl;
 mod pdb;
 mod text;
 
@@ -56,6 +58,10 @@ pub struct Book {
     pdb: Pdb,
     header: Header,
     orth: Vec<OrthEntry>,
+    /// Each orth entry's inflection groups, by global entry number in
+    /// `inflections`.
+    groups: Vec<Vec<u64>>,
+    inflections: Option<index::InflectionIndex>,
 }
 
 impl Book {
@@ -76,14 +82,31 @@ impl Book {
         let Some(orth_record) = header.orth_index else {
             return Err(Error::Unsupported("not a dictionary (no headword index)".to_owned()));
         };
-        let orth = index::read_orth(&mut records, orth_record)?;
-        Ok(Self { path: path.to_owned(), pdb, header, orth })
+        let (orth, groups) = index::read_orth(&mut records, orth_record)?;
+        let inflections = match header.infl_index {
+            Some(first) => index::read_inflections(&mut records, first)?,
+            None => None,
+        };
+        Ok(Self { path: path.to_owned(), pdb, header, orth, groups, inflections })
     }
 
     /// Every orthographic index entry, in index order. Homographs are
     /// separate entries with the same key.
     pub fn orth_entries(&self) -> &[OrthEntry] {
         &self.orth
+    }
+
+    /// The inflected forms of orth entry `entry` (its position in
+    /// [`orth_entries`](Self::orth_entries)): what the inflection rules of
+    /// its groups make of its key, each form once, in group and rule order.
+    /// A rule that fails gives no form, nor does one giving the key itself.
+    /// Empty for an entry out of range, and for a book without an
+    /// inflection index (or with one in the older scheme, which isn't read).
+    pub fn inflected_forms(&self, entry: usize) -> Vec<String> {
+        match (&self.inflections, self.orth.get(entry), self.groups.get(entry)) {
+            (Some(index), Some(orth), Some(groups)) => infl::forms(index, &orth.key, groups),
+            _ => Vec::new(),
+        }
     }
 
     /// The book's title as its EXTH header updates it (EXTH 503), if it does.

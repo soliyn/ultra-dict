@@ -22,6 +22,8 @@ pub(crate) struct Header {
     pub encoding: u32,
     /// The first record of the orthographic index, if the book has one.
     pub orth_index: Option<usize>,
+    /// The first record of the inflection index, if the book has one.
+    pub infl_index: Option<usize>,
     /// Which trailing entries end each text record.
     pub extra_flags: u16,
     pub full_name: String,
@@ -40,6 +42,8 @@ impl Header {
         let encoding = field(0x1C)?;
         let orth = field(0x28)?;
         let orth_index = (orth != NONE).then_some(orth as usize);
+        let infl = field(0x2C)?;
+        let infl_index = (infl != NONE).then_some(infl as usize);
         let extra_flags = if header_length >= 0xE4 {
             u16_at(r, 0xF2).ok_or_else(|| corrupt("record 0 ends before its extra-data flags"))?
         } else {
@@ -60,7 +64,7 @@ impl Header {
                 }
             }
         }
-        Ok(Self { compression, text_records, encoding, orth_index, extra_flags, full_name, title })
+        Ok(Self { compression, text_records, encoding, orth_index, infl_index, extra_flags, full_name, title })
     }
 }
 
