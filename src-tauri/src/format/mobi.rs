@@ -9,12 +9,20 @@
 //! headword's locator packs the article's text record (16 bits), its offset
 //! in that record (16 bits) and its length (32 bits), computed while
 //! enumerating the headwords, which decompresses the whole text once.
-//! Opening reads only the headers and the indexes. Articles are returned as
+//! Opening reads only the headers and the index. Articles are returned as
 //! stored.
 //!
-//! Inflected forms are headwords too, whose entries are redirects (see
-//! [`Dictionary::redirect_target`]) to the key of the orth entry they
-//! inflect; their locators name that entry and sort after every article's.
+//! An index redirect (an article-less orth entry naming another by number,
+//! `24/7` → `twenty-four-seven`) is a headword too, whose entry redirects to
+//! the target's headword through [`Dictionary::redirect_target`], so the
+//! library follows it to every entry of that key. Its locator names record
+//! 0xFFFF, which no file has, and the target's entry number. A redirect
+//! outside the index, or to its own key, is left out.
+//!
+//! Inflected forms are redirect headwords the same way, to the key of the
+//! orth entry they inflect. Redirects' locators sort after every
+//! article's, so a word that is also a form of another shows its own
+//! entries first.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,13 +43,20 @@ impl Format for Mobi {
         &["mobi", "azw", "prc"]
     }
 
+    /// E-books share the suffixes: only a file whose record 0 declares an
+    /// orth index, or is a KF8 header (whose orth index field is unknown;
+    /// opening it then says KF8-only isn't supported), is a dictionary.
+    fn holds_dictionary(&self, path: &Path) -> bool {
+        mobi::declares_dictionary(path).unwrap_or(true)
+    }
+
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let book = mobi::Book::open(path).map_err(convert_error)?;
         let title = book.title().filter(|t| !t.trim().is_empty()).unwrap_or(book.full_name());
         let metadata = Metadata {
             title: display_title(Some(title), path),
-            description: None,
-            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+            description: book.description().map(str::to_owned),
+            details: details(&book),
         };
         Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
     }
@@ -73,28 +88,31 @@ impl Dictionary for MobiDictionary {
         };
         Box::new(self.targets().map(move |(text, target)| {
             let locator = match target {
-                Target::Article(article) => match map.locate(article).map(pack) {
-                    Some(locator) => locator,
+                Target::Article(article) => match map.locate(article) {
+                    Some(at) => pack(at),
                     None => return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text"))),
                 },
-                Target::Redirect(entry) => redirect_locator(entry),
+                Target::Redirect(to) => redirect_to(to),
             };
             Ok(Headword { text, locator })
         }))
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
-        match unpack(locator) {
-            Unpacked::Article(at) => self.book.read(at).map_err(convert_error),
-            Unpacked::Redirect(entry) => match self.book.orth_entries().get(entry) {
-                Some(target) => Ok(format!("{REDIRECT_MARK}{}", target.key)),
-                None => Err(FormatError::Corrupt(format!("no headword index entry {entry}"))),
-            },
+        let at = unpack(locator);
+        if (at.record, at.offset) == REDIRECT_AT {
+            let target = self
+                .book
+                .orth_entries()
+                .get(at.length as usize)
+                .ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
+            return Ok(format!("{REDIRECT}{}", target.key));
         }
+        self.book.read(at).map_err(convert_error)
     }
 
     fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
-        entry.strip_prefix(REDIRECT_MARK)
+        entry.strip_prefix(REDIRECT)
     }
 
     fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
@@ -104,12 +122,16 @@ impl Dictionary for MobiDictionary {
 
 impl MobiDictionary {
     /// Every headword and what it leads to, in index order: each orth entry
-    /// with an article, then the forms it inflects into (each form of one
-    /// key once, however many homographs or groups give it).
+    /// with an article or an index redirect, then the forms it inflects
+    /// into (each form of one key once, however many homographs or groups
+    /// give it).
     fn targets(&self) -> impl Iterator<Item = (String, Target)> + '_ {
         let mut seen: HashSet<(String, String)> = HashSet::new();
         self.book.orth_entries().iter().enumerate().flat_map(move |(i, entry)| {
-            let own = entry.article.map(|article| (entry.key.clone(), Target::Article(article)));
+            let own = match entry.article {
+                Some(article) => Some(Target::Article(article)),
+                None => self.index_redirect(entry).map(Target::Redirect),
+            };
             let forms: Vec<(String, Target)> = self
                 .book
                 .inflected_forms(i)
@@ -117,53 +139,72 @@ impl MobiDictionary {
                 .filter(|form| seen.insert((form.clone(), entry.key.clone())))
                 .map(|form| (form, Target::Redirect(i)))
                 .collect();
-            own.into_iter().chain(forms)
+            own.map(|target| (entry.key.clone(), target)).into_iter().chain(forms)
         })
+    }
+
+    /// The orth entry number an article-less `entry` redirects to (tag 22),
+    /// unless it points outside the index or to an entry of its own key,
+    /// which adds nothing.
+    fn index_redirect(&self, entry: &mobi::OrthEntry) -> Option<usize> {
+        let to = usize::try_from(entry.redirect?).ok()?;
+        let target = self.book.orth_entries().get(to)?;
+        (target.key != entry.key).then_some(to)
     }
 }
 
 /// What a headword leads to.
 enum Target {
     Article(mobi::Article),
-    /// A redirect to the key of the orth entry at this position: an
-    /// inflected form (or an index redirect) of it.
+    /// A redirect to the key of the orth entry at this position: an index
+    /// redirect's target, or the headword an inflected form inflects.
     Redirect(usize),
 }
 
-/// What [`Dictionary::entry`] returns for a redirect, before the target's
-/// key. No article starts with it, as no stored text holds a NUL there.
-const REDIRECT_MARK: &str = "\0redirect\0";
+/// The record and offset a redirect's locator names: no record has number
+/// 0xFFFF (a Palm database has at most 65,535, numbered from 0), so no
+/// article's locator names it, and it puts redirects after every article in
+/// locator order, so a word's own entries come before those it redirects
+/// to.
+const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
 
-/// The top 16 bits of a redirect's locator, where an article's has its text
-/// record: no record has this number (a Palm database has at most 65,535,
-/// numbered from 0), and it puts redirects after every article in locator
-/// order, so a word's own entries come before those it redirects to.
-const REDIRECT_RECORD: u16 = 0xFFFF;
+/// What [`Dictionary::entry`] returns for a redirect: this, then the target
+/// headword. The NUL keeps it from being mistaken for an article.
+const REDIRECT: &str = "\0redirect:";
+
+/// The locator of a headword redirecting to orth entry `to`: record
+/// and offset [`REDIRECT_AT`], the entry number in the length's place.
+/// Index redirects and inflected forms both use it.
+fn redirect_to(to: usize) -> EntryLocator {
+    let (record, offset) = REDIRECT_AT;
+    pack(mobi::Locator { record, offset, length: to as u32 })
+}
+
+/// What the book declares about itself, omitting what it doesn't.
+fn details(book: &mobi::Book) -> FileDetails {
+    let joined = |names: Vec<&str>| (!names.is_empty()).then(|| names.join("; "));
+    let declared = [
+        ("Author", joined(book.authors())),
+        ("Publisher", joined(book.publishers())),
+        ("Input language", book.input_language()),
+        ("Output language", book.output_language()),
+        ("Creator", book.creator()),
+    ];
+    FileDetails {
+        format: FORMAT_NAME.to_owned(),
+        other: declared.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))).collect(),
+        ..FileDetails::default()
+    }
+}
 
 /// `at` as a locator: record, offset and length in 16, 16 and 32 bits.
 fn pack(at: mobi::Locator) -> EntryLocator {
     EntryLocator::from_raw((u64::from(at.record) << 48) | (u64::from(at.offset) << 32) | u64::from(at.length))
 }
 
-/// The locator of a redirect to orth entry `entry`.
-fn redirect_locator(entry: usize) -> EntryLocator {
-    EntryLocator::from_raw((u64::from(REDIRECT_RECORD) << 48) | (entry as u64 & 0xFFFF_FFFF_FFFF))
-}
-
-/// What a locator names.
-enum Unpacked {
-    Article(mobi::Locator),
-    Redirect(usize),
-}
-
-fn unpack(locator: EntryLocator) -> Unpacked {
+fn unpack(locator: EntryLocator) -> mobi::Locator {
     let raw = locator.to_raw();
-    let record = (raw >> 48) as u16;
-    if record == REDIRECT_RECORD {
-        Unpacked::Redirect((raw & 0xFFFF_FFFF_FFFF) as usize)
-    } else {
-        Unpacked::Article(mobi::Locator { record, offset: (raw >> 32) as u16, length: raw as u32 })
-    }
+    mobi::Locator { record: (raw >> 48) as u16, offset: (raw >> 32) as u16, length: raw as u32 }
 }
 
 fn convert_error(error: mobi::Error) -> FormatError {
@@ -171,5 +212,8 @@ fn convert_error(error: mobi::Error) -> FormatError {
         mobi::Error::Io(e) => FormatError::Io(e),
         mobi::Error::Unsupported(what) => FormatError::Unsupported(what),
         mobi::Error::Corrupt(what) => FormatError::Corrupt(what),
+        mobi::Error::Drm => FormatError::Refused("This dictionary is DRM-protected and can't be read"),
+        mobi::Error::Kf8Only => FormatError::Refused("KF8-only Kindle dictionaries aren't supported yet"),
+        mobi::Error::NotADictionary => FormatError::Refused("Not a dictionary (no headword index)"),
     }
 }

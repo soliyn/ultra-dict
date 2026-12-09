@@ -111,7 +111,7 @@ Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster
 ### Files
 
 - **Suffixes:** `.mobi`, `.azw` and `.prc`, added like any dictionary ("Add file" or a folder scan). Not `.azw3`.
-- **Folder scans** add a file with one of these suffixes only if it is a dictionary: a cheap peek at the PDB header and record 0 must find a MOBI header that declares an orthographic index. Ordinary Kindle e-books, and PalmDOC files without a MOBI header, are skipped.
+- **Folder scans** add a file with one of these suffixes only if it is a dictionary: a cheap peek at the PDB header and record 0 must find a MOBI header that declares an orthographic index, or a KF8 header (file version 8: whether a KF8 dictionary declares one there is unknown, so a KF8-only file is always added, to show its KF8 error). Ordinary Kindle e-books, and PalmDOC files without a MOBI header, are skipped. A file the peek can't read is added, to show why.
 - **"Add file"** on a file that isn't a dictionary gives an `error` row: "Not a dictionary (no headword index)".
 - **DRM:** a non-zero encryption field gives `error` "This dictionary is DRM-protected and can't be read". DRM is never removed or bypassed.
 - **KF8:** a KF8-only file (record 0's file version 8) gives `error` "KF8-only Kindle dictionaries aren't supported yet". A combined MOBI 6 + KF8 file is read through its MOBI 6 part, which is complete by itself; the KF8 part is ignored.
@@ -131,6 +131,7 @@ Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster
 ### Locator and reading
 
 - HUFF/CDIC text records decompress to varying sizes (at most 4096 bytes), so a text position can't be mapped to a record by division. The indexer, which decompresses the whole text once anyway, computes each entry's record number, offset in that record and length, and the adapter packs them into the 64-bit `EntryLocator` (16 + 16 + 32 bits; a PDB has at most 65,535 records, and a record at most 64 KiB, below).
+- A redirect headword's locator (an index redirect or an inflected form) names record 0xFFFF, which no file has, and the target orth entry's number. The library lists a word's entries in locator order, as unsigned 64-bit numbers, so redirects come after the word's own articles.
 - Opening a reader parses record 0 and the indexes (enough for redirects and link targets), never the whole text. Reading an entry decompresses only the records it covers, strips their trailing entries as the extra-data flags say, joins them and only then decodes the text (a UTF-8 character can span two records).
 - The text is clamped to record 0's text length: a dictionary's records can run past it with a trailing script (MW).
 - **Front matter**, the text before the first entry, is not exposed, nor is the cover.

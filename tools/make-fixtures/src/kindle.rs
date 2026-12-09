@@ -104,6 +104,116 @@ pub fn plain_keys() -> Book {
     }
 }
 
+/// An orth entry without an article that redirects (tag 22) to another.
+pub struct Redirect {
+    pub key: &'static str,
+    pub target: Target,
+}
+
+/// What a [`Redirect`] points to.
+#[derive(Clone, Copy)]
+pub enum Target {
+    /// The `n`th (from 0) orth entry with an article whose key is this.
+    Entry(&'static str, usize),
+    /// This global entry number, as it is (to point outside the index).
+    Number(u32),
+}
+
+/// `redirects.mobi`: plain UTF-8 keys, index redirects among the articles
+/// (`24/7` to `twenty-four-seven`, `A` to `a`, `home` to the second of the
+/// homographs `house`), one to its own key (`3-D`) and one to an entry
+/// number past the index's end (`nowhere`).
+pub fn redirects() -> (Book, Extra) {
+    let book = Book {
+        pdb_name: "redirects_test",
+        full_name: "Redirects Test",
+        title: None,
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![
+            article("3-D", "<div><b>3-D</b> three-dimensional.</div>"),
+            article("a", "<div><b>a</b> the first letter.</div>"),
+            article("house", "<div><b>house</b> <sup>1</sup> a building to live in.</div>"),
+            article("house", "<div><b>house</b> <sup>2</sup> to give a home to.</div>"),
+            article("twenty-four-seven", "<div><b>twenty-four-seven</b> all the time.</div>"),
+        ],
+        back: "</body></html>",
+    };
+    let redirects = vec![
+        Redirect { key: "24/7", target: Target::Entry("twenty-four-seven", 0) },
+        Redirect { key: "3-D", target: Target::Entry("3-D", 0) },
+        Redirect { key: "A", target: Target::Entry("a", 0) },
+        Redirect { key: "home", target: Target::Entry("house", 1) },
+        Redirect { key: "nowhere", target: Target::Number(999) },
+    ];
+    (book, Extra { redirects, ..Extra::default() })
+}
+
+/// What a fixture holds beyond its articles: more EXTH records in record 0
+/// (after the title's), the dictionary's input and output locale codes, and
+/// index redirects.
+pub struct Extra {
+    pub exth: Vec<(u32, Vec<u8>)>,
+    pub languages: (u32, u32),
+    pub redirects: Vec<Redirect>,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        // English to Russian.
+        Self { exth: Vec::new(), languages: (0x09, 0x19), redirects: Vec::new() }
+    }
+}
+
+/// `metadata.mobi`: one article, and every EXTH record the Dictionaries
+/// page shows (two authors, a publisher, a description, the creator tool
+/// and the languages), plus a cover offset (EXTH 201) that must not become
+/// the icon.
+pub fn metadata() -> (Book, Extra) {
+    let text = |s: &str| s.as_bytes().to_vec();
+    let number = |n: u32| n.to_be_bytes().to_vec();
+    let book = Book {
+        pdb_name: "metadata_test",
+        full_name: "Metadata Test (full name)",
+        title: Some("Metadata Test"),
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    let exth = vec![
+        (100, text("Jane Doe")),
+        (100, text("John Roe")),
+        (101, text("Test Press")),
+        (103, text("A <b>test</b> dictionary.")),
+        (201, number(0)),
+        (204, number(200)),
+        (205, number(2)),
+        (206, number(9)),
+        (207, number(0)),
+        (535, text("0730-890adc2")),
+        (524, text("en")),
+        (531, text("en-gb")),
+        (532, text("ru")),
+    ];
+    (book, Extra { exth, languages: (0x09, 0x19), ..Extra::default() })
+}
+
+/// `untitled.mobi`: no EXTH, an empty full name and no locale codes, so
+/// its title is its file name and it declares no languages.
+pub fn untitled() -> (Book, Extra) {
+    let book = Book {
+        pdb_name: "untitled",
+        full_name: "",
+        title: None,
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    (book, Extra { languages: (0, 0), ..Extra::default() })
+}
+
 fn article(headword: &'static str, html: &str) -> Article {
     Article { headword, html: html.to_owned(), groups: Vec::new() }
 }
@@ -205,22 +315,70 @@ impl Book {
 
     /// The `.mobi` file.
     pub fn write(&self) -> Vec<u8> {
+        self.write_with(&Extra::default())
+    }
+
+    /// The orth index's entries: the articles' and `redirects`, by key
+    /// bytes (an article before a redirect of the same key), each redirect
+    /// given the global number of its target.
+    pub fn orth_rows(&self, redirects: &[Redirect]) -> Vec<(&'static str, OrthValue)> {
+        let (_, index) = self.text_and_index();
+        let mut rows: Vec<(&'static str, Option<Target>, OrthValue)> = index
+            .into_iter()
+            .map(|(key, start, length, _)| (key, None, OrthValue::Article(start, length)))
+            .chain(redirects.iter().map(|r| (r.key, Some(r.target), OrthValue::Redirect(0))))
+            .collect();
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let articles: Vec<(&'static str, bool)> = rows.iter().map(|r| (r.0, r.1.is_none())).collect();
+        rows.into_iter()
+            .map(|(key, target, value)| match target {
+                None => (key, value),
+                Some(Target::Number(n)) => (key, OrthValue::Redirect(n)),
+                Some(Target::Entry(to, nth)) => {
+                    let n = articles
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &(k, is_article))| k == to && is_article)
+                        .nth(nth)
+                        .map(|(i, _)| i as u32)
+                        .unwrap_or_else(|| panic!("no article {to} #{nth}"));
+                    (key, OrthValue::Redirect(n))
+                }
+            })
+            .collect()
+    }
+
+    /// The `.mobi` file, with `extra` in record 0 and its redirects in the
+    /// orth index.
+    pub fn write_with(&self, extra: &Extra) -> Vec<u8> {
         let (text, index) = self.text_and_index();
         let text_records = text_records(&text);
-        let (groups, infl) = if index.iter().any(|e| !e.3.is_empty()) {
-            let (groups, infl) = inflection_index(&index);
+        let rows = self.orth_rows(&extra.redirects);
+        // Article rows keep the index's order, so each takes the next
+        // article's groups; redirects have none.
+        let mut article_groups = index.iter().map(|e| e.3);
+        let row_groups: Vec<&[Group]> = rows
+            .iter()
+            .map(|row| match row.1 {
+                OrthValue::Article(..) => article_groups.next().unwrap(),
+                OrthValue::Redirect(_) => &[],
+            })
+            .collect();
+        let (groups, infl) = if row_groups.iter().any(|g| !g.is_empty()) {
+            let (groups, infl) = inflection_index(&row_groups);
             (Some(groups), infl)
         } else {
             (None, Vec::new())
         };
-        let orth = orth_index(self.keys, &index, groups.as_deref());
+        let orth = orth_index(self.keys, &rows, groups.as_deref());
 
         // Records: 0, the text, the orth index (meta, data), then the
         // inflection index (meta, data) if there is one.
         let first_orth = 1 + text_records.len();
         let first_infl = (!infl.is_empty()).then_some(first_orth + orth.len());
         let first_non_book = first_orth;
-        let record0 = self.record0(&text, text_records.len(), first_orth, first_infl, first_non_book);
+        let indexes = Indexes { orth: first_orth, infl: first_infl, first_non_book };
+        let record0 = self.record0(&text, text_records.len(), &indexes, extra);
         let mut records = vec![record0];
         records.extend(text_records);
         records.extend(orth);
@@ -228,14 +386,8 @@ impl Book {
         pdb(self.pdb_name, &records)
     }
 
-    fn record0(
-        &self,
-        text: &[u8],
-        text_record_count: usize,
-        orth: usize,
-        infl: Option<usize>,
-        first_non_book: usize,
-    ) -> Vec<u8> {
+    fn record0(&self, text: &[u8], text_record_count: usize, indexes: &Indexes, extra: &Extra) -> Vec<u8> {
+        let &Indexes { orth, infl, first_non_book } = indexes;
         const HEADER_LENGTH: u32 = 0xE8;
         let mut r = Vec::new();
         // PalmDOC header.
@@ -264,14 +416,16 @@ impl Book {
         }
         set(0x50, first_non_book as u32);
         set(0x5C, 0x09); // English
-        set(0x60, 0x09);
-        set(0x64, 0x19); // English to Russian
+        set(0x60, extra.languages.0);
+        set(0x64, extra.languages.1);
         set(0x68, 6); // minimum reader version
         set(0x6C, u32::MAX); // no images
-        set(0x80, if self.title.is_some() { 0x40 } else { 0 });
+        let mut exth_records: Vec<(u32, &[u8])> = self.title.map(|title| (503, title.as_bytes())).into_iter().collect();
+        exth_records.extend(extra.exth.iter().map(|(kind, data)| (*kind, data.as_slice())));
+        set(0x80, if exth_records.is_empty() { 0 } else { 0x40 });
         // 0xF2: the extra-data flags (a u16), in the high half of the u32 at 0xF0.
         set(0xF0, u32::from(EXTRA_FLAGS));
-        let exth = self.title.map(|title| exth(&[(503, title.as_bytes())])).unwrap_or_default();
+        let exth = if exth_records.is_empty() { Vec::new() } else { exth(&exth_records) };
         let name_offset = 16 + mobi.len() + exth.len();
         mobi[0x54 - 0x10..0x58 - 0x10].copy_from_slice(&(name_offset as u32).to_be_bytes());
         mobi[0x58 - 0x10..0x5C - 0x10].copy_from_slice(&(self.full_name.len() as u32).to_be_bytes());
@@ -291,7 +445,7 @@ impl Book {
 const EXTRA_FLAGS: u16 = 0x3;
 
 /// An EXTH block of `(type, data)` records.
-fn exth(records: &[(u32, &[u8])]) -> Vec<u8> {
+pub(crate) fn exth(records: &[(u32, &[u8])]) -> Vec<u8> {
     let mut body = Vec::new();
     for (kind, data) in records {
         put_u32(&mut body, *kind);
@@ -376,18 +530,40 @@ pub fn palmdoc(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Where record 0 says the indexes are: the orth index, the inflection
+/// index if any, and the first record after the book.
+struct Indexes {
+    orth: usize,
+    infl: Option<usize>,
+    first_non_book: usize,
+}
+
+/// What an orth entry holds.
+#[derive(Clone, Copy, Debug)]
+pub enum OrthValue {
+    /// An article's start and length (tags 1 and 2).
+    Article(usize, usize),
+    /// A redirect to this global entry number (tag 22).
+    Redirect(u32),
+}
+
 /// The orthographic index: a meta record (INDX header, TAGX, the ORDT
 /// tables for ORDT keys) and one data record of entries with tags 1 (start)
-/// and 2 (length), and with `groups`, each entry's inflection groups (tag
-/// 42: global entry numbers in the inflection index).
-fn orth_index(keys: Keys, entries: &[IndexEntry<'_>], groups: Option<&[Vec<u32>]>) -> Vec<Vec<u8>> {
+/// and 2 (length), or tag 22 (a redirect) if any entry is one, and with
+/// `groups`, each entry's inflection groups (tag 42: global entry numbers
+/// in the inflection index).
+fn orth_index(keys: Keys, entries: &[(&str, OrthValue)], groups: Option<&[Vec<u32>]>) -> Vec<Vec<u8>> {
     const HEADER: usize = 0xC0;
     // TAGX: tag 1 and 2, one value each, bits 0x01 and 0x02 of one control
-    // byte; tag 42 in bits 0x0C if the book has inflections.
+    // byte; tag 22 at bit 0x04 if there are redirects; tag 42 in bits 0x18
+    // if the book has inflections.
     let mut tagx = b"TAGX".to_vec();
     let mut tags: Vec<[u8; 4]> = vec![[1, 1, 0x01, 0], [2, 1, 0x02, 0]];
+    if entries.iter().any(|e| matches!(e.1, OrthValue::Redirect(_))) {
+        tags.push([22, 1, 0x04, 0]);
+    }
     if groups.is_some() {
-        tags.push([42, 1, 0x0C, 0]);
+        tags.push([42, 1, GROUPS_MASK, 0]);
     }
     tags.push([0, 0, 0, 1]);
     put_u32(&mut tagx, 12 + 4 * tags.len() as u32);
@@ -450,18 +626,27 @@ fn orth_index(keys: Keys, entries: &[IndexEntry<'_>], groups: Option<&[Vec<u32>]
     set(&mut data, 4, HEADER as u32);
     set(&mut data, 12, 1);
     let mut offsets = Vec::new();
-    for (i, &(key, start, length, _)) in entries.iter().enumerate() {
+    for (i, &(key, value)) in entries.iter().enumerate() {
         offsets.push(data.len() as u16);
         let key = key_bytes(key);
         data.push(key.len() as u8);
         data.extend(&key);
         let entry_groups = groups.map(|g| g[i].as_slice()).unwrap_or_default();
-        let (bits, prefix) = value_count(0x0C, entry_groups);
-        data.push(0x03 | bits); // tags 1 and 2, one value each, and tag 42
+        let (group_bits, group_prefix) = value_count(GROUPS_MASK, entry_groups);
         // Tag 42's byte count, if any, comes with the counts, before the values.
-        data.extend(prefix);
-        data.extend(varint(start as u32));
-        data.extend(varint(length as u32));
+        match value {
+            OrthValue::Article(start, length) => {
+                data.push(0x03 | group_bits); // tags 1 and 2, one value each
+                data.extend(group_prefix);
+                data.extend(varint(start as u32));
+                data.extend(varint(length as u32));
+            }
+            OrthValue::Redirect(target) => {
+                data.push(0x04 | group_bits); // tag 22, one value
+                data.extend(group_prefix);
+                data.extend(varint(target));
+            }
+        }
         for &group in entry_groups {
             data.extend(varint(group));
         }
@@ -482,6 +667,9 @@ fn orth_index(keys: Keys, entries: &[IndexEntry<'_>], groups: Option<&[Vec<u32>]
     vec![meta, data]
 }
 
+/// The orth index's control bits for tag 42 (inflection groups).
+const GROUPS_MASK: u8 = 0x18;
+
 /// The control bits saying that a tag with the two-bit `mask` has `values`,
 /// and what goes before the values: nothing for up to two values, else (all
 /// the mask's bits set) a varint giving their length in bytes.
@@ -494,15 +682,16 @@ fn value_count(mask: u8, values: &[u32]) -> (u8, Vec<u8>) {
     }
 }
 
-/// The inflection index for `entries`: a meta record (INDX header with code
-/// 65001, and the TAGX kindlegen writes: tags 5, 26 and 27) and one data
-/// record holding a group entry per inflection group (an empty key; tag 5,
-/// the inflection names, all 0 as there is no CNCX; tag 26, the rules'
-/// entry numbers), then a rule entry per distinct rule (the rule as its
-/// key, no tags). Also returns each orth entry's group numbers.
-fn inflection_index(entries: &[IndexEntry<'_>]) -> (Vec<Vec<u32>>, Vec<Vec<u8>>) {
+/// The inflection index for the orth entries' `entries` (each entry's
+/// groups): a meta record (INDX header with code 65001, and the TAGX
+/// kindlegen writes: tags 5, 26 and 27) and one data record holding a group
+/// entry per inflection group (an empty key; tag 5, the inflection names,
+/// all 0 as there is no CNCX; tag 26, the rules' entry numbers), then a
+/// rule entry per distinct rule (the rule as its key, no tags). Also
+/// returns each orth entry's group numbers.
+fn inflection_index(entries: &[&[Group]]) -> (Vec<Vec<u32>>, Vec<Vec<u8>>) {
     const HEADER: usize = 0xC0;
-    let groups: Vec<&Group> = entries.iter().flat_map(|e| e.3.iter()).collect();
+    let groups: Vec<&Group> = entries.iter().flat_map(|e| e.iter()).collect();
     let mut rules: Vec<&[u8]> = Vec::new();
     for &rule in groups.iter().flat_map(|g| g.iter()) {
         if !rules.contains(&rule) {
@@ -513,7 +702,7 @@ fn inflection_index(entries: &[IndexEntry<'_>]) -> (Vec<Vec<u32>>, Vec<Vec<u8>>)
     let mut numbers = Vec::new();
     let mut next = 0u32;
     for entry in entries {
-        let count = entry.3.len() as u32;
+        let count = entry.len() as u32;
         numbers.push((next..next + count).collect());
         next += count;
     }
@@ -591,7 +780,7 @@ fn varint(mut value: u32) -> Vec<u8> {
 }
 
 /// A Palm database of `records`.
-fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn pdb(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
     let mut out = vec![0u8; 78];
     out[..name.len()].copy_from_slice(name.as_bytes());
     out[60..68].copy_from_slice(b"BOOKMOBI");
@@ -619,20 +808,32 @@ fn put_u32(out: &mut Vec<u8>, value: u32) {
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
 pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([
+    let mut files = BTreeMap::from([
         ("basic.mobi", basic().write()),
         ("plain-keys.mobi", plain_keys().write()),
         ("inflections.mobi", inflections().write()),
-    ])
+    ]);
+    files.insert("metadata.mobi", write(metadata()));
+    files.insert("untitled.mobi", write(untitled()));
+    files.insert("redirects.mobi", write(redirects()));
+    files
+}
+
+fn write((book, extra): (Book, Extra)) -> Vec<u8> {
+    book.write_with(&extra)
 }
 
 /// The same fixtures in `mobi/`, for the app's tests.
 pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([
+    let mut files = BTreeMap::from([
         ("mobi/basic.mobi", basic().write()),
         ("mobi/plain-keys.mobi", plain_keys().write()),
         ("mobi/inflections.mobi", inflections().write()),
-    ])
+    ]);
+    files.insert("mobi/metadata.mobi", write(metadata()));
+    files.insert("mobi/untitled.mobi", write(untitled()));
+    files.insert("mobi/redirects.mobi", write(redirects()));
+    files
 }
 
 /// One orth index entry as the fixtures write it: headword, start, length
@@ -667,6 +868,53 @@ pub fn verify(dir: &Path) {
     let expected: Vec<(&str, Vec<String>)> =
         INFLECTED_FORMS.iter().map(|&(key, forms)| (key, forms.iter().map(|&f| f.to_owned()).collect())).collect();
     assert_eq!(forms, expected, "inflections.mobi");
+    verify_metadata(dir);
+    verify_redirects(dir);
     let (text, _) = basic().text_and_index();
     assert!(text.len() > RECORD_SIZE && text[RECORD_SIZE] & 0xC0 == 0x80, "basic.mobi splits a character");
+}
+
+/// Reads `redirects.mobi` back: every key in index order, each article's
+/// bounds and text, and each redirect's target number.
+fn verify_redirects(dir: &Path) {
+    let path = dir.join("redirects.mobi");
+    let opened = mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (book, extra) = redirects();
+    let (text, _) = book.text_and_index();
+    let rows = book.orth_rows(&extra.redirects);
+    let map = opened.text_map().unwrap_or_else(|e| panic!("redirects.mobi: {e}"));
+    assert_eq!(opened.orth_entries().len(), rows.len(), "redirects.mobi");
+    for (entry, &(key, value)) in opened.orth_entries().iter().zip(&rows) {
+        assert_eq!(entry.key, key, "redirects.mobi");
+        match value {
+            OrthValue::Article(start, length) => {
+                let article = entry.article.unwrap_or_else(|| panic!("redirects.mobi {key}: no article"));
+                assert_eq!((article.start as usize, article.length as usize), (start, length), "redirects.mobi {key}");
+                assert_eq!(entry.redirect, None, "redirects.mobi {key}");
+                let locator = map.locate(article).unwrap_or_else(|| panic!("redirects.mobi {key}: not located"));
+                let read = opened.read(locator).unwrap_or_else(|e| panic!("redirects.mobi {key}: {e}"));
+                assert_eq!(read.as_bytes(), &text[start..start + length], "redirects.mobi {key}");
+            }
+            OrthValue::Redirect(n) => {
+                assert_eq!((entry.article, entry.redirect), (None, Some(n)), "redirects.mobi {key}");
+            }
+        }
+    }
+}
+
+/// Checks that `metadata.mobi` and `untitled.mobi` read back with the
+/// metadata they were written with.
+fn verify_metadata(dir: &Path) {
+    let open = |name: &str| {
+        let path = dir.join(name);
+        mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let book = open("metadata.mobi");
+    assert_eq!(book.title(), Some("Metadata Test"), "metadata.mobi");
+    assert_eq!(book.authors(), ["Jane Doe", "John Roe"], "metadata.mobi");
+    assert_eq!(book.publishers(), ["Test Press"], "metadata.mobi");
+    assert_eq!(book.input_language().as_deref(), Some("en-gb"), "metadata.mobi");
+    let untitled = open("untitled.mobi");
+    assert_eq!((untitled.title(), untitled.full_name()), (None, ""), "untitled.mobi");
+    assert_eq!(untitled.input_language(), None, "untitled.mobi");
 }

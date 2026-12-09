@@ -183,7 +183,40 @@ The text starts with front matter (`<mbp:pagebreak/>` included), padded so that 
 | `unwind` | `04 u n 01 r e` | `rewind` |
 | `кошка` | `03 B0 D0 02 B8 D0`, `03 B0` (half a character), `13 13 s` (cursor before the start) | `кошки` |
 
-`make-fixtures` reads all three back through the `mobi` crate and checks every key, start, length and article, and `inflections.mobi`'s forms. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+`metadata.mobi` and `untitled.mobi` (plain UTF-8 keys, one article, `apple`) are for the title and the dictionary's details. `metadata.mobi` has EXTH 503 "Metadata Test" (full name "Metadata Test (full name)"), two authors (EXTH 100 "Jane Doe", "John Roe"), a publisher (101 "Test Press"), a description (103 "A `<b>test</b>` dictionary."), a cover offset (201, which must not become the icon), the creator tool (204 = 200, kindlegen for Windows; 205–207 = 2.9.0; 535 build tag "0730-890adc2"), and the languages 524 "en", 531 "en-gb" and 532 "ru", which win over the header's locale codes. `untitled.mobi` has no EXTH, an empty full name and locale codes 0 (none), so its title is its file name and it declares nothing else; `make-fixtures` checks both read back with their metadata. The other fixtures' locale codes are English (`0x09`) to Russian (`0x19`).
+
+`make-fixtures` reads these back through the `mobi` crate and checks every key, start, length and article, and `inflections.mobi`'s forms. The `mobi` crate's tests read the same files (`crates/mobi/tests/fixtures/`).
+
+#### `mobi/redirects.mobi`
+
+Plain UTF-8 keys, full name "Redirects Test", no EXTH. Its orthographic index adds tag 22 (one value, control bit `0x04`): article-less entries redirecting to another entry by its global number. In index order:
+
+| # | Key | What it is |
+|---|---|---|
+| 0 | `24/7` | redirect to 9, `twenty-four-seven` |
+| 1 | `3-D` | an article |
+| 2 | `3-D` | redirect to 1, its own key (the app leaves it out) |
+| 3 | `A` | redirect to 4, `a` (a key folding alike) |
+| 4 | `a` | an article |
+| 5 | `home` | redirect to 7, the second of the homographs `house` |
+| 6, 7 | `house` ×2 | homographs, `<sup>1</sup>` then `<sup>2</sup>` |
+| 8 | `nowhere` | redirect to 999, past the index (the app leaves it out) |
+| 9 | `twenty-four-seven` | an article |
+
+`make-fixtures` reads it back and checks every key, article and redirect number.
+
+### `mobi/` — `drm.mobi`, `kf8-only.mobi`, `combined.mobi`, `ebook.mobi`
+
+What isn't read as an ordinary MOBI 6 dictionary (`docs/research/mobi-format.md` section 9), written by `tools/make-fixtures/src/kindle_refusals.rs` from the books above:
+
+| File | What it is |
+|---|---|
+| `drm.mobi` | `basic.mobi` with encryption 2 (only the flag; the text isn't encrypted) |
+| `kf8-only.mobi` | `plain-keys.mobi` with file version 8 and no orth index declared, so that a folder scan must keep it by its version alone (no real KF8 dictionary was available to show what one declares) |
+| `combined.mobi` | `plain-keys.mobi` as the MOBI 6 part, EXTH 121 naming the KF8 part's record 0, then the `BOUNDARY` record and a KF8 part of only a version-8 record 0 |
+| `ebook.mobi` | a MOBI 6 book of plain text with no orth index |
+
+`make-fixtures` checks each refusal's error, that `combined.mobi` reads as `plain-keys.mobi` does, and what the folder-scan peek says of each. The `mobi` crate's tests read the same files.
 
 ### Not covered
 

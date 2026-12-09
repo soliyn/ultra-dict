@@ -14,6 +14,9 @@ const UTF8_KEYS: u32 = 65001;
 const TAG_START: u8 = 1;
 const TAG_LENGTH: u8 = 2;
 const TAG_INFLECTION_GROUPS: u8 = 42;
+/// Orthographic index tag: the global number of the entry this one
+/// redirects to.
+const TAG_REDIRECT: u8 = 22;
 
 /// Inflection index tag: a group's rules.
 const TAG_RULES: u8 = 26;
@@ -77,7 +80,9 @@ pub(crate) fn read_orth(records: &mut Reader<'_>, first: usize) -> Result<(Vec<O
                 }),
                 _ => None,
             };
-            out.push(OrthEntry { key, article });
+            // A number past `u32` points outside the index as surely as any.
+            let redirect = entry.first(TAG_REDIRECT).map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+            out.push(OrthEntry { key, article, redirect });
         }
     }
     Ok((out, groups))
