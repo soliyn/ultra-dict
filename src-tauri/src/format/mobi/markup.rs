@@ -17,6 +17,8 @@
 //! headword [`clean`]'s caller names for its position, or plain text if it
 //! names none.
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
 /// Elements unwrapped: the tag goes, the content stays. Every `mbp:` element
 /// too (`<mbp:pagebreak/>` is empty, so it simply goes).
 const UNWRAPPED: &[&str] = &["vr", "tts", "frontmatterhead", "defanghtml", "html", "body"];
@@ -322,16 +324,12 @@ fn length(value: &str) -> Option<(bool, String)> {
     Some((negative, format!("{number}{unit}")))
 }
 
+/// What [`url_encoded`] leaves as it is: RFC 3986's unreserved characters.
+const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+
 /// `text` for a URL, percent-encoding all but unreserved characters.
 fn url_encoded(text: &str) -> String {
-    let mut url = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => url.push(byte as char),
-            _ => url.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    url
+    utf8_percent_encode(text, UNRESERVED).to_string()
 }
 
 /// Whether an attribute value is a `javascript:` URL, as a browser would read

@@ -117,32 +117,37 @@ impl Dictionary for MobiDictionary {
         Box::new(self.targets().map(move |(text, target)| {
             let locator = match target {
                 Target::Article(article, n) => match map.locate(article) {
-                    Ok(at) => pack(at.record, at.offset, n),
-                    Err(mobi::Unlocated::Lost) => pack(LOST_AT.0, LOST_AT.1, n),
+                    Ok(at) => pack(Place::Article { record: at.record, offset: at.offset, entry: n }),
+                    Err(mobi::Unlocated::Lost) => pack(Place::Lost(n)),
                     Err(mobi::Unlocated::Outside) => {
                         return Err(FormatError::Corrupt(format!("the article of {text:?} lies outside the text")));
                     }
                 },
-                Target::Redirect(to) => redirect_to(to),
+                Target::Redirect(to) => pack(Place::Redirect(to)),
             };
             Ok(Headword { text, locator })
         }))
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
-        let (record, offset, n) = unpack(locator);
-        let entry = self.book.orth_entries().get(n);
-        if (record, offset) == REDIRECT_AT {
-            let target =
-                entry.ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
-            return Ok(format!("{REDIRECT}{}", target.key));
-        }
-        if (record, offset) == LOST_AT {
-            return Err(FormatError::Corrupt(
-                "a damaged text record before this article hides where the article is".to_owned(),
-            ));
-        }
-        let (entry, article) = entry
+        let (record, offset, n) = match unpack(locator) {
+            Place::Article { record, offset, entry } => (record, offset, entry),
+            Place::Redirect(to) => {
+                let target = self.book.orth_entries().get(to).ok_or_else(|| {
+                    FormatError::Corrupt("the entry redirects outside the headword index".to_owned())
+                })?;
+                return Ok(redirect_entry(&target.key));
+            }
+            Place::Lost(_) => {
+                return Err(FormatError::Corrupt(
+                    "a damaged text record before this article hides where the article is".to_owned(),
+                ));
+            }
+        };
+        let (entry, article) = self
+            .book
+            .orth_entries()
+            .get(n)
             .and_then(|e| Some((e, e.article?)))
             .ok_or_else(|| FormatError::Corrupt("no such article in the headword index".to_owned()))?;
         let html = self.book.read(mobi::Locator { record, offset, length: article.length }).map_err(convert_error)?;
@@ -228,29 +233,14 @@ enum Target {
     Redirect(usize),
 }
 
-/// The record and offset a redirect's locator names: no record has number
-/// 0xFFFF (a Palm database has at most 65,535, numbered from 0), so no
-/// article's locator names it, and it puts redirects after every article in
-/// locator order, so a word's own entries come before those it redirects
-/// to.
-const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
-
-/// The record and offset a lost article's locator names: one that starts
-/// in or after a HUFF/CDIC text record that won't decompress, so its record
-/// is unknown. Record 0 holds the headers, never text, so no article's
-/// locator names it; reading the entry is an error, for that entry alone.
-const LOST_AT: (u16, u16) = (0, 0);
-
 /// What [`Dictionary::entry`] returns for a redirect: this, then the target
 /// headword. The NUL keeps it from being mistaken for an article.
 const REDIRECT: &str = "\0redirect:";
 
-/// The locator of a headword redirecting to orth entry `to`: record
-/// and offset [`REDIRECT_AT`], and the target's entry number. Index
-/// redirects and inflected forms both use it.
-fn redirect_to(to: usize) -> EntryLocator {
-    let (record, offset) = REDIRECT_AT;
-    pack(record, offset, to)
+/// The entry of a headword whose locator is a [`Place::Redirect`] to an
+/// entry of `key`, which [`Dictionary::redirect_target`] reads back.
+fn redirect_entry(key: &str) -> String {
+    format!("{REDIRECT}{key}")
 }
 
 /// What the book declares about itself, omitting what it doesn't.
@@ -270,19 +260,50 @@ fn details(book: &mobi::Book) -> FileDetails {
     }
 }
 
-/// A locator: a text record, an offset in it and an orth entry number, in
-/// 16, 16 and 32 bits. The entry gives the article's length, and which
-/// entry is shown (for its links).
-fn pack(record: u16, offset: u16, entry: usize) -> EntryLocator {
+/// What a locator names. Each packs into an [`EntryLocator`] as a text
+/// record, an offset in it and an orth entry number, in 16, 16 and 32 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// An article: where it starts, and its orth entry, which gives its
+    /// length and tells which entry is shown (for its links).
+    Article { record: u16, offset: u16, entry: usize },
+    /// A redirect to the key of this orth entry (an index redirect or an
+    /// inflected form): record 0xFFFF, which no file has (a Palm database
+    /// has at most 65,535 records, numbered from 0), offset 0. It sorts
+    /// after every article in locator order, so a word's own entries come
+    /// before those it redirects to.
+    Redirect(usize),
+    /// The article of this orth entry, which starts in or after a HUFF/CDIC
+    /// text record that won't decompress, so its record is unknown: record
+    /// 0, which holds the headers, never text, offset 0. Reading it is an
+    /// error, for that entry alone.
+    Lost(usize),
+}
+
+/// The record and offset of a [`Place::Redirect`] and a [`Place::Lost`].
+const REDIRECT_AT: (u16, u16) = (0xFFFF, 0);
+const LOST_AT: (u16, u16) = (0, 0);
+
+fn pack(place: Place) -> EntryLocator {
+    let ((record, offset), entry) = match place {
+        Place::Article { record, offset, entry } => ((record, offset), entry),
+        Place::Redirect(entry) => (REDIRECT_AT, entry),
+        Place::Lost(entry) => (LOST_AT, entry),
+    };
     // An index of more than 2^32 entries can't fit in a PDB's records.
     let entry = entry as u32;
     EntryLocator::from_raw((u64::from(record) << 48) | (u64::from(offset) << 32) | u64::from(entry))
 }
 
 /// What [`pack`] packed.
-fn unpack(locator: EntryLocator) -> (u16, u16, usize) {
+fn unpack(locator: EntryLocator) -> Place {
     let raw = locator.to_raw();
-    ((raw >> 48) as u16, (raw >> 32) as u16, raw as u32 as usize)
+    let (record, offset, entry) = ((raw >> 48) as u16, (raw >> 32) as u16, raw as u32 as usize);
+    match (record, offset) {
+        REDIRECT_AT => Place::Redirect(entry),
+        LOST_AT => Place::Lost(entry),
+        _ => Place::Article { record, offset, entry },
+    }
 }
 
 fn convert_error(error: mobi::Error) -> FormatError {
