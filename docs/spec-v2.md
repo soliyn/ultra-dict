@@ -167,8 +167,8 @@ A Kindle dictionary is enabled, disabled, reordered, renamed, reindexed, re-loca
 
 ### Testing
 
-- **Reader crate**, over generated fixtures: open; orth entries with redirects and inflected forms; entry text by locator parts; images; the refusals (DRM, KF8-only, no orth index, damaged input, every limit); PalmDOC and HUFF/CDIC (with the multibyte flag); 65002/ORDT2 and cp1252 keys; the text-length clamp.
-- **Format layer:** opening through the registry; headwords and redirects; the rendered HTML (markup clean-up, image URLs, `filepos` → `entry://`, same-entry and front-matter links as plain text, scripts dropped); metadata and details; the folder-scan peek accepting a dictionary and rejecting an e-book.
+- **Reader crate**, over generated fixtures: open; orth entries with redirects and inflected forms; entry text by locator parts; images; the refusals (DRM, KF8-only, no orth index, damaged input, every limit); a damaged HUFF/CDIC record losing the articles from it on; PalmDOC and HUFF/CDIC (with the multibyte flag); 65002/ORDT2 and cp1252 keys; the text-length clamp.
+- **Format layer:** opening through the registry; headwords and redirects; the rendered HTML (markup clean-up, image URLs, `filepos` → `entry://`, same-entry and front-matter links as plain text, scripts dropped); metadata and details; the folder-scan peek accepting a dictionary and a damaged Kindle file, and rejecting an e-book.
 - **Library:** add, index and search; articles for homographs, an inflected form, a word that is both a headword and an inflected form (own entries first), an index redirect; `hover_article` on an inflected form; a folder scan skipping an e-book; the DRM, KF8-only and not-a-dictionary error rows.
 - **Protocol:** an image served at `img/<n>.<ext>` with the right MIME type.
 - **Fixtures:** the fixtures tool generates small dictionaries for every case above, with `kindling-mobi` (MIT) as a fixtures-only dependency if it can write them, hand-written writers otherwise; `--check` verifies them. Nothing of it ships.
