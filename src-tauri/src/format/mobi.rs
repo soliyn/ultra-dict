@@ -11,6 +11,13 @@
 //! enumerating the headwords, which decompresses the whole text once.
 //! Opening reads only the headers and the index. Articles are returned as
 //! stored.
+//!
+//! An index redirect (an article-less orth entry naming another by number,
+//! `24/7` → `twenty-four-seven`) is a headword too, whose entry redirects to
+//! the target's headword through [`Dictionary::redirect_target`], so the
+//! library follows it to every entry of that key. Its locator names record
+//! 0, which holds no text, and the target's entry number. A redirect outside the index, or to its
+//! own key, is left out.
 
 use std::path::{Path, PathBuf};
 
@@ -65,7 +72,8 @@ impl Dictionary for MobiDictionary {
     }
 
     fn headword_count(&self) -> u64 {
-        self.book.orth_entries().iter().filter(|e| e.article.is_some()).count() as u64
+        let entries = self.book.orth_entries();
+        entries.iter().filter(|e| e.article.is_some() || self.index_redirect(e).is_some()).count() as u64
     }
 
     fn headwords(&self) -> Box<dyn Iterator<Item = Result<Headword, FormatError>> + '_> {
@@ -74,7 +82,10 @@ impl Dictionary for MobiDictionary {
             Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
         };
         Box::new(self.book.orth_entries().iter().filter_map(move |entry| {
-            let article = entry.article?;
+            let Some(article) = entry.article else {
+                let to = self.index_redirect(entry)?;
+                return Some(Ok(Headword { text: entry.key.clone(), locator: redirect_to(to) }));
+            };
             Some(match map.locate(article) {
                 Some(at) => Ok(Headword { text: entry.key.clone(), locator: pack(at) }),
                 None => Err(FormatError::Corrupt(format!("the article of {:?} lies outside the text", entry.key))),
@@ -83,12 +94,53 @@ impl Dictionary for MobiDictionary {
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
-        self.book.read(unpack(locator)).map_err(convert_error)
+        let at = unpack(locator);
+        if (at.record, at.offset) == REDIRECT_AT {
+            let target = self
+                .book
+                .orth_entries()
+                .get(at.length as usize)
+                .ok_or_else(|| FormatError::Corrupt("the entry redirects outside the headword index".to_owned()))?;
+            return Ok(format!("{REDIRECT}{}", target.key));
+        }
+        self.book.read(at).map_err(convert_error)
+    }
+
+    fn redirect_target<'a>(&self, entry: &'a str) -> Option<&'a str> {
+        entry.strip_prefix(REDIRECT)
     }
 
     fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
         Ok(None)
     }
+}
+
+impl MobiDictionary {
+    /// The orth entry number an article-less `entry` redirects to (tag 22),
+    /// unless it points outside the index or to an entry of its own key,
+    /// which adds nothing.
+    fn index_redirect(&self, entry: &mobi::OrthEntry) -> Option<usize> {
+        let to = usize::try_from(entry.redirect?).ok()?;
+        let target = self.book.orth_entries().get(to)?;
+        (target.key != entry.key).then_some(to)
+    }
+}
+
+/// The record and offset a redirect's locator names: record 0 holds the
+/// headers, never text, so no article's locator names it (and a locator of
+/// 0 names nothing).
+const REDIRECT_AT: (u16, u16) = (0, 1);
+
+/// What [`Dictionary::entry`] returns for a redirect: this, then the target
+/// headword. The NUL keeps it from being mistaken for an article.
+const REDIRECT: &str = "\0redirect:";
+
+/// The locator of a headword redirecting to orth entry `to`: record
+/// and offset [`REDIRECT_AT`], the entry number in the length's place.
+/// Index redirects and inflected forms both use it.
+fn redirect_to(to: usize) -> EntryLocator {
+    let (record, offset) = REDIRECT_AT;
+    pack(mobi::Locator { record, offset, length: to as u32 })
 }
 
 /// What the book declares about itself, omitting what it doesn't.

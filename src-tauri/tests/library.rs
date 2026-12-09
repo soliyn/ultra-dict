@@ -2747,6 +2747,44 @@ fn kindle_homographs_show_as_several_entries_in_index_order() {
 }
 
 #[test]
+fn a_kindle_index_redirect_is_listed_and_opens_its_target_as_a_redirect() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/redirects.mobi");
+    assert_eq!(search_all(&library, "24"), ["24/7"]);
+    let section = only_section(&library, "24/7");
+    assert_eq!(section.redirect.as_deref(), Some("twenty-four-seven"));
+    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>twenty-four-seven</b> all the time.</div>"]);
+    assert_eq!(only_section(&library, "A").redirect.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_kindle_redirect_to_a_homograph_shows_every_entry_of_its_key() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "mobi/redirects.mobi");
+    let section = only_section(&library, "home");
+    assert_eq!(section.redirect.as_deref(), Some("house"));
+    assert_eq!(
+        section.entries.as_deref().unwrap(),
+        [
+            "<div><b>house</b> <sup>1</sup> a building to live in.</div>",
+            "<div><b>house</b> <sup>2</sup> to give a home to.</div>",
+        ]
+    );
+}
+
+#[test]
+fn kindle_redirects_outside_the_index_or_to_their_own_key_are_skipped() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "mobi/redirects.mobi");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 8, "5 articles and the redirects 24/7, A and home");
+    assert!(search_all(&library, "no").is_empty(), "nowhere points past the index");
+    let section = only_section(&library, "3-D");
+    assert_eq!(section.redirect, None);
+    assert_eq!(section.entries.as_deref().unwrap(), ["<div><b>3-D</b> three-dimensional.</div>"]);
+}
+
+#[test]
 fn a_kindle_dictionary_is_listed_by_its_exth_title_else_full_name_else_file_name() {
     let (_dir, mut library) = new_library();
     for (rel, title) in [

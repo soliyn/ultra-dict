@@ -605,6 +605,32 @@ fn azw_and_prc_files_open_as_kindle_dictionaries() {
 }
 
 #[test]
+fn kindle_index_redirects_are_headwords_redirecting_to_their_targets_key() {
+    let dict = open("mobi/redirects.mobi");
+    let words: Vec<String> = headwords(dict.as_ref()).into_iter().map(|h| h.text).collect();
+    // `3-D`'s redirect to its own key and `nowhere`'s past the index are left out.
+    assert_eq!(words, ["24/7", "3-D", "A", "a", "home", "house", "house", "twenty-four-seven"]);
+    assert_eq!(dict.headword_count(), 8);
+    let targets: Vec<(String, Option<String>)> = headwords(dict.as_ref())
+        .into_iter()
+        .filter(|h| ["24/7", "A", "home", "a"].contains(&h.text.as_str()))
+        .map(|h| {
+            let entry = dict.entry(h.locator).unwrap();
+            (h.text, dict.redirect_target(&entry).map(str::to_owned))
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("24/7".to_owned(), Some("twenty-four-seven".to_owned())),
+            ("A".to_owned(), Some("a".to_owned())),
+            ("a".to_owned(), None),
+            ("home".to_owned(), Some("house".to_owned())),
+        ]
+    );
+}
+
+#[test]
 fn a_kindle_locator_that_is_no_article_is_an_error() {
     let dict = open("mobi/basic.mobi");
     for raw in [0, u64::MAX] {
