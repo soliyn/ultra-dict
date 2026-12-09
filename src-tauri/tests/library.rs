@@ -2746,6 +2746,69 @@ fn kindle_homographs_show_as_several_entries_in_index_order() {
     );
 }
 
+#[test]
+fn a_kindle_dictionary_is_listed_by_its_exth_title_else_full_name_else_file_name() {
+    let (_dir, mut library) = new_library();
+    for (rel, title) in [
+        ("mobi/basic.mobi", "Basic Kindle Test Dictionary"),
+        ("mobi/plain-keys.mobi", "Plain Keys Test"),
+        ("mobi/untitled.mobi", "untitled"),
+    ] {
+        let info = add(&mut library, rel);
+        assert_eq!(info.status, Status::Ready, "{rel}");
+        assert_eq!(info.title, title, "{rel}");
+    }
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_show_what_it_declares() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/metadata.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.description.as_deref(), Some("A <b>test</b> dictionary."));
+    assert_eq!(details.companions, []);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "Kindle (MOBI)");
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(
+        other,
+        [
+            ("Author", "Jane Doe; John Roe"),
+            ("Publisher", "Test Press"),
+            ("Input language", "en-gb"),
+            ("Output language", "ru"),
+            ("Creator", "kindlegen (Windows) 2.9.0, build 0730-890adc2"),
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_dictionary_s_details_omit_what_it_doesn_t_declare() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "mobi/untitled.mobi");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.description, None);
+    assert_eq!(details.declared.expect("declared details").other, []);
+}
+
+#[test]
+fn a_kindle_dictionary_shows_the_icon_beside_it_not_its_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    // `metadata.mobi` declares a cover (EXTH 201), which is never the icon.
+    fs::copy(fixture("mobi/metadata.mobi"), dir.path().join("metadata.mobi")).unwrap();
+    let without = add_path(&mut library, &dir.path().join("metadata.mobi"));
+    assert!(!without.has_icon);
+    assert!(library.icon(without.id).unwrap().is_none());
+
+    fs::copy(fixture("mobi/basic.mobi"), dir.path().join("basic.mobi")).unwrap();
+    fs::copy(fixture("icon/icon.bmp"), dir.path().join("basic.bmp")).unwrap();
+    let with = add_path(&mut library, &dir.path().join("basic.mobi"));
+    assert!(with.has_icon);
+    assert_eq!(library.icon(with.id).unwrap().expect("the icon").content_type, "image/bmp");
+}
+
 // --- Sounds falling back to archives -------------------------------------
 
 #[test]

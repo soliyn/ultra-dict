@@ -99,6 +99,69 @@ pub fn plain_keys() -> Book {
     }
 }
 
+/// What a fixture's record 0 declares beyond its title: more EXTH records
+/// (after the title's) and the dictionary's input and output locale codes.
+pub struct Extra {
+    pub exth: Vec<(u32, Vec<u8>)>,
+    pub languages: (u32, u32),
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        // English to Russian.
+        Self { exth: Vec::new(), languages: (0x09, 0x19) }
+    }
+}
+
+/// `metadata.mobi`: one article, and every EXTH record the Dictionaries
+/// page shows (two authors, a publisher, a description, the creator tool
+/// and the languages), plus a cover offset (EXTH 201) that must not become
+/// the icon.
+pub fn metadata() -> (Book, Extra) {
+    let text = |s: &str| s.as_bytes().to_vec();
+    let number = |n: u32| n.to_be_bytes().to_vec();
+    let book = Book {
+        pdb_name: "metadata_test",
+        full_name: "Metadata Test (full name)",
+        title: Some("Metadata Test"),
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    let exth = vec![
+        (100, text("Jane Doe")),
+        (100, text("John Roe")),
+        (101, text("Test Press")),
+        (103, text("A <b>test</b> dictionary.")),
+        (201, number(0)),
+        (204, number(200)),
+        (205, number(2)),
+        (206, number(9)),
+        (207, number(0)),
+        (535, text("0730-890adc2")),
+        (524, text("en")),
+        (531, text("en-gb")),
+        (532, text("ru")),
+    ];
+    (book, Extra { exth, languages: (0x09, 0x19) })
+}
+
+/// `untitled.mobi`: no EXTH, an empty full name and no locale codes, so
+/// its title is its file name and it declares no languages.
+pub fn untitled() -> (Book, Extra) {
+    let book = Book {
+        pdb_name: "untitled",
+        full_name: "",
+        title: None,
+        keys: Keys::Utf8,
+        front: "<html><body>".to_owned(),
+        articles: vec![article("apple", "<div><b>apple</b> a fruit.</div>")],
+        back: "</body></html>",
+    };
+    (book, Extra { exth: Vec::new(), languages: (0, 0) })
+}
+
 fn article(headword: &'static str, html: &str) -> Article {
     Article { headword, html: html.to_owned() }
 }
@@ -121,6 +184,11 @@ impl Book {
 
     /// The `.mobi` file.
     pub fn write(&self) -> Vec<u8> {
+        self.write_with(&Extra::default())
+    }
+
+    /// The `.mobi` file, with `extra` in record 0.
+    pub fn write_with(&self, extra: &Extra) -> Vec<u8> {
         let (text, index) = self.text_and_index();
         let text_records = text_records(&text);
         let orth = orth_index(self.keys, &index);
@@ -128,14 +196,14 @@ impl Book {
         // Records: 0, the text, the orth index (meta, data).
         let first_orth = 1 + text_records.len();
         let first_non_book = first_orth;
-        let record0 = self.record0(&text, text_records.len(), first_orth, first_non_book);
+        let record0 = self.record0(&text, text_records.len(), first_orth, first_non_book, extra);
         let mut records = vec![record0];
         records.extend(text_records);
         records.extend(orth);
         pdb(self.pdb_name, &records)
     }
 
-    fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize) -> Vec<u8> {
+    fn record0(&self, text: &[u8], text_record_count: usize, orth: usize, first_non_book: usize, extra: &Extra) -> Vec<u8> {
         const HEADER_LENGTH: u32 = 0xE8;
         let mut r = Vec::new();
         // PalmDOC header.
@@ -161,14 +229,16 @@ impl Book {
         }
         set(0x50, first_non_book as u32);
         set(0x5C, 0x09); // English
-        set(0x60, 0x09);
-        set(0x64, 0x19); // English to Russian
+        set(0x60, extra.languages.0);
+        set(0x64, extra.languages.1);
         set(0x68, 6); // minimum reader version
         set(0x6C, u32::MAX); // no images
-        set(0x80, if self.title.is_some() { 0x40 } else { 0 });
+        let mut exth_records: Vec<(u32, &[u8])> = self.title.map(|title| (503, title.as_bytes())).into_iter().collect();
+        exth_records.extend(extra.exth.iter().map(|(kind, data)| (*kind, data.as_slice())));
+        set(0x80, if exth_records.is_empty() { 0 } else { 0x40 });
         // 0xF2: the extra-data flags (a u16), in the high half of the u32 at 0xF0.
         set(0xF0, u32::from(EXTRA_FLAGS));
-        let exth = self.title.map(|title| exth(&[(503, title.as_bytes())])).unwrap_or_default();
+        let exth = if exth_records.is_empty() { Vec::new() } else { exth(&exth_records) };
         let name_offset = 16 + mobi.len() + exth.len();
         mobi[0x54 - 0x10..0x58 - 0x10].copy_from_slice(&(name_offset as u32).to_be_bytes());
         mobi[0x58 - 0x10..0x5C - 0x10].copy_from_slice(&(self.full_name.len() as u32).to_be_bytes());
@@ -407,12 +477,22 @@ fn put_u32(out: &mut Vec<u8>, value: u32) {
 
 /// The fixtures, by file name, for the `mobi` crate's tests.
 pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([("basic.mobi", basic().write()), ("plain-keys.mobi", plain_keys().write())])
+    let mut files = BTreeMap::from([("basic.mobi", basic().write()), ("plain-keys.mobi", plain_keys().write())]);
+    files.insert("metadata.mobi", write(metadata()));
+    files.insert("untitled.mobi", write(untitled()));
+    files
+}
+
+fn write((book, extra): (Book, Extra)) -> Vec<u8> {
+    book.write_with(&extra)
 }
 
 /// The same fixtures in `mobi/`, for the app's tests.
 pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
-    BTreeMap::from([("mobi/basic.mobi", basic().write()), ("mobi/plain-keys.mobi", plain_keys().write())])
+    let mut files = BTreeMap::from([("mobi/basic.mobi", basic().write()), ("mobi/plain-keys.mobi", plain_keys().write())]);
+    files.insert("mobi/metadata.mobi", write(metadata()));
+    files.insert("mobi/untitled.mobi", write(untitled()));
+    files
 }
 
 /// Reads the fixtures in `dir` back through the `mobi` crate and checks
@@ -435,6 +515,24 @@ pub fn verify(dir: &Path) {
             assert_eq!(read.as_bytes(), &text[start..start + length], "{name} {headword}");
         }
     }
+    verify_metadata(dir);
     let (text, _) = basic().text_and_index();
     assert!(text.len() > RECORD_SIZE && text[RECORD_SIZE] & 0xC0 == 0x80, "basic.mobi splits a character");
+}
+
+/// Checks that `metadata.mobi` and `untitled.mobi` read back with the
+/// metadata they were written with.
+fn verify_metadata(dir: &Path) {
+    let open = |name: &str| {
+        let path = dir.join(name);
+        mobi::Book::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let book = open("metadata.mobi");
+    assert_eq!(book.title(), Some("Metadata Test"), "metadata.mobi");
+    assert_eq!(book.authors(), ["Jane Doe", "John Roe"], "metadata.mobi");
+    assert_eq!(book.publishers(), ["Test Press"], "metadata.mobi");
+    assert_eq!(book.input_language().as_deref(), Some("en-gb"), "metadata.mobi");
+    let untitled = open("untitled.mobi");
+    assert_eq!((untitled.title(), untitled.full_name()), (None, ""), "untitled.mobi");
+    assert_eq!(untitled.input_language(), None, "untitled.mobi");
 }

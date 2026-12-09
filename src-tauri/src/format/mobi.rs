@@ -42,8 +42,8 @@ impl Format for Mobi {
         let title = book.title().filter(|t| !t.trim().is_empty()).unwrap_or(book.full_name());
         let metadata = Metadata {
             title: display_title(Some(title), path),
-            description: None,
-            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+            description: book.description().map(str::to_owned),
+            details: details(&book),
         };
         Ok(Box::new(MobiDictionary { book, metadata, path: path.to_owned() }))
     }
@@ -88,6 +88,23 @@ impl Dictionary for MobiDictionary {
 
     fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
         Ok(None)
+    }
+}
+
+/// What the book declares about itself, omitting what it doesn't.
+fn details(book: &mobi::Book) -> FileDetails {
+    let joined = |names: Vec<&str>| (!names.is_empty()).then(|| names.join("; "));
+    let declared = [
+        ("Author", joined(book.authors())),
+        ("Publisher", joined(book.publishers())),
+        ("Input language", book.input_language()),
+        ("Output language", book.output_language()),
+        ("Creator", book.creator()),
+    ];
+    FileDetails {
+        format: FORMAT_NAME.to_owned(),
+        other: declared.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))).collect(),
+        ..FileDetails::default()
     }
 }
 
