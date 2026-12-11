@@ -3327,3 +3327,54 @@ fn a_stardict_dictionary_without_a_bookname_is_titled_by_its_file_name() {
     assert_eq!(info.status, Status::Ready);
     assert_eq!(info.title, "untitled");
 }
+
+// --- StarDict compressed files, 64-bit offsets and versions ---------------
+
+#[test]
+fn a_stardict_dictionary_with_a_gzipped_index_and_a_dictzip_dict_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/compressed/compressed.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Compressed StarDict Test Dictionary");
+    assert_eq!(info.headword_count, 4);
+    assert_eq!(search_all(&library, ""), ["apple", "banana", "pome", "кот"]);
+    assert_eq!(
+        stardict_entries(&library, "apple"),
+        ["<div class=\"stardict-text\">a round fruit<br>of the rose family &amp; &lt;Malus&gt;</div>"]
+    );
+    assert_eq!(stardict_entries(&library, "кот"), ["<div class=\"stardict-text\">кот: a tomcat</div>"]);
+}
+
+#[test]
+fn a_version_3_stardict_dictionary_with_64_bit_offsets_is_indexed_and_read() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/offsets64/offsets64.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 4);
+    assert_eq!(stardict_entries(&library, "banana"), ["<div class=\"stardict-text\">a long yellow fruit</div>"]);
+    assert_eq!(stardict_entries(&library, "pome"), stardict_entries(&library, "apple"));
+}
+
+#[test]
+fn a_stardict_dictionary_of_another_version_is_an_error_row_with_its_reason() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/unknown-version/unknown-version.ifo");
+    assert_eq!(
+        info.status,
+        Status::Error("This StarDict version isn't supported (only 2.4.2 and 3.0.0 are)".to_owned())
+    );
+}
+
+#[test]
+fn the_details_name_a_stardict_dictionary_s_format_and_whether_it_is_dictzip() {
+    let (_dir, mut library) = new_library();
+    for (path, format) in [
+        ("stardict/plain/plain.ifo", "StarDict"),
+        ("stardict/offsets64/offsets64.ifo", "StarDict"),
+        ("stardict/compressed/compressed.ifo", "StarDict (dictzip)"),
+    ] {
+        let info = add(&mut library, path);
+        let details = library.details(info.id).unwrap();
+        assert_eq!(details.declared.unwrap().format, format, "{path}");
+    }
+}

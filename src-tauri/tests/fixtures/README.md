@@ -273,7 +273,13 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
+Written by `tools/make-fixtures/src/stardict_compressed.rs`, each with `plain`'s words and articles under its own `bookname`:
+
+- `stardict/compressed/` ("Compressed StarDict Test Dictionary"): `compressed.idx.gz` is the `.idx` as plain gzip, and `compressed.dict.dz` the `.dict` as dictzip with 16-byte chunks, so both `apple`'s and `кот`'s articles cross chunk boundaries.
+- `stardict/offsets64/` ("64-bit StarDict Test Dictionary"): `version=3.0.0` with `idxoffsetbits=64`, its `.idx` offsets 64-bit (`idxfilesize` 73).
+- `stardict/unknown-version/` ("Unknown Version StarDict Test Dictionary"): `version=2.5.0`, which is refused.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, and `compressed.*`, `offsets64.*` and `unknown-version.*`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article, that `compressed.dict.dz` has a chunk table of several chunks, and that the unknown version is refused.
 
 ### Not covered
 

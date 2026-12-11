@@ -1,4 +1,5 @@
-//! Where articles are read from: the `.dict` file.
+//! Where articles are read from: the `.dict` file, or its dictzip
+//! `.dict.dz`.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -10,20 +11,24 @@ use std::path::PathBuf;
 pub(crate) enum Source {
     /// An uncompressed `.dict`.
     Plain(PathBuf),
+    /// A `.dict.dz`: dictzip, read through its chunk table (the chunk read
+    /// last cached), or plain gzip, read from the start.
+    Dictzip(dictzip::Gzip),
 }
 
 impl Source {
-    /// The `size` bytes at `offset`. Bytes past the end of the file are an
+    /// The `size` bytes at `offset`. Bytes past the end of the data are an
     /// `UnexpectedEof` error.
     pub(crate) fn read_at(&self, offset: u64, size: u32) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; size as usize];
         match self {
             Self::Plain(path) => {
                 let mut file = File::open(path)?;
                 file.seek(SeekFrom::Start(offset))?;
-                let mut bytes = vec![0; size as usize];
                 file.read_exact(&mut bytes)?;
-                Ok(bytes)
             }
+            Self::Dictzip(gzip) => gzip.reader_at(offset)?.read_exact(&mut bytes)?,
         }
+        Ok(bytes)
     }
 }

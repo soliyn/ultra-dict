@@ -11,8 +11,9 @@
 //! replacement reader against the manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
-//! found (MDict, DSL, Lingvo sound archive, Kindle) through the library, and for a
-//! sound archive, decoding its last sound.
+//! found (MDict, DSL, Lingvo sound archive, Kindle, StarDict) through the
+//! library, and for a sound archive, decoding its last sound. A StarDict
+//! dictionary's size is its `.dict` or `.dict.dz`'s, not its `.ifo`'s.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -141,7 +142,7 @@ fn indexing_benchmark() {
     for path in files {
         let Ok(dict) = format::open(&path) else { continue };
         let kind = dict.metadata().details.format.split_whitespace().next().unwrap_or("").to_owned();
-        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let size = data_size(&path);
         if largest.get(&kind).is_none_or(|(biggest, _)| size > *biggest) {
             largest.insert(kind, (size, path));
         }
@@ -152,8 +153,19 @@ fn indexing_benchmark() {
     }
 }
 
+/// The size of the file holding a dictionary's articles: a StarDict
+/// `x.ifo`'s `x.dict.dz` or `x.dict`, any other dictionary's own file.
+fn data_size(path: &Path) -> u64 {
+    let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifo")) {
+        ["dict.dz", "dict"].into_iter().map(|ext| size(&path.with_extension(ext))).find(|&n| n > 0).unwrap_or(0)
+    } else {
+        size(path)
+    }
+}
+
 fn benchmark(kind: &str, largest: &Path) {
-    let size_mb = std::fs::metadata(largest).unwrap().len() as f64 / 1e6;
+    let size_mb = data_size(largest) as f64 / 1e6;
 
     let db = tempfile::tempdir().unwrap();
     let mut library = Library::open(&db.path().join("library.sqlite3")).unwrap();

@@ -26,6 +26,12 @@ impl Index {
         Self { bytes, offset_len: 4 }
     }
 
+    /// The index in `bytes`, a `.idx` file with 64-bit offsets (version
+    /// 3.0.0 with `idxoffsetbits=64`).
+    pub fn with_64_bit_offsets(bytes: Vec<u8>) -> Self {
+        Self { bytes, offset_len: 8 }
+    }
+
     /// Every record, in file order. A record cut short by the end of the
     /// file ends them.
     pub fn entries(&self) -> impl Iterator<Item = IndexEntry> + '_ {

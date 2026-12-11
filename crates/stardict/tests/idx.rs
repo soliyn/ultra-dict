@@ -35,3 +35,27 @@ fn invalid_utf_8_in_a_word_becomes_a_replacement_character() {
     let index = Index::new(record(b"caf\xE9", 1, 2));
     assert_eq!(index.entries().collect::<Vec<_>>(), [entry("caf\u{FFFD}", 1, 2)]);
 }
+
+// --- 64-bit offsets (version 3.0.0, idxoffsetbits=64) ---------------------
+
+fn record_64(word: &[u8], offset: u64, size: u32) -> Vec<u8> {
+    let mut out = word.to_vec();
+    out.push(0);
+    out.extend(offset.to_be_bytes());
+    out.extend(size.to_be_bytes());
+    out
+}
+
+#[test]
+fn an_index_with_64_bit_offsets_reads_them_whole() {
+    let bytes = [record_64(b"far", 0x0000_0012_3456_789A, 7), record_64(b"near", 3, 9)].concat();
+    let index = Index::with_64_bit_offsets(bytes);
+    assert_eq!(index.entries().collect::<Vec<_>>(), [entry("far", 0x0000_0012_3456_789A, 7), entry("near", 3, 9)]);
+}
+
+#[test]
+fn a_64_bit_record_cut_short_ends_the_list() {
+    let mut bytes = [record_64(b"one", 1, 2), record_64(b"two", 3, 4)].concat();
+    bytes.truncate(bytes.len() - 2);
+    assert_eq!(Index::with_64_bit_offsets(bytes).entries().collect::<Vec<_>>(), [entry("one", 1, 2)]);
+}
