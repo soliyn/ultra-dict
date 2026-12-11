@@ -7,7 +7,9 @@
 //! Each `.idx` record is a headword. Its locator packs the article's offset
 //! in the `.dict` file (40 bits) and its size (24 bits), so opening a
 //! dictionary reads only its `.ifo`, never its `.idx`, and records sharing
-//! an article share a locator. A record that doesn't fit (an article over
+//! an article share a locator. Each whole `.syn` record naming an `.idx`
+//! record is a headword too, carrying that record's locator, so it is found
+//! and shown like that record's word, with no redirect. A record that doesn't fit (an article over
 //! 16 MiB, or starting past 1 TiB) is skipped while indexing, and logged.
 //! The crate renders an article as HTML, which goes after its stylesheet.
 
@@ -60,18 +62,23 @@ impl Dictionary for StarDictDictionary {
         super::icon_beside(&self.path)
     }
 
-    /// The `.idx` record count the `.ifo` declares, which may be wrong.
+    /// The `.idx` and `.syn` record counts the `.ifo` declares, which may
+    /// be wrong.
     fn headword_count(&self) -> u64 {
-        self.dictionary.info().word_count().unwrap_or(0)
+        let info = self.dictionary.info();
+        let synonyms = info.get("synwordcount").and_then(|count| count.parse::<u64>().ok());
+        info.word_count().unwrap_or(0).saturating_add(synonyms.unwrap_or(0))
     }
 
     fn headwords(&self) -> Box<dyn Iterator<Item = Result<Headword, FormatError>> + '_> {
-        let index = match self.dictionary.index() {
-            Ok(index) => index,
+        let read = self.dictionary.index().and_then(|index| Ok((self.dictionary.synonyms()?, index)));
+        let (synonyms, index) = match read {
+            Ok(read) => read,
             Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
         };
+        let synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
         let path = self.path.clone();
-        Box::new(index.into_entries().filter_map(move |entry| match pack(entry.offset, entry.size) {
+        Box::new(index.into_entries().chain(synonyms.into_iter().flatten()).filter_map(move |entry| match pack(entry.offset, entry.size) {
             Some(locator) => Some(Ok(Headword { text: entry.word, locator })),
             None => {
                 tracing::warn!(

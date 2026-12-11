@@ -1,13 +1,15 @@
-//! An opened dictionary: its `.ifo`, and where its `.idx` and `.dict` are.
+//! An opened dictionary: its `.ifo`, and where its `.idx`, `.dict` and
+//! `.syn` are.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::entry;
 use crate::media::{self, Place, Resource};
 use crate::render;
 use crate::source::Source;
-use crate::{Error, Index, Info};
+use crate::{Error, Index, Info, Synonyms};
 
 /// An opened dictionary. Opening reads only the `.ifo`.
 #[derive(Debug)]
@@ -17,6 +19,7 @@ pub struct Dictionary {
     dict: Source,
     /// The `res` folder beside the `.ifo`, which may not exist.
     res: PathBuf,
+    syn: PathBuf,
 }
 
 impl Dictionary {
@@ -25,7 +28,13 @@ impl Dictionary {
     pub fn open(path: &Path) -> Result<Self, Error> {
         let info = Info::parse(&fs::read(path)?)?;
         let base = base_name(path);
-        Ok(Self { info, idx: sibling(path, &base, "idx"), dict: Source::Plain(sibling(path, &base, "dict")), res: path.with_file_name("res") })
+        Ok(Self {
+            info,
+            idx: sibling(path, &base, "idx"),
+            dict: Source::Plain(sibling(path, &base, "dict")),
+            res: path.with_file_name("res"),
+            syn: sibling(path, &base, "syn"),
+        })
     }
 
     pub fn info(&self) -> &Info {
@@ -35,6 +44,15 @@ impl Dictionary {
     /// Reads the whole `.idx` file.
     pub fn index(&self) -> Result<Index, Error> {
         Ok(Index::new(fs::read(&self.idx)?))
+    }
+
+    /// Reads the whole `.syn` file, if there is one.
+    pub fn synonyms(&self) -> Result<Option<Synonyms>, Error> {
+        match fs::read(&self.syn) {
+            Ok(bytes) => Ok(Some(Synonyms::new(bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// The article of `size` bytes at `offset` in the `.dict` file, as

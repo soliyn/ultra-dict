@@ -11,6 +11,7 @@ mod ifo;
 mod media;
 mod render;
 mod source;
+mod syn;
 
 use std::fmt;
 use std::io;
@@ -19,6 +20,7 @@ pub use dictionary::Dictionary;
 pub use idx::{Index, IndexEntry};
 pub use ifo::Info;
 pub use render::STYLESHEET;
+pub use syn::Synonyms;
 
 /// Why a dictionary can't be read.
 #[derive(Debug)]

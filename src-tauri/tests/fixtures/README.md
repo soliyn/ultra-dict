@@ -273,6 +273,10 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
 
+Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
+
+- `stardict/synonyms/synonyms.ifo`: `plain` with a `synwordcount=6` line and a `.syn` file of NUL-terminated words, each followed by the number of the `.idx` record it stands for (32-bit, big-endian, counted from 0): `apples` (0, `apple`), `bananas` (1, `banana`), `котик` (3, `кот`), `pomes` (2, `pome`), then `ghost` naming record 4, which doesn't exist, and `cut` with only two of its four number bytes, where the file ends. The `stardict` crate's fixtures hold the same files as `synonyms.ifo`, `.idx`, `.dict` and `.syn`. `make-fixtures` reads every whole synonym back through the `stardict` crate with its target's offset and size, and checks the other two are dropped.
+
 `stardict/media/` holds two dictionaries sharing the folder's `res/` and the loose files beside them:
 
 - `media.ifo` ("Media StarDict Test Dictionary", `sametypesequence=r`): one word, `apple`, whose resource list is `img:pic/apple.png`, `snd:apple.wav` (CRLF-ended), `vdo:film 1.avi`, `att:notes&more.txt`, an empty line and `readme#1.txt` (no prefix). The video, the attachment and the unprefixed file don't exist.

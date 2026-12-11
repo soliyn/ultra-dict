@@ -3379,3 +3379,29 @@ fn stardict_inline_sound_and_picture_data_show_as_a_sound_link_and_an_image() {
         assert!(resource(&library, &inline, path).is_none(), "{path}");
     }
 }
+
+// --- StarDict synonyms (.syn) ----------------------------------------------
+
+#[test]
+fn stardict_synonyms_are_searched_and_open_their_target_s_article() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/synonyms/synonyms.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.headword_count, 8, "4 .idx records and 4 whole .syn records");
+    assert_eq!(search_all(&library, "app"), ["apple", "apples"]);
+    assert_eq!(search_all(&library, "кот"), ["кот", "котик"]);
+    for (synonym, target) in [("apples", "apple"), ("bananas", "banana"), ("котик", "кот"), ("pomes", "pome")] {
+        let section = only_section(&library, synonym);
+        assert_eq!(section.dictionary_id, info.id);
+        assert_eq!(section.redirect, None, "{synonym}");
+        assert_eq!(stardict_articles(section.entries.as_deref().unwrap()), stardict_entries(&library, target), "{synonym}");
+    }
+}
+
+#[test]
+fn a_stardict_synonym_outside_the_index_or_cut_short_is_dropped() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/synonyms/synonyms.ifo");
+    assert!(search_all(&library, "ghost").is_empty(), "names .idx record 4 of 4");
+    assert!(search_all(&library, "cut").is_empty(), "the .syn ends partway through its number");
+}
