@@ -273,6 +273,7 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
 - `stardict/types/types.ifo` ("StarDict Content Types Test Dictionary", no `sametypesequence`, so each field starts with its type character): `html` (`h`: `<p>An <b>HTML</b> article <script>…</script></p>`), `pango` (`g`: `<b>bold</b> &amp; <span foreground="red">red</span>`, LF, `next`), `apple` (two fields: `t` `'æpl` and `m` `apple, a fruit`), `neko` (`y` `ねこ` and `l` `old & text`) and `unsupported` (`k`, `w`, an upper-case `X` of 3 bytes with its length, and an unknown `q`).
+- `stardict/xdxf/xdxf.ifo` ("XDXF StarDict Test Dictionary", `sametypesequence=x`): XDXF articles. `cat` has its `<k>` line, then a `<blockquote>` holding `<tr>`, `<abr>`, `<dtrn>`, `<c c="red">`, a `<kref>dog</kref>`, `<ex>` and `<co>`, then a `<c>` whose colour tries to inject a style, an unknown `<foo>` and `&quot;` references. `dog` has its `<k>` line, a `<dtrn>` and a `<b>` left open.
 
 Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
 
@@ -284,7 +285,7 @@ Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
 - `inline.ifo` ("Inline Media StarDict Test Dictionary", `sametypesequence=WP`): one word, `chime`, whose 930-byte article (offset 0) is the WAV's length (844, big-endian), the WAV (the computed square wave) and an 82-byte 2×2 red-and-white PNG.
 - `res/pic/apple.png` (2×2 red), `res/apple.wav` (the square wave) and `res/both.png` (2×2 green); beside the `.ifo` files, `both.png` (2×2 blue, which `res/both.png` hides) and `beside.png` (3×3 blue). No `mid.wav` anywhere, so it comes from the `lsa/` archive's `Mid.wav`.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, and `types.ifo`, `types.idx` and `types.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, `types.ifo`, `types.idx` and `types.dict`, and `xdxf.ifo`, `xdxf.idx` and `xdxf.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
 
 ### Not covered
 

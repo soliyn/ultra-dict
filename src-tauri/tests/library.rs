@@ -3452,3 +3452,35 @@ fn a_stardict_article_of_an_unsupported_type_shows_a_note() {
         notes[0]
     );
 }
+
+// --- StarDict XDXF articles -------------------------------------------------
+
+#[test]
+fn a_stardict_xdxf_article_renders_its_structure() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/xdxf/xdxf.ifo");
+    assert_eq!(
+        stardict_entries(&library, "cat"),
+        [concat!(
+            r#"<div class="stardict-xdxf"><div class="xdxf-k">cat</div>"#,
+            r#"<blockquote class="xdxf-blockquote"><span class="xdxf-tr">[kæt]</span> <span class="xdxf-abr">n.</span> "#,
+            r#"<span class="xdxf-dtrn">a small pet</span>, <span class="xdxf-c" style="color:red">see</span> "#,
+            r#"<a class="xdxf-kref" href="entry://dog">dog</a>; <span class="xdxf-ex">the cat sat</span> "#,
+            r#"<span class="xdxf-co">common</span></blockquote>"#,
+            r#"<span class="xdxf-c">safe</span> unknown &quot;q&quot;</div>"#,
+        )]
+    );
+}
+
+#[test]
+fn a_stardict_xdxf_krefs_word_opens_its_article() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/xdxf/xdxf.ifo");
+    assert!(stardict_entries(&library, "cat")[0].contains(r#"href="entry://dog""#));
+    let target = only_section(&library, "dog");
+    assert_eq!(target.dictionary_id, info.id);
+    assert_eq!(
+        stardict_articles(target.entries.as_deref().unwrap()),
+        [r#"<div class="stardict-xdxf"><div class="xdxf-k">dog</div><span class="xdxf-dtrn">a loyal pet</span> <b>unclosed</b></div>"#]
+    );
+}

@@ -13,6 +13,7 @@ mod pango;
 mod render;
 mod source;
 mod syn;
+mod xdxf;
 
 use std::fmt;
 use std::io;

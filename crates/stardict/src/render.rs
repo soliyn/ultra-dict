@@ -24,6 +24,7 @@ fn field(field: &Field) -> String {
         b'h' => String::from_utf8_lossy(field.data).into_owned(),
         b'g' => format!("<div class=\"stardict-pango\">{}</div>", pango::to_html(&String::from_utf8_lossy(field.data))),
         b'r' => media::resource_list(field.data),
+        b'x' => crate::xdxf::render(field.data),
         _ => unsupported(field.kind),
     }
 }

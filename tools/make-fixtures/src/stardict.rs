@@ -132,6 +132,7 @@ pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
     let mut files = BTreeMap::new();
     insert(&mut files, ["plain.ifo", "plain.idx", "plain.dict"], &plain());
     insert(&mut files, ["types.ifo", "types.idx", "types.dict"], &types());
+    insert(&mut files, ["xdxf.ifo", "xdxf.idx", "xdxf.dict"], &xdxf());
     files
 }
 
@@ -145,6 +146,7 @@ pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
         &untitled(),
     );
     insert(&mut files, ["stardict/types/types.ifo", "stardict/types/types.idx", "stardict/types/types.dict"], &types());
+    insert(&mut files, ["stardict/xdxf/xdxf.ifo", "stardict/xdxf/xdxf.idx", "stardict/xdxf/xdxf.dict"], &xdxf());
     files
 }
 
@@ -172,12 +174,14 @@ pub fn verify_dictionaries(dir: &Path) {
     verify_one(&dir.join("stardict/plain/plain.ifo"), &plain());
     verify_one(&dir.join("stardict/untitled/untitled.ifo"), &untitled());
     verify_types(&dir.join("stardict/types/types.ifo"));
+    verify_xdxf(&dir.join("stardict/xdxf/xdxf.ifo"));
 }
 
 /// Reads the crate's fixtures in `dir` back.
 pub fn verify(dir: &Path) {
     verify_one(&dir.join("plain.ifo"), &plain());
     verify_types(&dir.join("types.ifo"));
+    verify_xdxf(&dir.join("xdxf.ifo"));
 }
 
 // --- Pictures and sounds (#123) ---------------------------------------------
@@ -250,4 +254,43 @@ pub fn verify_media(dir: &Path) {
     assert_eq!(sound, Some(crate::wav_square()), "inline chime's sound");
     let picture = inline.resource(&path(r#"src=""#)).expect("inline picture");
     assert_eq!(picture, Some(crate::png_checker(2, [0xc0, 0x00, 0x00])), "inline chime's picture");
+}
+
+// --- XDXF (`x`) articles ---------------------------------------------------
+
+/// `xdxf`: XDXF articles; `cat` uses every tag the old XDXF has that
+/// real dictionaries use, links to `dog` and has a colour that tries to
+/// inject a style, and `dog` leaves a tag open.
+pub fn xdxf() -> Dict {
+    Dict {
+        bookname: Some("XDXF StarDict Test Dictionary"),
+        same_type_sequence: Some("x"),
+        articles: vec![
+            concat!(
+                "<k>cat</k>\n",
+                "<blockquote><tr>kæt</tr> <abr>n.</abr> <dtrn>a small pet</dtrn>, ",
+                "<c c=\"red\">see</c> <kref>dog</kref>; <ex>the cat sat</ex> <co>common</co></blockquote>\n",
+                "<c c=\"red;background:url(x)\">safe</c> <foo>unknown</foo> &quot;q&quot;",
+            )
+            .as_bytes()
+            .to_vec(),
+            b"<k>dog</k>\n<dtrn>a loyal pet</dtrn> <b>unclosed".to_vec(),
+        ],
+        words: vec![("cat", 0), ("dog", 1)],
+    }
+}
+
+/// Reads `ifo`, written from [`xdxf`], back through the `stardict` crate:
+/// each article renders as XDXF, its headword line first.
+fn verify_xdxf(ifo: &Path) {
+    let name = ifo.display();
+    let opened = stardict::Dictionary::open(ifo).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let index = opened.index().unwrap_or_else(|e| panic!("{name}: {e}"));
+    let words: Vec<(String, u64, u32)> = index.entries().map(|e| (e.word, e.offset, e.size)).collect();
+    assert_eq!(words.iter().map(|(word, _, _)| word.as_str()).collect::<Vec<_>>(), ["cat", "dog"], "{name}");
+    for (word, offset, size) in &words {
+        let html = opened.article(*offset, *size).unwrap_or_else(|e| panic!("{name} {word}: {e}"));
+        let start = format!("<div class=\"stardict-xdxf\"><div class=\"xdxf-k\">{word}</div>");
+        assert!(html.starts_with(&start), "{name} {word}: {html}");
+    }
 }
