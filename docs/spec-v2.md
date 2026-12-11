@@ -116,7 +116,7 @@ Kindle (MOBI 6) dictionaries as a fourth format (#102): Collins, Merriam-Webster
 - **DRM:** a non-zero encryption field gives `error` "This dictionary is DRM-protected and can't be read". DRM is never removed or bypassed.
 - **KF8:** a KF8-only file (record 0's file version 8) gives `error` "KF8-only Kindle dictionaries aren't supported yet". A combined MOBI 6 + KF8 file is read through its MOBI 6 part, which is complete by itself; the KF8 part is ignored.
 - **Unreadable** record 0 or indexes: `error` with the reader's reason.
-- **Encodings:** the text encoding is Windows-1252 or UTF-8 (record 0 says which); index keys are that, or code 65002 through the index's ORDT table.
+- **Encodings:** the text encoding is Windows-1252 or UTF-8 (record 0 says which); index keys are that, or code 65002 through the index's ORDT table. A key's ligatures, spelt as a control character and a letter (U+0003 `E` for Æ; see the research notes), are decoded, so "Ælfric" is a headword as it is spelt.
 - No companion files.
 
 ### Headwords
@@ -167,7 +167,7 @@ A Kindle dictionary is enabled, disabled, reordered, renamed, reindexed, re-loca
 
 ### Testing
 
-- **Reader crate**, over generated fixtures: open; orth entries with redirects and inflected forms; entry text by locator parts; images; the refusals (DRM, KF8-only, no orth index, damaged input, every limit); a damaged HUFF/CDIC record losing the articles from it on; PalmDOC and HUFF/CDIC (with the multibyte flag); 65002/ORDT2 and cp1252 keys; the text-length clamp.
+- **Reader crate**, over generated fixtures: open; orth entries with redirects and inflected forms; entry text by locator parts; images; the refusals (DRM, KF8-only, no orth index, damaged input, every limit); a damaged HUFF/CDIC record losing the articles from it on; PalmDOC and HUFF/CDIC (with the multibyte flag); 65002/ORDT2 and cp1252 keys; ligatures in keys; the text-length clamp.
 - **Format layer:** opening through the registry; headwords and redirects; the rendered HTML (markup clean-up, image URLs, `filepos` → `entry://`, same-entry and front-matter links as plain text, scripts dropped); metadata and details; the folder-scan peek accepting a dictionary and a damaged Kindle file, and rejecting an e-book.
 - **Library:** add, index and search; articles for homographs, an inflected form, a word that is both a headword and an inflected form (own entries first), an index redirect; `hover_article` on an inflected form; a folder scan skipping an e-book; the DRM, KF8-only and not-a-dictionary error rows.
 - **Protocol:** an image served at `img/<n>.<ext>` with the right MIME type.

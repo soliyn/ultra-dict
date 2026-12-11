@@ -270,9 +270,9 @@ fn varint(bytes: &[u8]) -> Option<(u64, usize)> {
 }
 
 /// A key's text: through the ORDT2 table, where a unit past its end stands
-/// for itself, or as text.
+/// for itself, or as text; then with its ligatures restored.
 fn decode_key(keys: &Keys, raw: &[u8]) -> String {
-    match keys {
+    let text = match keys {
         Keys::Text(code) | Keys::Other(code) => crate::encoding::decode(*code, raw),
         Keys::Ordt { wide, table } => {
             let map = |unit: u16| table.get(usize::from(unit)).copied().unwrap_or(unit);
@@ -283,5 +283,74 @@ fn decode_key(keys: &Keys, raw: &[u8]) -> String {
             };
             String::from_utf16_lossy(&units)
         }
+    };
+    restore_ligatures(&text)
+}
+
+/// Index keys spell a ligature as a control character and a letter: U+0001
+/// `E` for Œ, U+0002 `e` for œ, U+0003 `E` for Æ, U+0004 `e` for æ and
+/// U+0005 `s` for ß (LM `mobi_ligature_to_utf16`; the ORDT tables of
+/// Collins and En-Ru hold no Æ, æ or œ, and their keys use 2, 3 and 4). LM
+/// decodes them in every ORDT key, and in text keys when the index declares
+/// a ligature table; we decode them in every key, as a control character
+/// before that letter means nothing else. Any other control character is
+/// left as it is.
+fn restore_ligatures(key: &str) -> String {
+    if !key.chars().any(|c| ('\u{1}'..='\u{5}').contains(&c)) {
+        return key.to_owned();
+    }
+    let mut out = String::with_capacity(key.len());
+    let mut chars = key.chars().peekable();
+    while let Some(c) = chars.next() {
+        let ligature = match (c, chars.peek()) {
+            ('\u{1}', Some('E')) => Some('Œ'),
+            ('\u{2}', Some('e')) => Some('œ'),
+            ('\u{3}', Some('E')) => Some('Æ'),
+            ('\u{4}', Some('e')) => Some('æ'),
+            ('\u{5}', Some('s')) => Some('ß'),
+            _ => None,
+        };
+        match ligature {
+            Some(ligature) => {
+                chars.next();
+                out.push(ligature);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ligatures_spelt_with_control_characters_are_restored() {
+        assert_eq!(restore_ligatures("\u{3}Elfric"), "Ælfric");
+        assert_eq!(restore_ligatures("\u{3}E"), "Æ");
+        assert_eq!(restore_ligatures("C\u{4}edmon"), "Cædmon");
+        assert_eq!(restore_ligatures("Sj\u{4}elland"), "Sjælland");
+        assert_eq!(restore_ligatures("dés\u{2}euvré"), "désœuvré");
+        assert_eq!(restore_ligatures("b\u{2}euf à la mode"), "bœuf à la mode");
+        assert_eq!(restore_ligatures("\u{1}Euvre"), "Œuvre");
+        assert_eq!(restore_ligatures("Stra\u{5}se"), "Straße");
+    }
+
+    #[test]
+    fn other_control_characters_are_left_alone() {
+        assert_eq!(restore_ligatures("plain"), "plain");
+        assert_eq!(restore_ligatures("\u{3}e"), "\u{3}e");
+        assert_eq!(restore_ligatures("a\u{4}"), "a\u{4}");
+        assert_eq!(restore_ligatures("\u{5}E"), "\u{5}E");
+        assert_eq!(restore_ligatures("\u{6}s"), "\u{6}s");
+    }
+
+    #[test]
+    fn ordt_keys_come_out_with_ligatures() {
+        // As in the real table, a unit maps to U+0003 (here unit 3).
+        let keys = Keys::Ordt { wide: false, table: vec![0, 0x45, 0x6C, 0x03] };
+        assert_eq!(decode_key(&keys, &[3, 1, 2]), "Æl");
+        assert_eq!(decode_key(&Keys::Text(crate::encoding::UTF8), b"\x03Elfric"), "Ælfric");
     }
 }
