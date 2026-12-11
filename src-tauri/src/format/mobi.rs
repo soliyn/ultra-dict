@@ -311,8 +311,8 @@ fn convert_error(error: mobi::Error) -> FormatError {
         mobi::Error::Io(e) => FormatError::Io(e),
         mobi::Error::Unsupported(what) => FormatError::Unsupported(what),
         mobi::Error::Corrupt(what) => FormatError::Corrupt(what),
-        mobi::Error::Drm => FormatError::Refused("This dictionary is DRM-protected and can't be read"),
-        mobi::Error::Kf8Only => FormatError::Refused("KF8-only Kindle dictionaries aren't supported yet"),
-        mobi::Error::NotADictionary => FormatError::Refused("Not a dictionary (no headword index)"),
+        mobi::Error::Drm => FormatError::Refused("This dictionary is DRM-protected and can't be read".into()),
+        mobi::Error::Kf8Only => FormatError::Refused("KF8-only Kindle dictionaries aren't supported yet".into()),
+        mobi::Error::NotADictionary => FormatError::Refused("Not a dictionary (no headword index)".into()),
     }
 }

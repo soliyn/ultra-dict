@@ -1,6 +1,6 @@
 //! An article's fields as HTML, each by its content type.
 
-use crate::entry::Field;
+use crate::entry::{Content, Field};
 use crate::markup::{escape, join_lines};
 use crate::media::{self, Place};
 use crate::pango;
@@ -9,24 +9,26 @@ use crate::pango;
 pub const STYLESHEET: &str = include_str!("stardict.css");
 
 /// `fields`, of the article at `place`, as HTML, one after another.
+/// Inline data is served by a path naming its article and field.
 pub(crate) fn article(fields: &[Field], place: Place) -> String {
-    let html = |(n, field): (usize, &Field)| match field.kind {
-        // Inline data is served by a path naming its article and field.
-        b'W' | b'P' => media::inline(place, n, field.kind, field.data),
-        _ => self::field(field),
-    };
+    let html = |(n, field): (usize, &Field)| media::inline(place, n, field).unwrap_or_else(|| self::field(field));
     fields.iter().enumerate().map(html).collect()
 }
 
 /// One field as HTML, by its content type.
 fn field(field: &Field) -> String {
-    match field.kind {
-        b'm' | b'l' | b't' | b'y' => text(field.data),
-        b'h' => String::from_utf8_lossy(field.data).into_owned(),
-        b'g' => format!("<div class=\"stardict-pango\">{}</div>", pango::to_html(&String::from_utf8_lossy(field.data))),
-        b'r' => media::resource_list(field.data),
-        b'x' => crate::xdxf::render(field.data),
-        _ => unsupported(field.kind),
+    match field.content {
+        Content::Text => text(field.data),
+        Content::Html => String::from_utf8_lossy(field.data).into_owned(),
+        Content::Pango => {
+            format!("<div class=\"stardict-pango\">{}</div>", pango::to_html(&String::from_utf8_lossy(field.data)))
+        }
+        Content::ResourceList => media::resource_list(field.data),
+        Content::Xdxf => crate::xdxf::render(field.data),
+        // Inline data is rendered by `article`, which knows its place.
+        Content::Sound => unsupported(b'W'),
+        Content::Picture => unsupported(b'P'),
+        Content::Other(kind) => unsupported(kind),
     }
 }
 

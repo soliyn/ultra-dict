@@ -13,6 +13,7 @@ mod mdict;
 mod mobi;
 mod stardict;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -331,7 +332,7 @@ pub enum FormatError {
     Corrupt(String),
     /// The file can't be read, for a reason the format words for the user
     /// as a whole sentence, shown as it is (a DRM-protected Kindle book).
-    Refused(&'static str),
+    Refused(Cow<'static, str>),
     /// A file the dictionary needs beside its main file, named here, is
     /// missing.
     Missing(String),

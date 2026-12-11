@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::entry::{Content, Field};
 use crate::markup::{escape, url};
 
 /// The first segment of the made-up path of inline data.
@@ -77,36 +78,34 @@ pub(crate) fn resource_list(data: &[u8]) -> String {
     html
 }
 
-/// Inline data (a `W` sound or `P` picture field), field number `n` of the
-/// article at `place`, as a play link or an image of its made-up path.
-pub(crate) fn inline(place: Place, n: usize, kind: u8, data: &[u8]) -> String {
-    let path = inline_path(place, n, extension(kind, data));
-    let item = resource(Some(if kind == b'W' { Kind::Sound } else { Kind::Picture }), &path, None);
-    format!(r#"<div class="stardict-resource">{item}</div>"#)
+/// Field number `n` of the article at `place`, if it is inline data (a
+/// `W` sound or `P` picture), as a play link or an image of its made-up
+/// path.
+pub(crate) fn inline(place: Place, n: usize, field: &Field) -> Option<String> {
+    let kind = if field.content == Content::Sound { Kind::Sound } else { Kind::Picture };
+    let path = inline_path(place, n, inline_extension(field)?);
+    let item = resource(Some(kind), &path, None);
+    Some(format!(r#"<div class="stardict-resource">{item}</div>"#))
 }
 
 fn inline_path(place: Place, n: usize, extension: &str) -> String {
     format!("{INLINE}/{}-{}/{n}.{extension}", place.offset, place.size)
 }
 
-/// The extension inline data is served under: `wav` for a sound, a
-/// picture's by its first bytes.
-fn extension(kind: u8, data: &[u8]) -> &'static str {
-    if kind == b'W' {
-        "wav"
-    } else if data.starts_with(b"\x89PNG") {
-        "png"
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        "jpg"
-    } else if data.starts_with(b"GIF8") {
-        "gif"
-    } else if data.starts_with(b"BM") {
-        "bmp"
-    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
-        "webp"
-    } else {
-        "bin"
-    }
+/// The extension `field` is served under if it is inline data: `wav` for
+/// a sound, a picture's by its first bytes.
+fn inline_extension(field: &Field) -> Option<&'static str> {
+    let data = field.data;
+    Some(match field.content {
+        Content::Sound => "wav",
+        Content::Picture if data.starts_with(b"\x89PNG") => "png",
+        Content::Picture if data.starts_with(&[0xff, 0xd8, 0xff]) => "jpg",
+        Content::Picture if data.starts_with(b"GIF8") => "gif",
+        Content::Picture if data.starts_with(b"BM") => "bmp",
+        Content::Picture if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" => "webp",
+        Content::Picture => "bin",
+        _ => return None,
+    })
 }
 
 /// What a resource path names: inline data, or a file in the `res` folder.
@@ -138,10 +137,9 @@ pub(crate) fn parse(path: &str) -> Option<Resource> {
 
 /// The data of inline field `n` among `fields`, if it is one and its
 /// made-up path has `extension`.
-pub(crate) fn inline_data(fields: &[crate::entry::Field], n: usize, extension: &str) -> Option<Vec<u8>> {
+pub(crate) fn inline_data(fields: &[Field], n: usize, extension: &str) -> Option<Vec<u8>> {
     let field = fields.get(n)?;
-    let inline = matches!(field.kind, b'W' | b'P') && self::extension(field.kind, field.data) == extension;
-    inline.then(|| field.data.to_vec())
+    (inline_extension(field)? == extension).then(|| field.data.to_vec())
 }
 
 /// The file at `segments` under `folder`, if it is really inside it (no

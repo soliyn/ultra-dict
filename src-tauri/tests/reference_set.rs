@@ -47,7 +47,7 @@ fn reference_dictionaries_open_and_read() {
         let opened = format::open(path);
         if is_empty_ifo(path) {
             match opened {
-                Err(FormatError::Refused(EMPTY_IFO)) => {
+                Err(FormatError::Refused(reason)) if reason == EMPTY_IFO => {
                     println!("REFUSED {} | {EMPTY_IFO} (expected)", path.display());
                     refused += 1;
                 }

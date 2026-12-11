@@ -28,6 +28,9 @@ pub use ifo::Info;
 pub use render::STYLESHEET;
 pub use syn::{SynEntries, Synonyms};
 
+/// The versions read: 2.4.2, and 3.0.0, which may declare 64-bit offsets.
+pub const VERSIONS: [&str; 2] = ["2.4.2", "3.0.0"];
+
 /// Why a dictionary can't be read.
 #[derive(Debug)]
 pub enum Error {
@@ -35,8 +38,8 @@ pub enum Error {
     Io(io::Error),
     /// The `.ifo` file doesn't start with the magic line of a dictionary.
     NotStarDict,
-    /// The `.ifo` declares a version other than 2.4.2 and 3.0.0 (empty if
-    /// it declares none).
+    /// The `.ifo` declares a version not among [`VERSIONS`] (empty if it
+    /// declares none).
     UnsupportedVersion(String),
     /// The `.ifo` file is empty.
     EmptyIfo,
@@ -52,10 +55,10 @@ impl fmt::Display for Error {
             Self::Io(e) => e.fmt(f),
             Self::NotStarDict => f.write_str("not a StarDict dictionary (no StarDict magic line)"),
             Self::UnsupportedVersion(version) if version.is_empty() => {
-                f.write_str("no StarDict version declared (only 2.4.2 and 3.0.0 are read)")
+                write!(f, "no StarDict version declared (only {} are read)", VERSIONS.join(" and "))
             }
             Self::UnsupportedVersion(version) => {
-                write!(f, "unsupported StarDict version {version} (only 2.4.2 and 3.0.0 are read)")
+                write!(f, "unsupported StarDict version {version} (only {} are read)", VERSIONS.join(" and "))
             }
             Self::EmptyIfo => f.write_str("the .ifo file is empty"),
             Self::Missing(name) => write!(f, "{name} is missing"),

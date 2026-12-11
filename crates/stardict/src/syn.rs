@@ -23,7 +23,7 @@ impl Synonyms {
     /// file ends them ([`SynEntries::cut_short`]). The iterator doesn't
     /// borrow `index`.
     pub fn into_entries(self, index: &Index) -> SynEntries {
-        let places = index.entries().map(|entry| Place { offset: entry.offset, size: entry.size }).collect();
+        let places = index.entries().map(|entry| entry.place()).collect();
         SynEntries { bytes: self.bytes, at: 0, places }
     }
 }

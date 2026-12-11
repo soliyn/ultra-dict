@@ -10,10 +10,8 @@ use crate::entry;
 use crate::media::{self, Place, Resource};
 use crate::render;
 use crate::source::Source;
-use crate::{Error, Index, Info, Synonyms};
+use crate::{Error, Index, Info, Synonyms, VERSIONS};
 
-/// The versions read: 2.4.2, and 3.0.0, which may declare 64-bit offsets.
-const VERSIONS: [&str; 2] = ["2.4.2", "3.0.0"];
 
 /// An opened dictionary. Opening reads the `.ifo`, and the gzip header of a
 /// `.dict.dz`.
@@ -38,8 +36,8 @@ pub struct Dictionary {
 impl Dictionary {
     /// Opens the dictionary whose `.ifo` file is at `path`, its `.idx` (or
     /// `.idx.gz`) and `.dict` (or `.dict.dz`) beside it under the same
-    /// name, the compressed one first if both are there. A version other
-    /// than 2.4.2 and 3.0.0 is [`Error::UnsupportedVersion`],
+    /// name, the compressed one first if both are there. A version not
+    /// among [`VERSIONS`] is [`Error::UnsupportedVersion`],
     /// and the `.idx` or `.dict` missing [`Error::Missing`].
     pub fn open(path: &Path) -> Result<Self, Error> {
         let info = Info::parse(&fs::read(path)?)?;
@@ -104,18 +102,16 @@ impl Dictionary {
     /// The article of `size` bytes at `offset` in the `.dict` file, as
     /// HTML (to be styled by [`STYLESHEET`](crate::STYLESHEET)).
     pub fn article(&self, offset: u64, size: u32) -> Result<String, Error> {
-        let data = self.dict.read_at(offset, size).map_err(|e| match e.kind() {
-            io::ErrorKind::UnexpectedEof => Error::PastEnd,
-            _ => Error::Io(e),
-        })?;
-        let types = self.info.same_type_sequence().unwrap_or_default();
-        Ok(render::article(&entry::fields(&data, types.as_bytes()), Place { offset, size }))
+        let place = Place { offset, size };
+        let data = self.read(place)?;
+        Ok(render::article(&entry::fields(&data, self.types()), place))
     }
 
     /// The resource an article names by `path` (relative, with `/` or `\`
     /// separators): a file in the `res` folder beside the `.ifo`, or the
-    /// inline sound or picture data an article's HTML gave a made-up path.
-    /// `None` if there is none, or the path could leave the folder.
+    /// inline sound or picture data an article's HTML gave a made-up path,
+    /// if an `.idx` record's article is at the place it names. `None` if
+    /// there is none, or the path could leave the folder.
     pub fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
         match media::parse(path) {
             None => Ok(None),
@@ -124,23 +120,33 @@ impl Dictionary {
                 if !self.has_article(place)? {
                     return Ok(None);
                 }
-                let data = self.dict.read_at(place.offset, place.size)?;
-                let types = self.info.same_type_sequence().unwrap_or_default();
-                Ok(media::inline_data(&entry::fields(&data, types.as_bytes()), field, &extension))
+                let data = self.read(place)?;
+                Ok(media::inline_data(&entry::fields(&data, self.types()), field, &extension))
             }
         }
     }
-}
 
-impl Dictionary {
+    /// The bytes of the article at `place`.
+    fn read(&self, place: Place) -> Result<Vec<u8>, Error> {
+        self.dict.read_at(place.offset, place.size).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => Error::PastEnd,
+            _ => Error::Io(e),
+        })
+    }
+
+    /// The content type characters every article holds, or none if each
+    /// field names its own.
+    fn types(&self) -> &[u8] {
+        self.info.same_type_sequence().unwrap_or_default().as_bytes()
+    }
+
     /// Whether an `.idx` record's article is at `place` (a `.syn` record
     /// names one of theirs).
     fn has_article(&self, place: Place) -> Result<bool, Error> {
         let places = match self.places.get() {
             Some(places) => places,
             None => {
-                let mut places: Vec<Place> =
-                    self.index()?.entries().map(|entry| Place { offset: entry.offset, size: entry.size }).collect();
+                let mut places: Vec<Place> = self.index()?.entries().map(|entry| entry.place()).collect();
                 places.sort_unstable();
                 places.dedup();
                 self.places.get_or_init(|| places)

@@ -4,9 +4,45 @@
 /// One field of an article.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Field<'a> {
-    /// The content type character.
-    pub(crate) kind: u8,
+    pub(crate) content: Content,
     pub(crate) data: &'a [u8],
+}
+
+/// What a field holds, by its content type character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// `m`, `l`, `t` or `y`: plain text, locale text, phonetics, YinBiao or
+    /// Kana.
+    Text,
+    /// `h`.
+    Html,
+    /// `g`.
+    Pango,
+    /// `x`.
+    Xdxf,
+    /// `r`: a list of files in the `res` folder.
+    ResourceList,
+    /// `W`: inline WAV data.
+    Sound,
+    /// `P`: inline picture data.
+    Picture,
+    /// Any other type, by its character.
+    Other(u8),
+}
+
+impl Content {
+    fn of(kind: u8) -> Self {
+        match kind {
+            b'm' | b'l' | b't' | b'y' => Self::Text,
+            b'h' => Self::Html,
+            b'g' => Self::Pango,
+            b'x' => Self::Xdxf,
+            b'r' => Self::ResourceList,
+            b'W' => Self::Sound,
+            b'P' => Self::Picture,
+            _ => Self::Other(kind),
+        }
+    }
 }
 
 /// The fields of an article whose content types are `types` (the
@@ -28,11 +64,11 @@ pub(crate) fn fields<'a>(data: &'a [u8], types: &[u8]) -> Vec<Field<'a>> {
     let mut fields = Vec::with_capacity(types.len());
     for (n, &kind) in types.iter().enumerate() {
         if n + 1 == types.len() {
-            fields.push(Field { kind, data: rest });
+            fields.push(Field { content: Content::of(kind), data: rest });
             break;
         }
         let Some((field, after)) = split_field(kind, rest) else { break };
-        fields.push(Field { kind, data: field });
+        fields.push(Field { content: Content::of(kind), data: field });
         rest = after;
     }
     fields
@@ -47,7 +83,7 @@ fn typed_fields(data: &[u8]) -> Vec<Field<'_>> {
             break;
         }
         let Some((field, after)) = split_field(kind, after) else { break };
-        fields.push(Field { kind, data: field });
+        fields.push(Field { content: Content::of(kind), data: field });
         rest = after;
     }
     fields
@@ -73,40 +109,42 @@ fn split_field(kind: u8, data: &[u8]) -> Option<(&[u8], &[u8])> {
 mod tests {
     use super::*;
 
-    fn kinds_and_data<'a>(fields: &[Field<'a>]) -> Vec<(char, &'a [u8])> {
-        fields.iter().map(|f| (char::from(f.kind), f.data)).collect()
+    use Content::{Other, Text};
+
+    fn kinds_and_data<'a>(fields: &[Field<'a>]) -> Vec<(Content, &'a [u8])> {
+        fields.iter().map(|f| (f.content, f.data)).collect()
     }
 
     #[test]
     fn without_a_type_sequence_each_field_starts_with_its_type() {
         let data = b"t'\xc3\xa6pl\0mapple\0";
-        assert_eq!(kinds_and_data(&fields(data, b"")), [('t', &b"'\xc3\xa6pl"[..]), ('m', &b"apple"[..])]);
+        assert_eq!(kinds_and_data(&fields(data, b"")), [(Text, &b"'\xc3\xa6pl"[..]), (Text, &b"apple"[..])]);
     }
 
     #[test]
     fn an_upper_case_typed_field_is_preceded_by_its_length() {
         let data = b"X\0\0\0\x03a\0bmtext\0";
-        assert_eq!(kinds_and_data(&fields(data, b"")), [('X', &b"a\0b"[..]), ('m', &b"text"[..])]);
+        assert_eq!(kinds_and_data(&fields(data, b"")), [(Other(b'X'), &b"a\0b"[..]), (Text, &b"text"[..])]);
     }
 
     #[test]
     fn a_typed_last_field_missing_its_nul_takes_the_rest() {
-        assert_eq!(kinds_and_data(&fields(b"hno end", b"")), [('h', &b"no end"[..])]);
+        assert_eq!(kinds_and_data(&fields(b"hno end", b"")), [(Content::Html, &b"no end"[..])]);
     }
 
     #[test]
     fn a_typed_field_whose_length_runs_past_the_end_is_left_out_with_what_follows() {
-        assert_eq!(kinds_and_data(&fields(b"mfirst\0P\0\0\0\x09short", b"")), [('m', &b"first"[..])]);
+        assert_eq!(kinds_and_data(&fields(b"mfirst\0P\0\0\0\x09short", b"")), [(Text, &b"first"[..])]);
     }
 
     #[test]
     fn a_nul_where_a_type_should_be_ends_the_fields() {
-        assert_eq!(kinds_and_data(&fields(b"mtext\0\0\0", b"")), [('m', &b"text"[..])]);
+        assert_eq!(kinds_and_data(&fields(b"mtext\0\0\0", b"")), [(Text, &b"text"[..])]);
     }
 
     #[test]
     fn a_type_sequence_of_several_ends_all_but_the_last() {
         let data = b"'\xc3\xa6pl\0apple";
-        assert_eq!(kinds_and_data(&fields(data, b"tm")), [('t', &b"'\xc3\xa6pl"[..]), ('m', &b"apple"[..])]);
+        assert_eq!(kinds_and_data(&fields(data, b"tm")), [(Text, &b"'\xc3\xa6pl"[..]), (Text, &b"apple"[..])]);
     }
 }
