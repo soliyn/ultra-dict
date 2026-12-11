@@ -4,6 +4,9 @@
 //! `chunk` bytes of input, so each chunk decompresses on its own. Its `RA`
 //! extra field lists every chunk's compressed size. Plain gzip has no such
 //! table and can only be read from the start.
+//!
+//! The DSL reader uses it for `.dsl.dz` files. It has no app code and
+//! doesn't log.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -14,11 +17,11 @@ use flate2::read::MultiGzDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
 
 /// The first two bytes of every gzip file.
-pub(crate) const MAGIC: [u8; 2] = [0x1F, 0x8B];
+pub const MAGIC: [u8; 2] = [0x1F, 0x8B];
 
 /// An opened gzip file.
 #[derive(Debug)]
-pub(crate) struct Gzip {
+pub struct Gzip {
     path: PathBuf,
     /// Uncompressed length, from the trailer (modulo 4 GiB).
     len: u64,
@@ -38,6 +41,8 @@ struct ChunkIndex {
 }
 
 impl Gzip {
+    /// Opens a gzip file, reading its header and, for dictzip, its chunk
+    /// table. Anything that isn't gzip is `InvalidData`.
     pub fn open(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let file_len = file.metadata()?.len();
@@ -67,6 +72,11 @@ impl Gzip {
     /// Uncompressed length in bytes (modulo 4 GiB, as gzip records it).
     pub fn len(&self) -> u64 {
         self.len
+    }
+
+    /// Whether the uncompressed data is empty (or a multiple of 4 GiB).
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// A reader of the uncompressed bytes from `offset` to the end.

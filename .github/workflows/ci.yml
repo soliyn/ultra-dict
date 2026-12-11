@@ -40,6 +40,7 @@ jobs:
           workspaces: |
             src-tauri
             crates/speex
+            crates/dictzip
             crates/dsl
             crates/lsa
             crates/mobi
@@ -60,6 +61,13 @@ jobs:
         run: cargo clippy --all-targets --features encode -- -D warnings
       - name: Test (speex)
         working-directory: crates/speex
+        run: cargo test
+
+      - name: Clippy (dictzip)
+        working-directory: crates/dictzip
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (dictzip)
+        working-directory: crates/dictzip
         run: cargo test
 
       - name: Clippy (dsl)
