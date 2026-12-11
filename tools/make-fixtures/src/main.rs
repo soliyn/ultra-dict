@@ -130,6 +130,7 @@ fn main() -> ExitCode {
     kindle_huff::verify(&app_mobi, false);
     kindle_huff::verify(&crate_mobi, true);
     stardict::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
+    stardict::verify_media(&out_dir.join(DICTIONARY_FIXTURES));
     stardict::verify(&out_dir.join(STARDICT_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
@@ -178,6 +179,7 @@ fn build_dictionaries() -> Files {
     files.extend(kindle_refusals::dictionary_files());
     files.extend(kindle_images::dictionary_files());
     files.extend(stardict::dictionary_files());
+    files.extend(stardict::media_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);

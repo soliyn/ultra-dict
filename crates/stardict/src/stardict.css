@@ -1,1 +1,4 @@
 .stardict-unsupported { color: GrayText; font-style: italic; }
+.stardict-sound { text-decoration: none; }
+.stardict-picture, .stardict-video { max-width: 100%; vertical-align: middle; }
+.stardict-file { font-style: italic; }
