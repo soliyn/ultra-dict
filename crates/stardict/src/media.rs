@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::render::escape;
+use crate::markup::{escape, url};
 
 /// The first segment of the made-up path of inline data.
 const INLINE: &str = "stardict-inline";
@@ -21,6 +21,43 @@ pub(crate) struct Place {
     pub(crate) size: u32,
 }
 
+/// What a resource shows as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Picture,
+    Sound,
+    Video,
+}
+
+impl Kind {
+    /// The kind of the file `name`, by its extension, in any letter case.
+    pub(crate) fn of_file(name: &str) -> Option<Self> {
+        let (_, extension) = name.rsplit_once('.')?;
+        match extension.to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "svg" | "webp" | "ico" | "tif" | "tiff" => Some(Self::Picture),
+            "wav" | "mp3" | "ogg" | "oga" | "spx" | "opus" | "flac" | "m4a" | "aac" | "wma" => Some(Self::Sound),
+            "avi" | "mpeg" | "mpg" | "mp4" | "webm" => Some(Self::Video),
+            _ => None,
+        }
+    }
+}
+
+/// The resource at `path` (relative to the `res` folder, as an article
+/// names it) as HTML: a picture, a sound's play link (titled `title`, if
+/// given), a video player or, of no `kind`, the path as text.
+pub(crate) fn resource(kind: Option<Kind>, path: &str, title: Option<&str>) -> String {
+    let url = url(path, true);
+    match kind {
+        Some(Kind::Picture) => format!(r#"<img class="stardict-picture" src="{url}" alt="">"#),
+        Some(Kind::Sound) => {
+            let title = title.map(|title| format!(r#" title="{}""#, escape(title))).unwrap_or_default();
+            format!(r#"<a class="stardict-sound" href="sound://{url}"{title}>🔊</a>"#)
+        }
+        Some(Kind::Video) => format!(r#"<video class="stardict-video" src="{url}" controls></video>"#),
+        None => format!(r#"<span class="stardict-file">{}</span>"#, escape(path)),
+    }
+}
+
 /// A resource list (`r`): one item per line, `img:`, `snd:`, `vdo:` or
 /// `att:` and a path. Pictures show, sounds get a play link, videos a
 /// player; attachments and lines without a known prefix show their path.
@@ -29,53 +66,23 @@ pub(crate) fn resource_list(data: &[u8]) -> String {
     let mut html = String::new();
     for line in text.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()) {
         let item = match line.split_at_checked(4) {
-            Some(("img:", path)) => picture(&url(path)),
-            Some(("snd:", path)) => sound(&url(path), Some(path)),
-            Some(("vdo:", path)) => {
-                format!(r#"<video class="stardict-video" src="{}" controls></video>"#, escape(&url(path)))
-            }
-            Some(("att:", path)) => file(path),
-            _ => file(line),
+            Some(("img:", path)) => resource(Some(Kind::Picture), path, None),
+            Some(("snd:", path)) => resource(Some(Kind::Sound), path, Some(path)),
+            Some(("vdo:", path)) => resource(Some(Kind::Video), path, None),
+            Some(("att:", path)) => resource(None, path, None),
+            _ => resource(None, line, None),
         };
         html.push_str(&format!(r#"<div class="stardict-resource">{item}</div>"#));
     }
     html
 }
 
-/// Inline data (`W` sound, `P` picture), field number `n` of the article at
-/// `place`, as a play link or an image of its made-up path.
+/// Inline data (a `W` sound or `P` picture field), field number `n` of the
+/// article at `place`, as a play link or an image of its made-up path.
 pub(crate) fn inline(place: Place, n: usize, kind: u8, data: &[u8]) -> String {
     let path = inline_path(place, n, extension(kind, data));
-    let item = if kind == b'W' { sound(&path, None) } else { picture(&path) };
+    let item = resource(Some(if kind == b'W' { Kind::Sound } else { Kind::Picture }), &path, None);
     format!(r#"<div class="stardict-resource">{item}</div>"#)
-}
-
-fn picture(url: &str) -> String {
-    format!(r#"<img class="stardict-picture" src="{}" alt="">"#, escape(url))
-}
-
-fn sound(url: &str, name: Option<&str>) -> String {
-    let title = name.map(|name| format!(r#" title="{}""#, escape(name))).unwrap_or_default();
-    format!(r#"<a class="stardict-sound" href="sound://{}"{title}>🔊</a>"#, escape(url))
-}
-
-fn file(path: &str) -> String {
-    format!(r#"<span class="stardict-file">{}</span>"#, escape(path))
-}
-
-/// `path` as a URL path: the characters that would end one, or start an
-/// escape, percent-encoded.
-fn url(path: &str) -> String {
-    let mut url = String::with_capacity(path.len());
-    for ch in path.chars() {
-        match ch {
-            '%' => url.push_str("%25"),
-            '#' => url.push_str("%23"),
-            '?' => url.push_str("%3F"),
-            _ => url.push(ch),
-        }
-    }
-    url
 }
 
 fn inline_path(place: Place, n: usize, extension: &str) -> String {

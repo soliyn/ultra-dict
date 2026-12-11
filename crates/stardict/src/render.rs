@@ -1,6 +1,7 @@
 //! An article's fields as HTML, each by its content type.
 
 use crate::entry::Field;
+use crate::markup::{escape, join_lines};
 use crate::media::{self, Place};
 use crate::pango;
 
@@ -32,8 +33,7 @@ fn field(field: &Field) -> String {
 /// Plain text, escaped, its line breaks (LF, CRLF or CR) kept as `<br>`.
 fn text(data: &[u8]) -> String {
     let text = String::from_utf8_lossy(data);
-    let lines: Vec<String> = text.split("\r\n").flat_map(|l| l.split(['\r', '\n'])).map(escape).collect();
-    format!("<div class=\"stardict-text\">{}</div>", lines.join("<br>"))
+    format!("<div class=\"stardict-text\">{}</div>", join_lines(&text, escape))
 }
 
 /// A note in place of a field whose content type isn't rendered, naming
@@ -48,20 +48,4 @@ fn unsupported(kind: u8) -> String {
         _ => format!(" ({label})"),
     };
     format!("<div class=\"stardict-unsupported\">Unsupported content type{name}</div>")
-}
-
-/// `text` escaped for HTML text and attribute values.
-pub(crate) fn escape(text: &str) -> String {
-    let mut html = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => html.push_str("&amp;"),
-            '<' => html.push_str("&lt;"),
-            '>' => html.push_str("&gt;"),
-            '"' => html.push_str("&quot;"),
-            '\'' => html.push_str("&#39;"),
-            _ => html.push(ch),
-        }
-    }
-    html
 }

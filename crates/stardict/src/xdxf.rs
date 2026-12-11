@@ -8,7 +8,8 @@
 //! and their rendering are in `docs/spec-v2.md`, "StarDict dictionaries",
 //! "XDXF".
 
-use crate::render::escape;
+use crate::markup::{colour, decode, escape, lines, url};
+use crate::media::{self, Kind};
 
 /// An XDXF article body as HTML.
 pub(crate) fn render(data: &[u8]) -> String {
@@ -79,26 +80,17 @@ impl Renderer {
     /// Text, escaped, its line breaks as `<br>`, except one right after a
     /// block's start or end.
     fn text(&mut self, text: &str) {
-        let mut rest = text;
-        while !rest.is_empty() {
-            let (line, brk, after) = match rest.find(['\r', '\n']) {
-                Some(at) => {
-                    let len = if rest[at..].starts_with("\r\n") { 2 } else { 1 };
-                    (&rest[..at], true, &rest[at + len..])
-                }
-                None => (rest, false, ""),
-            };
-            if !line.is_empty() {
-                self.html.push_str(&escape(&decode(line)));
-                self.after_block = false;
-            }
-            if brk {
+        for (n, line) in lines(text).enumerate() {
+            if n > 0 {
                 if !self.after_block {
                     self.html.push_str("<br>");
                 }
                 self.after_block = false;
             }
-            rest = after;
+            if !line.is_empty() {
+                self.html.push_str(&escape(&decode(line)));
+                self.after_block = false;
+            }
         }
     }
 
@@ -140,26 +132,17 @@ impl Renderer {
     }
 
     /// A resource: a picture, a sound's play link, a video or the file's
-    /// name, by the `type` attribute or else the file's extension.
+    /// name, by the `type` attribute or else the file's extension, shown as
+    /// a resource list's are.
     fn resource(&mut self, tag: &Tag, file: &str) {
-        let extension = file.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-        let kind = match tag.attribute("type") {
-            Some(kind) => kind.to_ascii_lowercase(),
-            None => match extension.as_str() {
-                "jpg" | "jpeg" | "png" | "bmp" | "gif" | "svg" | "webp" | "ico" | "tif" | "tiff" => "image".to_owned(),
-                "wav" | "mp3" | "ogg" | "oga" | "spx" | "opus" | "flac" | "m4a" | "aac" | "wma" => "sound".to_owned(),
-                "avi" | "mpeg" | "mpg" | "mp4" | "webm" => "video".to_owned(),
-                _ => String::new(),
-            },
+        let kind = match tag.attribute("type").map(str::to_ascii_lowercase).as_deref() {
+            Some("image") => Some(Kind::Picture),
+            Some("sound") => Some(Kind::Sound),
+            Some("video") => Some(Kind::Video),
+            Some(_) => None,
+            None => Kind::of_file(file),
         };
-        let path = url(file, true);
-        let html = match kind.as_str() {
-            "image" => format!(r#"<img class="xdxf-rref" src="{path}" alt="">"#),
-            "sound" => format!(r#"<a class="xdxf-sound" href="sound://{path}" title="{}">🔊</a>"#, escape(file)),
-            "video" => format!(r#"<video class="xdxf-rref" src="{path}" controls></video>"#),
-            _ => format!(r#"<span class="xdxf-rref">{}</span>"#, escape(file)),
-        };
-        self.html.push_str(&html);
+        self.html.push_str(&media::resource(kind, file, Some(file)));
         self.after_block = false;
     }
 
@@ -213,66 +196,11 @@ fn plain_text(markup: &str) -> String {
     decode(&text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `text` for a URL, percent-encoding all but unreserved characters (and
-/// `/` in a path).
-fn url(text: &str, path: bool) -> String {
-    let mut url = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => url.push(byte as char),
-            b'/' if path => url.push('/'),
-            _ => url.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    url
-}
-
 /// Whether `address` is a web or mail address, the only links an `iref`
 /// makes.
 fn is_web_address(address: &str) -> bool {
     let lower = address.to_ascii_lowercase();
     ["http://", "https://", "ftp://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme))
-}
-
-/// `text` with its character references decoded: the XML ones, `&nbsp;`,
-/// and numeric ones (one naming no character is U+FFFD). Any other `&` is
-/// text.
-fn decode(text: &str) -> String {
-    let mut decoded = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(amp) = rest.find('&') {
-        decoded.push_str(&rest[..amp]);
-        rest = &rest[amp..];
-        let reference = rest[1..].find(';').map(|semi| &rest[1..semi + 1]).filter(|r| r.len() <= 10);
-        let ch = reference.and_then(|r| match r {
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "amp" => Some('&'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            _ => {
-                let number = r.strip_prefix('#')?;
-                let code = match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                    None => number.parse().ok()?,
-                };
-                Some(char::from_u32(code).filter(|&c| c != '\0').unwrap_or('\u{fffd}'))
-            }
-        });
-        match (reference, ch) {
-            (Some(r), Some(ch)) => {
-                decoded.push(ch);
-                rest = &rest[r.len() + 2..];
-            }
-            _ => {
-                decoded.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    decoded.push_str(rest);
-    decoded
 }
 
 /// How an XDXF element renders.
@@ -288,7 +216,7 @@ fn element(tag: &Tag) -> Option<Element> {
     let inline = |open: &str, close| Some(Element { open: open.to_owned(), close, block: false });
     match tag.name.as_str() {
         "c" => Some(Element {
-            open: match tag.attribute("c").filter(|c| is_colour(c)) {
+            open: match tag.attribute("c").and_then(colour) {
                 Some(colour) => format!(r#"<span class="xdxf-c" style="color:{colour}">"#),
                 None => r#"<span class="xdxf-c">"#.to_owned(),
             },
@@ -315,15 +243,6 @@ fn element(tag: &Tag) -> Option<Element> {
         "sub" => inline("<sub>", "</sub>"),
         "sup" => inline("<sup>", "</sup>"),
         _ => None,
-    }
-}
-
-/// Whether `colour` is safe to put in CSS as it is: a colour name (letters
-/// only) or `#rgb`/`#rrggbb`.
-fn is_colour(colour: &str) -> bool {
-    match colour.strip_prefix('#') {
-        Some(hex) => matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()),
-        None => !colour.is_empty() && colour.bytes().all(|b| b.is_ascii_alphabetic()),
     }
 }
 
@@ -494,6 +413,7 @@ mod tests {
         assert_eq!(html(r#"<c c="">empty</c>"#), r#"<span class="xdxf-c">empty</span>"#);
         assert_eq!(html(r##"<c c="#12345">short</c>"##), r##"<span class="xdxf-c">short</span>"##);
         assert_eq!(html(r##"<c c="#ggg">not hex</c>"##), r##"<span class="xdxf-c">not hex</span>"##);
+        assert_eq!(html(r##"<c c="#1234567">seven</c>"##), r##"<span class="xdxf-c">seven</span>"##);
     }
 
     #[test]
@@ -502,6 +422,8 @@ mod tests {
         assert_eq!(html("<c c='#F0a'>b</c>"), r##"<span class="xdxf-c" style="color:#F0a">b</span>"##);
         assert_eq!(html(r##"<c c = "#00ff7F">c</c>"##), r##"<span class="xdxf-c" style="color:#00ff7F">c</span>"##);
         assert_eq!(html("<c c=red>d</c>"), r#"<span class="xdxf-c" style="color:red">d</span>"#);
+        // With an alpha channel, as Pango's colours may be.
+        assert_eq!(html(r##"<c c="#00ff7f80">e</c>"##), r##"<span class="xdxf-c" style="color:#00ff7f80">e</span>"##);
     }
 
     #[test]
@@ -560,18 +482,18 @@ mod tests {
 
     #[test]
     fn an_rref_is_a_resource_by_its_type_or_extension() {
-        assert_eq!(html("<rref>img/cat 1.png</rref>"), r#"<img class="xdxf-rref" src="img/cat%201.png" alt="">"#);
-        assert_eq!(html(r#"<rref type="image">pic</rref>"#), r#"<img class="xdxf-rref" src="pic" alt="">"#);
+        assert_eq!(html("<rref>img/cat 1.png</rref>"), r#"<img class="stardict-picture" src="img/cat%201.png" alt="">"#);
+        assert_eq!(html(r#"<rref type="image">pic</rref>"#), r#"<img class="stardict-picture" src="pic" alt="">"#);
         assert_eq!(
             html("<rref>cat.WAV</rref>"),
-            r#"<a class="xdxf-sound" href="sound://cat.WAV" title="cat.WAV">🔊</a>"#
+            r#"<a class="stardict-sound" href="sound://cat.WAV" title="cat.WAV">🔊</a>"#
         );
         assert_eq!(
             html(r#"<rref type="sound">meow</rref>"#),
-            r#"<a class="xdxf-sound" href="sound://meow" title="meow">🔊</a>"#
+            r#"<a class="stardict-sound" href="sound://meow" title="meow">🔊</a>"#
         );
-        assert_eq!(html("<rref>clip.mpg</rref>"), r#"<video class="xdxf-rref" src="clip.mpg" controls></video>"#);
-        assert_eq!(html("<rref>notes.pdf</rref>"), r#"<span class="xdxf-rref">notes.pdf</span>"#);
+        assert_eq!(html("<rref>clip.mpg</rref>"), r#"<video class="stardict-video" src="clip.mpg" controls></video>"#);
+        assert_eq!(html("<rref>notes.pdf</rref>"), r#"<span class="stardict-file">notes.pdf</span>"#);
     }
 
     #[test]

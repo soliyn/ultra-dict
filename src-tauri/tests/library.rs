@@ -3536,7 +3536,7 @@ fn a_stardict_resource_list_shows_its_pictures_sounds_and_other_files() {
         [concat!(
             r#"<div class="stardict-resource"><img class="stardict-picture" src="pic/apple.png" alt=""></div>"#,
             r#"<div class="stardict-resource"><a class="stardict-sound" href="sound://apple.wav" title="apple.wav">🔊</a></div>"#,
-            r#"<div class="stardict-resource"><video class="stardict-video" src="film 1.avi" controls></video></div>"#,
+            r#"<div class="stardict-resource"><video class="stardict-video" src="film%201.avi" controls></video></div>"#,
             r#"<div class="stardict-resource"><span class="stardict-file">notes&amp;more.txt</span></div>"#,
             r#"<div class="stardict-resource"><span class="stardict-file">readme#1.txt</span></div>"#,
         )]
