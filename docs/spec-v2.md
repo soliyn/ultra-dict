@@ -200,7 +200,7 @@ StarDict dictionaries as a fifth format (#115): the classic Russian explanatory 
 ### Locator and reading
 
 - The `EntryLocator` packs the article's offset in the `.dict` (40 bits, up to 1 TiB) and its size (24 bits, up to 16 MiB), so opening a dictionary reads only its `.ifo`, never its `.idx`, and reading an article reads only its bytes.
-- **Content types:** an article is one or more typed fields. With `sametypesequence` (e.g. `m`, `tm`) every article holds those fields in that order without their type characters, each but the last ended as its type's letter case says (a lower-case type by a NUL, an upper-case one preceded by its big-endian 32-bit length), the last taking the rest. Without it, each field starts with its type character and is ended the same way. Both are supported.
+- **Content types:** an article is one or more typed fields. With `sametypesequence` (e.g. `m`, `tm`) every article holds those fields in that order without their type characters, each but the last ended as its type's letter case says (a lower-case type by a NUL, an upper-case one preceded by its big-endian 32-bit length), the last taking the rest. Without it, each field starts with its type character and is ended the same way, the last too (a lower-case one missing its NUL takes the rest), and a NUL where a type character should be ends the article. Both are supported.
 
 ### Rendering
 
@@ -212,7 +212,7 @@ In Rust, inside the `stardict` crate, so the frontend has no StarDict code. The 
 - **`x`** (XDXF): see below.
 - **`r`** (resource list, one `img:`, `snd:`, `vdo:` or `att:` path per line): images, sound play links (`sound://`) and video players, through `dict://`; an attachment, or a line without one of those prefixes, shows its path as text (a link couldn't open it usefully: the article frames' sandbox allows no downloads, and opening the file in the frame would replace the article).
 - **`W`, `P`** (inline WAV or picture data): a sound link and an image. Inline data has no file name, so the crate gives each such field a made-up resource path, `stardict-inline/<offset>-<size>/<field number>.<extension>` (the article's place in the `.dict`, the field's number in it, `wav`, or the picture's type from its first bytes), which the adapter's resources answer by rereading that article.
-- **`k`** (KingSoft), **`w`** (MediaWiki) and unknown types: a short "unsupported content type" note.
+- **`k`** (KingSoft), **`w`** (MediaWiki) and unknown types: a short "unsupported content type" note naming the type ("Unsupported content type: KingSoft PowerWord (k)", "Unsupported content type (q)").
 
 **XDXF.** An `x` field is an XDXF article body, usually in the old "visual" format and not always well-formed.
 

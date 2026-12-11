@@ -9,6 +9,7 @@ mod entry;
 mod idx;
 mod ifo;
 mod media;
+mod pango;
 mod render;
 mod source;
 mod syn;

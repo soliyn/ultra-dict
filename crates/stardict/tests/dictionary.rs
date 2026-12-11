@@ -78,3 +78,48 @@ fn the_syn_file_gives_each_whole_synonym_its_target_s_article() {
         "the record naming .idx record 4 and the one cut short are dropped"
     );
 }
+
+// --- Content types (`types.ifo`: no sametypesequence) -----------------------
+
+/// The article of `word` in `types.ifo`, whose fields each name their type.
+fn typed_article(word: &str) -> String {
+    let dictionary = open("types.ifo");
+    let entry = dictionary.index().unwrap().entries().find(|e| e.word == word).unwrap_or_else(|| panic!("{word}"));
+    dictionary.article(entry.offset, entry.size).unwrap()
+}
+
+#[test]
+fn an_html_field_is_passed_through() {
+    assert_eq!(typed_article("html"), "<p>An <b>HTML</b> article <script>document.title = 'x'</script></p>");
+}
+
+#[test]
+fn a_pango_field_is_mapped_to_html() {
+    assert_eq!(
+        typed_article("pango"),
+        "<div class=\"stardict-pango\"><b>bold</b> &amp; <span style=\"color:red\">red</span><br>next</div>"
+    );
+}
+
+#[test]
+fn an_entry_of_several_typed_fields_shows_each_in_order() {
+    assert_eq!(
+        typed_article("apple"),
+        "<div class=\"stardict-text\">&#39;æpl</div><div class=\"stardict-text\">apple, a fruit</div>"
+    );
+    assert_eq!(
+        typed_article("neko"),
+        "<div class=\"stardict-text\">ねこ</div><div class=\"stardict-text\">old &amp; text</div>"
+    );
+}
+
+#[test]
+fn unsupported_content_types_show_a_note_each() {
+    assert_eq!(
+        typed_article("unsupported"),
+        "<div class=\"stardict-unsupported\">Unsupported content type: KingSoft PowerWord (k)</div>\
+         <div class=\"stardict-unsupported\">Unsupported content type: MediaWiki (w)</div>\
+         <div class=\"stardict-unsupported\">Unsupported content type (X)</div>\
+         <div class=\"stardict-unsupported\">Unsupported content type (q)</div>"
+    );
+}

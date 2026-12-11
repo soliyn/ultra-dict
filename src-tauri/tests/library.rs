@@ -3405,3 +3405,50 @@ fn a_stardict_synonym_outside_the_index_or_cut_short_is_dropped() {
     assert!(search_all(&library, "ghost").is_empty(), "names .idx record 4 of 4");
     assert!(search_all(&library, "cut").is_empty(), "the .syn ends partway through its number");
 }
+
+// --- StarDict content types (#122) ------------------------------------------
+
+#[test]
+fn a_stardict_html_article_is_passed_through() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/types/types.ifo");
+    assert_eq!(
+        stardict_entries(&library, "html"),
+        ["<p>An <b>HTML</b> article <script>document.title = 'x'</script></p>"]
+    );
+}
+
+#[test]
+fn a_stardict_pango_article_is_mapped_to_html() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/types/types.ifo");
+    assert_eq!(
+        stardict_entries(&library, "pango"),
+        ["<div class=\"stardict-pango\"><b>bold</b> &amp; <span style=\"color:red\">red</span><br>next</div>"]
+    );
+}
+
+#[test]
+fn a_stardict_article_of_a_phonetic_and_a_meaning_shows_both() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/types/types.ifo");
+    assert_eq!(
+        stardict_entries(&library, "apple"),
+        ["<div class=\"stardict-text\">&#39;æpl</div><div class=\"stardict-text\">apple, a fruit</div>"]
+    );
+}
+
+#[test]
+fn a_stardict_article_of_an_unsupported_type_shows_a_note() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/types/types.ifo");
+    let notes = stardict_entries(&library, "unsupported");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].starts_with(
+            "<div class=\"stardict-unsupported\">Unsupported content type: KingSoft PowerWord (k)</div>"
+        ),
+        "{}",
+        notes[0]
+    );
+}
