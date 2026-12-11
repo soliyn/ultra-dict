@@ -1,19 +1,26 @@
 //! An article's fields as HTML, each by its content type.
 
 use crate::entry::Field;
+use crate::media::{self, Place};
 
 /// The stylesheet for rendered articles, which callers put before each.
 pub const STYLESHEET: &str = include_str!("stardict.css");
 
-/// `fields` as HTML, one after another.
-pub(crate) fn article(fields: &[Field]) -> String {
-    fields.iter().map(field).collect()
+/// `fields`, of the article at `place`, as HTML, one after another.
+pub(crate) fn article(fields: &[Field], place: Place) -> String {
+    let html = |(n, field): (usize, &Field)| match field.kind {
+        // Inline data is served by a path naming its article and field.
+        b'W' | b'P' => media::inline(place, n, field.kind, field.data),
+        _ => self::field(field),
+    };
+    fields.iter().enumerate().map(html).collect()
 }
 
 /// One field as HTML, by its content type.
 fn field(field: &Field) -> String {
     match field.kind {
         b'm' => text(field.data),
+        b'r' => media::resource_list(field.data),
         _ => unsupported(field.kind),
     }
 }

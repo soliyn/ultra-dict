@@ -131,3 +131,75 @@ pub fn verify_dictionaries(dir: &Path) {
 pub fn verify(dir: &Path) {
     verify_one(&dir.join("plain.ifo"), &plain());
 }
+
+// --- Pictures and sounds (#123) ---------------------------------------------
+
+/// The `stardict/media/` folder's picture beside its dictionaries, also in
+/// `res/` under the same name in another colour, which wins.
+const MEDIA_RES_PICTURE: [u8; 3] = [0x00, 0xa0, 0x00];
+const MEDIA_LOOSE_PICTURE: [u8; 3] = [0x00, 0x00, 0xc0];
+
+/// `media`: a resource list (`r`) naming a picture and a sound in `res/`, a
+/// video, an attachment and a line without a prefix.
+pub fn media() -> Dict {
+    Dict {
+        bookname: Some("Media StarDict Test Dictionary"),
+        same_type_sequence: Some("r"),
+        articles: vec![b"img:pic/apple.png\nsnd:apple.wav\r\nvdo:film 1.avi\natt:notes&more.txt\n\nreadme#1.txt\n".to_vec()],
+        words: vec![("apple", 0)],
+    }
+}
+
+/// `inline`: an article of inline WAV data then picture data
+/// (`sametypesequence=WP`), the WAV preceded by its length.
+pub fn inline() -> Dict {
+    let wav = crate::wav_square();
+    let mut article = (wav.len() as u32).to_be_bytes().to_vec();
+    article.extend(&wav);
+    article.extend(crate::png_checker(2, [0xc0, 0x00, 0x00]));
+    Dict {
+        bookname: Some("Inline Media StarDict Test Dictionary"),
+        same_type_sequence: Some("WP"),
+        articles: vec![article],
+        words: vec![("chime", 0)],
+    }
+}
+
+/// The fixtures under `stardict/media/`: `media` and `inline`, sharing the
+/// folder's `res/` and the loose files beside them.
+pub fn media_files() -> BTreeMap<&'static str, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    insert(&mut files, ["stardict/media/media.ifo", "stardict/media/media.idx", "stardict/media/media.dict"], &media());
+    insert(&mut files, ["stardict/media/inline.ifo", "stardict/media/inline.idx", "stardict/media/inline.dict"], &inline());
+    files.insert("stardict/media/res/pic/apple.png", crate::png_checker(2, [0xff, 0x00, 0x00]));
+    files.insert("stardict/media/res/apple.wav", crate::wav_square());
+    files.insert("stardict/media/res/both.png", crate::png_checker(2, MEDIA_RES_PICTURE));
+    files.insert("stardict/media/both.png", crate::png_checker(2, MEDIA_LOOSE_PICTURE));
+    files.insert("stardict/media/beside.png", crate::png_checker(3, MEDIA_LOOSE_PICTURE));
+    files
+}
+
+/// Reads `stardict/media/` back through the `stardict` crate: each
+/// article's media, and the inline data as resources.
+pub fn verify_media(dir: &Path) {
+    let dir = dir.join("stardict/media");
+    let media = stardict::Dictionary::open(&dir.join("media.ifo")).expect("media.ifo");
+    let entry = media.index().expect("media.idx").into_entries().next().expect("apple");
+    let html = media.article(entry.offset, entry.size).expect("apple");
+    for part in [r#"src="pic/apple.png""#, r#"href="sound://apple.wav""#, r#"src="film 1.avi""#, "notes&amp;more.txt", "readme#1.txt"] {
+        assert!(html.contains(part), "media apple: {part} in {html}");
+    }
+    assert_eq!(media.resource("both.png").expect("both.png"), Some(crate::png_checker(2, MEDIA_RES_PICTURE)));
+
+    let inline = stardict::Dictionary::open(&dir.join("inline.ifo")).expect("inline.ifo");
+    let entry = inline.index().expect("inline.idx").into_entries().next().expect("chime");
+    let html = inline.article(entry.offset, entry.size).expect("chime");
+    let path = |prefix: &str| {
+        let start = html.find(prefix).unwrap_or_else(|| panic!("inline chime: {prefix} in {html}")) + prefix.len();
+        html[start..start + html[start..].find('"').unwrap()].to_owned()
+    };
+    let sound = inline.resource(&path(r#"href="sound://"#)).expect("inline sound");
+    assert_eq!(sound, Some(crate::wav_square()), "inline chime's sound");
+    let picture = inline.resource(&path(r#"src=""#)).expect("inline picture");
+    assert_eq!(picture, Some(crate::png_checker(2, [0xc0, 0x00, 0x00])), "inline chime's picture");
+}

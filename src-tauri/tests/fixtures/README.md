@@ -273,7 +273,13 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
+`stardict/media/` holds two dictionaries sharing the folder's `res/` and the loose files beside them:
+
+- `media.ifo` ("Media StarDict Test Dictionary", `sametypesequence=r`): one word, `apple`, whose resource list is `img:pic/apple.png`, `snd:apple.wav` (CRLF-ended), `vdo:film 1.avi`, `att:notes&more.txt`, an empty line and `readme#1.txt` (no prefix). The video, the attachment and the unprefixed file don't exist.
+- `inline.ifo` ("Inline Media StarDict Test Dictionary", `sametypesequence=WP`): one word, `chime`, whose 930-byte article (offset 0) is the WAV's length (844, big-endian), the WAV (the computed square wave) and an 82-byte 2×2 red-and-white PNG.
+- `res/pic/apple.png` (2×2 red), `res/apple.wav` (the square wave) and `res/both.png` (2×2 green); beside the `.ifo` files, `both.png` (2×2 blue, which `res/both.png` hides) and `beside.png` (3×3 blue). No `mid.wav` anywhere, so it comes from the `lsa/` archive's `Mid.wav`.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
 
 ### Not covered
 

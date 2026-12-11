@@ -1,0 +1,174 @@
+//! Pictures and sounds: resource lists (`r`), inline WAV (`W`) and picture
+//! (`P`) data, and the resources they name.
+//!
+//! A resource list names files in the `res` folder beside the `.ifo`, by
+//! paths relative to it. Inline data has no name, so its field gets a
+//! made-up one, [`INLINE`]`/<offset>-<size>/<field>.<extension>`, which
+//! says where the article is and which of its fields holds the data.
+
+use std::fs;
+use std::path::Path;
+
+use crate::render::escape;
+
+/// The first segment of the made-up path of inline data.
+const INLINE: &str = "stardict-inline";
+
+/// Where an article is in the `.dict` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) offset: u64,
+    pub(crate) size: u32,
+}
+
+/// A resource list (`r`): one item per line, `img:`, `snd:`, `vdo:` or
+/// `att:` and a path. Pictures show, sounds get a play link, videos a
+/// player; attachments and lines without a known prefix show their path.
+pub(crate) fn resource_list(data: &[u8]) -> String {
+    let text = String::from_utf8_lossy(data);
+    let mut html = String::new();
+    for line in text.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()) {
+        let item = match line.split_at_checked(4) {
+            Some(("img:", path)) => picture(&url(path)),
+            Some(("snd:", path)) => sound(&url(path), Some(path)),
+            Some(("vdo:", path)) => {
+                format!(r#"<video class="stardict-video" src="{}" controls></video>"#, escape(&url(path)))
+            }
+            Some(("att:", path)) => file(path),
+            _ => file(line),
+        };
+        html.push_str(&format!(r#"<div class="stardict-resource">{item}</div>"#));
+    }
+    html
+}
+
+/// Inline data (`W` sound, `P` picture), field number `n` of the article at
+/// `place`, as a play link or an image of its made-up path.
+pub(crate) fn inline(place: Place, n: usize, kind: u8, data: &[u8]) -> String {
+    let path = inline_path(place, n, extension(kind, data));
+    let item = if kind == b'W' { sound(&path, None) } else { picture(&path) };
+    format!(r#"<div class="stardict-resource">{item}</div>"#)
+}
+
+fn picture(url: &str) -> String {
+    format!(r#"<img class="stardict-picture" src="{}" alt="">"#, escape(url))
+}
+
+fn sound(url: &str, name: Option<&str>) -> String {
+    let title = name.map(|name| format!(r#" title="{}""#, escape(name))).unwrap_or_default();
+    format!(r#"<a class="stardict-sound" href="sound://{}"{title}>🔊</a>"#, escape(url))
+}
+
+fn file(path: &str) -> String {
+    format!(r#"<span class="stardict-file">{}</span>"#, escape(path))
+}
+
+/// `path` as a URL path: the characters that would end one, or start an
+/// escape, percent-encoded.
+fn url(path: &str) -> String {
+    let mut url = String::with_capacity(path.len());
+    for ch in path.chars() {
+        match ch {
+            '%' => url.push_str("%25"),
+            '#' => url.push_str("%23"),
+            '?' => url.push_str("%3F"),
+            _ => url.push(ch),
+        }
+    }
+    url
+}
+
+fn inline_path(place: Place, n: usize, extension: &str) -> String {
+    format!("{INLINE}/{}-{}/{n}.{extension}", place.offset, place.size)
+}
+
+/// The extension inline data is served under: `wav` for a sound, a
+/// picture's by its first bytes.
+fn extension(kind: u8, data: &[u8]) -> &'static str {
+    if kind == b'W' {
+        "wav"
+    } else if data.starts_with(b"\x89PNG") {
+        "png"
+    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        "jpg"
+    } else if data.starts_with(b"GIF8") {
+        "gif"
+    } else if data.starts_with(b"BM") {
+        "bmp"
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        "webp"
+    } else {
+        "bin"
+    }
+}
+
+/// What a resource path names: inline data, or a file in the `res` folder.
+pub(crate) enum Resource {
+    /// Field number `field` of the article at `place`, if it is inline data
+    /// served under `extension`.
+    Inline { place: Place, field: usize, extension: String },
+    /// The file at these segments under the `res` folder.
+    File(Vec<String>),
+}
+
+/// What `path` (relative, `/` or `\` separated) names, or `None` for a path
+/// that could leave the `res` folder.
+pub(crate) fn parse(path: &str) -> Option<Resource> {
+    let segments: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").collect();
+    if segments.is_empty() || segments.iter().any(|s| *s == ".." || s.contains(':')) {
+        return None;
+    }
+    if let [INLINE, place, name] = segments[..]
+        && let Some((offset, size)) = place.split_once('-')
+        && let (Ok(offset), Ok(size)) = (offset.parse(), size.parse())
+        && let Some((field, extension)) = name.split_once('.')
+        && let Ok(field) = field.parse()
+    {
+        return Some(Resource::Inline { place: Place { offset, size }, field, extension: extension.to_owned() });
+    }
+    Some(Resource::File(segments.into_iter().map(str::to_owned).collect()))
+}
+
+/// The data of inline field `n` among `fields`, if it is one and its
+/// made-up path has `extension`.
+pub(crate) fn inline_data(fields: &[crate::entry::Field], n: usize, extension: &str) -> Option<Vec<u8>> {
+    let field = fields.get(n)?;
+    let inline = matches!(field.kind, b'W' | b'P') && self::extension(field.kind, field.data) == extension;
+    inline.then(|| field.data.to_vec())
+}
+
+/// The file at `segments` under `folder`, if it is really inside it (no
+/// link leading out of it).
+pub(crate) fn read_file(folder: &Path, segments: &[String]) -> std::io::Result<Option<Vec<u8>>> {
+    let file = segments.iter().fold(folder.to_owned(), |path, segment| path.join(segment));
+    let inside = match (file.canonicalize(), folder.canonicalize()) {
+        (Ok(file), Ok(folder)) => file.starts_with(folder) && file.is_file(),
+        _ => false,
+    };
+    if !inside {
+        return Ok(None);
+    }
+    fs::read(file).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_that_could_leave_the_res_folder_name_nothing() {
+        for path in ["", "/", "..", "../x.png", "pic/../../x.png", "C:/x.png", "c:x.png"] {
+            assert!(parse(path).is_none(), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn inline_paths_name_an_article_and_a_field_and_others_a_file() {
+        let Some(Resource::Inline { place, field, extension }) = parse("stardict-inline/12-930/1.png") else { panic!() };
+        assert_eq!((place, field, extension.as_str()), (Place { offset: 12, size: 930 }, 1, "png"));
+        let Some(Resource::File(segments)) = parse("\\pic\\.\\apple.png") else { panic!() };
+        assert_eq!(segments, ["pic", "apple.png"]);
+        // Not a well-formed inline path: a file of that name, if any.
+        assert!(matches!(parse("stardict-inline/x-930/1.png"), Some(Resource::File(_))));
+    }
+}
