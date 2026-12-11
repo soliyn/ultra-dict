@@ -3459,3 +3459,55 @@ fn a_stardict_dictionary_shows_the_icon_beside_its_ifo() {
     assert!(info.has_icon);
     assert_eq!(library.icon(info.id).unwrap().expect("the icon").content_type, "image/bmp");
 }
+
+// --- StarDict pictures and sounds (#123) ------------------------------------
+
+#[test]
+fn a_stardict_resource_list_shows_its_pictures_sounds_and_other_files() {
+    let (_dir, mut library) = new_library();
+    let media = add(&mut library, "stardict/media/media.ifo");
+    assert_eq!(
+        stardict_entries(&library, "apple"),
+        [concat!(
+            r#"<div class="stardict-resource"><img class="stardict-picture" src="pic/apple.png" alt=""></div>"#,
+            r#"<div class="stardict-resource"><a class="stardict-sound" href="sound://apple.wav" title="apple.wav">🔊</a></div>"#,
+            r#"<div class="stardict-resource"><video class="stardict-video" src="film 1.avi" controls></video></div>"#,
+            r#"<div class="stardict-resource"><span class="stardict-file">notes&amp;more.txt</span></div>"#,
+            r#"<div class="stardict-resource"><span class="stardict-file">readme#1.txt</span></div>"#,
+        )]
+    );
+    let picture = resource(&library, &media, "pic/apple.png").expect("the picture, from res/");
+    assert_eq!(picture.content_type, "image/png");
+    assert!(picture.bytes.starts_with(b"\x89PNG"));
+    let sound = resource(&library, &media, "apple.wav").expect("the sound, from res/");
+    assert_eq!(sound.content_type, "audio/wav");
+    assert!(sound.bytes.starts_with(b"RIFF"));
+}
+
+#[test]
+fn stardict_inline_sound_and_picture_data_show_as_a_sound_link_and_an_image() {
+    let (_dir, mut library) = new_library();
+    let inline = add(&mut library, "stardict/media/inline.ifo");
+    // The article is 930 bytes at offset 0: the WAV's length, 844 bytes of
+    // WAV, then 82 of PNG.
+    assert_eq!(
+        stardict_entries(&library, "chime"),
+        [concat!(
+            r#"<div class="stardict-resource"><a class="stardict-sound" href="sound://stardict-inline/0-930/0.wav">🔊</a></div>"#,
+            r#"<div class="stardict-resource"><img class="stardict-picture" src="stardict-inline/0-930/1.png" alt=""></div>"#,
+        )]
+    );
+    let sound = resource(&library, &inline, "stardict-inline/0-930/0.wav").expect("the inline sound");
+    assert_eq!(sound.content_type, "audio/wav");
+    assert_eq!(sound.bytes.len(), 844);
+    assert!(sound.bytes.starts_with(b"RIFF"));
+    let picture = resource(&library, &inline, "stardict-inline/0-930/1.png").expect("the inline picture");
+    assert_eq!(picture.content_type, "image/png");
+    assert_eq!(picture.bytes.len(), 82);
+    assert!(picture.bytes.starts_with(b"\x89PNG"));
+
+    // Only the article's own fields are there.
+    for path in ["stardict-inline/0-930/2.png", "stardict-inline/0-930/0.png", "stardict-inline/0-930/x.png", "stardict-inline/9-930/1.png"] {
+        assert!(resource(&library, &inline, path).is_none(), "{path}");
+    }
+}

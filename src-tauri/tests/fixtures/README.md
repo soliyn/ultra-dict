@@ -285,7 +285,13 @@ Details and damaged files, written by `tools/make-fixtures/src/stardict_damage.r
   - `oversized.*`: `plain` with a record `huge` (offset 0, 16 MiB), one byte more than a locator holds.
   - `invalid-utf8.*`: one record `caf\xE9` (Latin-1 `é`) for the article `caf\xE9 au lait`.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
+`stardict/media/` holds two dictionaries sharing the folder's `res/` and the loose files beside them:
+
+- `media.ifo` ("Media StarDict Test Dictionary", `sametypesequence=r`): one word, `apple`, whose resource list is `img:pic/apple.png`, `snd:apple.wav` (CRLF-ended), `vdo:film 1.avi`, `att:notes&more.txt`, an empty line and `readme#1.txt` (no prefix). The video, the attachment and the unprefixed file don't exist.
+- `inline.ifo` ("Inline Media StarDict Test Dictionary", `sametypesequence=WP`): one word, `chime`, whose 930-byte article (offset 0) is the WAV's length (844, big-endian), the WAV (the computed square wave) and an 82-byte 2×2 red-and-white PNG.
+- `res/pic/apple.png` (2×2 red), `res/apple.wav` (the square wave) and `res/both.png` (2×2 green); beside the `.ifo` files, `both.png` (2×2 blue, which `res/both.png` hides) and `beside.png` (3×3 blue). No `mid.wav` anywhere, so it comes from the `lsa/` archive's `Mid.wav`.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
 
 ### Not covered
 

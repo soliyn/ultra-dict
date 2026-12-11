@@ -210,8 +210,8 @@ In Rust, inside the `stardict` crate, so the frontend has no StarDict code. The 
 - **`h`** (HTML): passed through as MDict HTML is, with no markup rewriting. Scripts are governed by the dictionary's "Allow scripts" setting through the existing frames; resource references resolve through `dict://` and the frontend's resource rewriting.
 - **`g`** (Pango markup): mapped to HTML; attribute values are validated before they become CSS, never copied unchecked.
 - **`x`** (XDXF): see below.
-- **`r`** (resource list, one `img:`, `snd:`, `vdo:` or `att:` path per line): images, sound play links (`sound://`) and links, through `dict://`.
-- **`W`, `P`** (inline WAV or picture data): a sound link and an image.
+- **`r`** (resource list, one `img:`, `snd:`, `vdo:` or `att:` path per line): images, sound play links (`sound://`) and video players, through `dict://`; an attachment, or a line without one of those prefixes, shows its path as text (a link couldn't open it usefully: the article frames' sandbox allows no downloads, and opening the file in the frame would replace the article).
+- **`W`, `P`** (inline WAV or picture data): a sound link and an image. Inline data has no file name, so the crate gives each such field a made-up resource path, `stardict-inline/<offset>-<size>/<field number>.<extension>` (the article's place in the `.dict`, the field's number in it, `wav`, or the picture's type from its first bytes), which the adapter's resources answer by rereading that article.
 - **`k`** (KingSoft), **`w`** (MediaWiki) and unknown types: a short "unsupported content type" note.
 
 **XDXF.** An `x` field is an XDXF article body, usually in the old "visual" format and not always well-formed.
@@ -226,7 +226,7 @@ In Rust, inside the `stardict` crate, so the frontend has no StarDict code. The 
 
 ### Resources
 
-The `res` folder beside the `.ifo`, then loose files beside it (the existing order), then the existing Lingvo sound-archive fallback for a sound neither has. The StarDict resource database (`res.rifo`, `.ridx`, `.rdic`) isn't read.
+An article's inline data by its made-up path; the `res` folder beside the `.ifo`, then loose files beside it (the existing order), then the existing Lingvo sound-archive fallback for a sound neither has. The StarDict resource database (`res.rifo`, `.ridx`, `.rdic`) isn't read.
 
 ### Metadata
 
