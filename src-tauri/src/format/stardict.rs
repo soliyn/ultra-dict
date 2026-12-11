@@ -97,8 +97,10 @@ impl Dictionary for StarDictDictionary {
         Ok(format!("<style>{}</style>{html}", stardict::STYLESHEET))
     }
 
-    fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
-        Ok(None)
+    /// A file in the `res` folder beside the `.ifo`, or an article's inline
+    /// sound or picture data by the path its HTML gave it.
+    fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        self.dictionary.resource(path).map_err(convert_error)
     }
 }
 

@@ -9,6 +9,7 @@ mod dictionary;
 mod entry;
 mod idx;
 mod ifo;
+mod media;
 mod render;
 mod source;
 

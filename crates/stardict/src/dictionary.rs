@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::entry;
+use crate::media::{self, Place, Resource};
 use crate::render;
 use crate::source::Source;
 use crate::{Error, Index, Info};
@@ -23,6 +24,8 @@ pub struct Dictionary {
     /// Whether the `.idx` offsets are 64-bit.
     wide_offsets: bool,
     dict: Source,
+    /// The `res` folder beside the `.ifo`, which may not exist.
+    res: PathBuf,
 }
 
 impl Dictionary {
@@ -47,7 +50,7 @@ impl Dictionary {
         } else {
             Source::Plain(sibling(path, &base, "dict"))
         };
-        Ok(Self { info, idx, idx_gzipped, wide_offsets, dict })
+        Ok(Self { info, idx, idx_gzipped, wide_offsets, dict, res: path.with_file_name("res") })
     }
 
     /// Whether its articles are read from a `.dict.dz`.
@@ -77,7 +80,23 @@ impl Dictionary {
     pub fn article(&self, offset: u64, size: u32) -> Result<String, Error> {
         let data = self.dict.read_at(offset, size)?;
         let types = self.info.same_type_sequence().unwrap_or_default();
-        Ok(render::article(&entry::fields(&data, types.as_bytes())))
+        Ok(render::article(&entry::fields(&data, types.as_bytes()), Place { offset, size }))
+    }
+
+    /// The resource an article names by `path` (relative, with `/` or `\`
+    /// separators): a file in the `res` folder beside the `.ifo`, or the
+    /// inline sound or picture data an article's HTML gave a made-up path.
+    /// `None` if there is none, or the path could leave the folder.
+    pub fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        match media::parse(path) {
+            None => Ok(None),
+            Some(Resource::File(segments)) => Ok(media::read_file(&self.res, &segments)?),
+            Some(Resource::Inline { place, field, extension }) => {
+                let data = self.dict.read_at(place.offset, place.size)?;
+                let types = self.info.same_type_sequence().unwrap_or_default();
+                Ok(media::inline_data(&entry::fields(&data, types.as_bytes()), field, &extension))
+            }
+        }
     }
 }
 
