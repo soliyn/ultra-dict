@@ -272,8 +272,9 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
+- `stardict/xdxf/xdxf.ifo` ("XDXF StarDict Test Dictionary", `sametypesequence=x`): XDXF articles. `cat` has its `<k>` line, then a `<blockquote>` holding `<tr>`, `<abr>`, `<dtrn>`, `<c c="red">`, a `<kref>dog</kref>`, `<ex>` and `<co>`, then a `<c>` whose colour tries to inject a style, an unknown `<foo>` and `&quot;` references. `dog` has its `<k>` line, a `<dtrn>` and a `<b>` left open.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, and `xdxf.ifo`, `xdxf.idx` and `xdxf.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
 
 ### Not covered
 

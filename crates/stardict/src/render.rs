@@ -14,6 +14,7 @@ pub(crate) fn article(fields: &[Field]) -> String {
 fn field(field: &Field) -> String {
     match field.kind {
         b'm' => text(field.data),
+        b'x' => crate::xdxf::render(field.data),
         _ => unsupported(field.kind),
     }
 }

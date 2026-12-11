@@ -10,6 +10,7 @@ mod idx;
 mod ifo;
 mod render;
 mod source;
+mod xdxf;
 
 use std::fmt;
 use std::io;
