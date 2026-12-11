@@ -1,5 +1,6 @@
-//! StarDict dictionaries (`.ifo` + `.idx` + `.dict`), through the
-//! `stardict` crate.
+//! StarDict dictionaries (`.ifo` + `.idx` or `.idx.gz` + `.dict` or
+//! dictzip `.dict.dz`), versions 2.4.2 and 3.0.0, through the `stardict`
+//! crate.
 //!
 //! This is the only file that uses that crate; its types and errors stay
 //! here.
@@ -19,6 +20,8 @@ use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword
 
 /// The format's name, also given as a dictionary's declared format.
 const FORMAT_NAME: &str = "StarDict";
+/// The declared format of a dictionary read from a `.dict.dz`.
+const DICTZIP_FORMAT_NAME: &str = "StarDict (dictzip)";
 
 /// The bits of a locator that hold the article's size.
 const SIZE_BITS: u32 = 24;
@@ -41,7 +44,10 @@ impl Format for StarDict {
         let metadata = Metadata {
             title: display_title(dictionary.info().bookname(), path),
             description: None,
-            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+            details: FileDetails {
+                format: if dictionary.is_dictzip() { DICTZIP_FORMAT_NAME } else { FORMAT_NAME }.to_owned(),
+                ..FileDetails::default()
+            },
         };
         Ok(Box::new(StarDictDictionary { dictionary, metadata, path: path.to_owned() }))
     }
@@ -121,5 +127,8 @@ fn convert_error(error: stardict::Error) -> FormatError {
     match error {
         stardict::Error::Io(e) => FormatError::Io(e),
         stardict::Error::NotStarDict => FormatError::Corrupt("not a StarDict dictionary (no StarDict magic line)".to_owned()),
+        stardict::Error::UnsupportedVersion(_) => {
+            FormatError::Refused("This StarDict version isn't supported (only 2.4.2 and 3.0.0 are)")
+        }
     }
 }

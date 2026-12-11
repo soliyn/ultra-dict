@@ -95,6 +95,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dictzip"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -424,6 +431,9 @@ dependencies = [
 [[package]]
 name = "stardict"
 version = "0.1.0"
+dependencies = [
+ "dictzip",
+]
 
 [[package]]
 name = "symphonia"

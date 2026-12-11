@@ -2,7 +2,7 @@
 //! `.syn` are.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::entry;
@@ -11,11 +11,19 @@ use crate::render;
 use crate::source::Source;
 use crate::{Error, Index, Info, Synonyms};
 
-/// An opened dictionary. Opening reads only the `.ifo`.
+/// The versions read: 2.4.2, and 3.0.0, which may declare 64-bit offsets.
+const VERSIONS: [&str; 2] = ["2.4.2", "3.0.0"];
+
+/// An opened dictionary. Opening reads the `.ifo`, and the gzip header of a
+/// `.dict.dz`.
 #[derive(Debug)]
 pub struct Dictionary {
     info: Info,
     idx: PathBuf,
+    /// Whether the `.idx` is a gzipped `.idx.gz`.
+    idx_gzipped: bool,
+    /// Whether the `.idx` offsets are 64-bit.
+    wide_offsets: bool,
     dict: Source,
     /// The `res` folder beside the `.ifo`, which may not exist.
     res: PathBuf,
@@ -23,27 +31,50 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
-    /// Opens the dictionary whose `.ifo` file is at `path`, its `.idx` and
-    /// `.dict` beside it under the same name.
+    /// Opens the dictionary whose `.ifo` file is at `path`, its `.idx` (or
+    /// `.idx.gz`) and `.dict` (or `.dict.dz`) beside it under the same
+    /// name, the compressed one first if both are there. A version other
+    /// than 2.4.2 and 3.0.0 is [`Error::UnsupportedVersion`].
     pub fn open(path: &Path) -> Result<Self, Error> {
         let info = Info::parse(&fs::read(path)?)?;
+        let version = info.version().unwrap_or_default();
+        if !VERSIONS.contains(&version) {
+            return Err(Error::UnsupportedVersion(version.to_owned()));
+        }
+        let wide_offsets = version == "3.0.0" && info.get("idxoffsetbits") == Some("64");
         let base = base_name(path);
-        Ok(Self {
-            info,
-            idx: sibling(path, &base, "idx"),
-            dict: Source::Plain(sibling(path, &base, "dict")),
-            res: path.with_file_name("res"),
-            syn: sibling(path, &base, "syn"),
-        })
+        let idx_gz = sibling(path, &base, "idx.gz");
+        let idx_gzipped = idx_gz.is_file();
+        let idx = if idx_gzipped { idx_gz } else { sibling(path, &base, "idx") };
+        let dict_dz = sibling(path, &base, "dict.dz");
+        let dict = if dict_dz.is_file() {
+            Source::Dictzip(dictzip::Gzip::open(&dict_dz)?)
+        } else {
+            Source::Plain(sibling(path, &base, "dict"))
+        };
+        Ok(Self { info, idx, idx_gzipped, wide_offsets, dict, res: path.with_file_name("res"), syn: sibling(path, &base, "syn") })
+    }
+
+    /// Whether its articles are read from a `.dict.dz`.
+    pub fn is_dictzip(&self) -> bool {
+        matches!(self.dict, Source::Dictzip(_))
     }
 
     pub fn info(&self) -> &Info {
         &self.info
     }
 
-    /// Reads the whole `.idx` file.
+    /// Reads the whole `.idx` file, decompressing a `.idx.gz` whole.
     pub fn index(&self) -> Result<Index, Error> {
-        Ok(Index::new(fs::read(&self.idx)?))
+        let bytes = if self.idx_gzipped {
+            let gzip = dictzip::Gzip::open(&self.idx)?;
+            let mut bytes = Vec::new();
+            gzip.reader_at(0)?.read_to_end(&mut bytes)?;
+            bytes
+        } else {
+            fs::read(&self.idx)?
+        };
+        Ok(if self.wide_offsets { Index::with_64_bit_offsets(bytes) } else { Index::new(bytes) })
     }
 
     /// Reads the whole `.syn` file, if there is one.

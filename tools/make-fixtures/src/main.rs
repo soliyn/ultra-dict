@@ -40,6 +40,7 @@ mod kindle_links;
 mod kindle_refusals;
 mod stardict;
 mod stardict_syn;
+mod stardict_compressed;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
@@ -135,6 +136,8 @@ fn main() -> ExitCode {
     stardict::verify(&out_dir.join(STARDICT_FIXTURES));
     stardict_syn::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
     stardict_syn::verify(&out_dir.join(STARDICT_FIXTURES));
+    stardict_compressed::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
+    stardict_compressed::verify(&out_dir.join(STARDICT_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -156,6 +159,7 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (MOBI_FIXTURES, kindle_images::files().into_iter().collect()),
         (STARDICT_FIXTURES, stardict::files().into_iter().collect()),
         (STARDICT_FIXTURES, stardict_syn::files().into_iter().collect()),
+        (STARDICT_FIXTURES, stardict_compressed::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -183,6 +187,7 @@ fn build_dictionaries() -> Files {
     files.extend(kindle_refusals::dictionary_files());
     files.extend(kindle_images::dictionary_files());
     files.extend(stardict::dictionary_files());
+    files.extend(stardict_compressed::dictionary_files());
     files.extend(stardict::media_files());
     files.extend(stardict_syn::dictionary_files());
     build_dsl_basic(&mut files);

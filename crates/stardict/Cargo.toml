@@ -7,3 +7,4 @@ description = "Reads StarDict dictionaries: their headword index and their artic
 license = "AGPL-3.0-only"
 
 [dependencies]
+dictzip = { path = "../dictzip" }

@@ -152,7 +152,7 @@ pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
 
 /// Reads `ifo` back through the `stardict` crate: its title, and every
 /// word's article as written.
-fn verify_one(ifo: &Path, expected: &Dict) {
+pub(crate) fn verify_one(ifo: &Path, expected: &Dict) {
     let name = ifo.display();
     let opened = stardict::Dictionary::open(ifo).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert_eq!(opened.info().bookname(), expected.bookname, "{name}");

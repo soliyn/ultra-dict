@@ -285,7 +285,13 @@ Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
 - `inline.ifo` ("Inline Media StarDict Test Dictionary", `sametypesequence=WP`): one word, `chime`, whose 930-byte article (offset 0) is the WAV's length (844, big-endian), the WAV (the computed square wave) and an 82-byte 2×2 red-and-white PNG.
 - `res/pic/apple.png` (2×2 red), `res/apple.wav` (the square wave) and `res/both.png` (2×2 green); beside the `.ifo` files, `both.png` (2×2 blue, which `res/both.png` hides) and `beside.png` (3×3 blue). No `mid.wav` anywhere, so it comes from the `lsa/` archive's `Mid.wav`.
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, `types.ifo`, `types.idx` and `types.dict`, and `xdxf.ifo`, `xdxf.idx` and `xdxf.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
+Written by `tools/make-fixtures/src/stardict_compressed.rs`, each with `plain`'s words and articles under its own `bookname`:
+
+- `stardict/compressed/` ("Compressed StarDict Test Dictionary"): `compressed.idx.gz` is the `.idx` as plain gzip, and `compressed.dict.dz` the `.dict` as dictzip with 16-byte chunks, so both `apple`'s and `кот`'s articles cross chunk boundaries.
+- `stardict/offsets64/` ("64-bit StarDict Test Dictionary"): `version=3.0.0` with `idxoffsetbits=64`, its `.idx` offsets 64-bit (`idxfilesize` 73).
+- `stardict/unknown-version/` ("Unknown Version StarDict Test Dictionary"): `version=2.5.0`, which is refused.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, `types.ifo`, `types.idx` and `types.dict`, `xdxf.ifo`, `xdxf.idx` and `xdxf.dict`, and `compressed.*`, `offsets64.*` and `unknown-version.*`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
 
 ### Not covered
 
