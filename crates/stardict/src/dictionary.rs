@@ -1,6 +1,7 @@
 //! An opened dictionary: its `.ifo`, and where its `.idx` and `.dict` are.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::entry;
@@ -18,15 +19,23 @@ pub struct Dictionary {
 
 impl Dictionary {
     /// Opens the dictionary whose `.ifo` file is at `path`, its `.idx` and
-    /// `.dict` beside it under the same name.
+    /// `.dict` beside it under the same name. Either missing is
+    /// [`Error::Missing`].
     pub fn open(path: &Path) -> Result<Self, Error> {
         let info = Info::parse(&fs::read(path)?)?;
         let base = base_name(path);
-        Ok(Self { info, idx: sibling(path, &base, "idx"), dict: Source::Plain(sibling(path, &base, "dict")) })
+        let idx = required(path, &base, &["idx"])?;
+        let dict = Source::Plain(required(path, &base, &["dict"])?);
+        Ok(Self { info, idx, dict })
     }
 
     pub fn info(&self) -> &Info {
         &self.info
+    }
+
+    /// The files read besides the `.ifo`: the `.idx`, then the `.dict`.
+    pub fn companion_files(&self) -> Vec<&Path> {
+        vec![&self.idx, self.dict.path()]
     }
 
     /// Reads the whole `.idx` file.
@@ -37,7 +46,10 @@ impl Dictionary {
     /// The article of `size` bytes at `offset` in the `.dict` file, as
     /// HTML (to be styled by [`STYLESHEET`](crate::STYLESHEET)).
     pub fn article(&self, offset: u64, size: u32) -> Result<String, Error> {
-        let data = self.dict.read_at(offset, size)?;
+        let data = self.dict.read_at(offset, size).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => Error::PastEnd,
+            _ => Error::Io(e),
+        })?;
         let types = self.info.same_type_sequence().unwrap_or_default();
         Ok(render::article(&entry::fields(&data, types.as_bytes())))
     }
@@ -49,6 +61,19 @@ fn base_name(path: &Path) -> String {
     match name.rsplit_once('.') {
         Some((stem, ext)) if ext.eq_ignore_ascii_case("ifo") => stem.to_owned(),
         _ => name,
+    }
+}
+
+/// The first of the files `base.extension` beside `path` that exists, for
+/// each of `extensions` in turn, or [`Error::Missing`] naming the last.
+fn required(path: &Path, base: &str, extensions: &[&str]) -> Result<PathBuf, Error> {
+    let candidates: Vec<PathBuf> = extensions.iter().map(|extension| sibling(path, base, extension)).collect();
+    match candidates.iter().find(|candidate| candidate.is_file()) {
+        Some(found) => Ok(found.clone()),
+        None => {
+            let last = candidates.last().expect("an extension");
+            Err(Error::Missing(last.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+        }
     }
 }
 

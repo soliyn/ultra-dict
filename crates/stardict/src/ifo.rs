@@ -6,6 +6,20 @@ use crate::Error;
 /// resource databases share the syntax under other magic lines.
 const MAGIC: &str = "StarDict's dict ifo file";
 
+/// The most bytes a file's start needs for [`starts_with_magic`]: a BOM,
+/// the magic and a line end.
+pub(crate) const MAGIC_LINE_MAX: usize = 3 + MAGIC.len() + 1;
+
+/// Whether `start`, a file's first bytes (at least [`MAGIC_LINE_MAX`] of
+/// them, if it has that many), is a whole magic line, after an optional
+/// BOM.
+pub(crate) fn starts_with_magic(start: &[u8]) -> bool {
+    let start = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(start);
+    start
+        .strip_prefix(MAGIC.as_bytes())
+        .is_some_and(|rest| matches!(rest.first(), None | Some(b'\r' | b'\n')))
+}
+
 /// What a `.ifo` file declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
@@ -19,8 +33,11 @@ impl Info {
     /// then `key=value` lines ended by LF, CRLF or CR (the last one may be
     /// unended). Keys and values are trimmed of spaces and tabs, and split
     /// at the first `=`; lines without one are skipped. Invalid UTF-8
-    /// becomes U+FFFD.
+    /// becomes U+FFFD. An empty file is [`Error::EmptyIfo`].
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.is_empty() {
+            return Err(Error::EmptyIfo);
+        }
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let text = String::from_utf8_lossy(bytes);
         let rest = text.strip_prefix(MAGIC).ok_or(Error::NotStarDict)?;

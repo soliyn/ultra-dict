@@ -273,6 +273,18 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
 
+Details and damaged files, written by `tools/make-fixtures/src/stardict_damage.rs` from `plain`'s files:
+
+- `stardict/details/details.ifo`: `plain` with `author=Jane Doe`, `email=jane@example.com`, `website=https://example.com/dictionary`, `date=2024.05.17`, `synwordcount=2` (no `.syn`) and `description=A <b>test</b> dictionary.<br>Second line.` added to its `.ifo`.
+- `stardict/damaged/`, one folder of dictionaries under their own base names, for a folder scan and each damaged case:
+  - `empty.ifo`: 0 bytes.
+  - `wrong-magic.ifo`: a tree dictionary's `.ifo` (`StarDict's treedict ifo file`), no other files.
+  - `no-idx.ifo` with `no-idx.dict` only, and `no-dict.ifo` with `no-dict.idx` only.
+  - `truncated.*`: `plain` with the `.idx`'s last record (`кот`) missing its 4-byte size.
+  - `out-of-range.*`: `plain` with a record `ghost` (offset 74, 10 bytes) running past the 78-byte `.dict`.
+  - `oversized.*`: `plain` with a record `huge` (offset 0, 16 MiB), one byte more than a locator holds.
+  - `invalid-utf8.*`: one record `caf\xE9` (Latin-1 `é`) for the article `caf\xE9 au lait`.
+
 The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
 
 ### Not covered

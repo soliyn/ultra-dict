@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A dictionary's `.dict` file, opened for each read so that no file stays
 /// open between them.
@@ -13,6 +13,13 @@ pub(crate) enum Source {
 }
 
 impl Source {
+    /// The file read.
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::Plain(path) => path,
+        }
+    }
+
     /// The `size` bytes at `offset`. Bytes past the end of the file are an
     /// `UnexpectedEof` error.
     pub(crate) fn read_at(&self, offset: u64, size: u32) -> io::Result<Vec<u8>> {

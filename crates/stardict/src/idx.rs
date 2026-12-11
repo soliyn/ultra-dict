@@ -34,9 +34,33 @@ impl Index {
     }
 
     /// [`Index::entries`], owning the index.
-    pub fn into_entries(self) -> impl Iterator<Item = IndexEntry> {
-        let mut at = 0;
-        std::iter::from_fn(move || record(&self.bytes, &mut at, self.offset_len))
+    pub fn into_entries(self) -> IntoEntries {
+        IntoEntries { index: self, at: 0 }
+    }
+}
+
+/// The records of an owned [`Index`], in file order.
+#[derive(Debug, Clone)]
+pub struct IntoEntries {
+    index: Index,
+    /// Where the next record starts.
+    at: usize,
+}
+
+impl IntoEntries {
+    /// Whether the records ended at a record cut short by the end of the
+    /// file, rather than at the end of the file. Meaningful once
+    /// [`Iterator::next`] has returned `None`.
+    pub fn cut_short(&self) -> bool {
+        self.at < self.index.bytes.len()
+    }
+}
+
+impl Iterator for IntoEntries {
+    type Item = IndexEntry;
+
+    fn next(&mut self) -> Option<IndexEntry> {
+        record(&self.index.bytes, &mut self.at, self.index.offset_len)
     }
 }
 

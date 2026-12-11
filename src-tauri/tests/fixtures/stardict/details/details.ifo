@@ -1,0 +1,12 @@
+StarDict's dict ifo file
+version=2.4.2
+wordcount=4
+idxfilesize=57
+bookname=Plain StarDict Test Dictionary
+sametypesequence=m
+author=Jane Doe
+email=jane@example.com
+website=https://example.com/dictionary
+date=2024.05.17
+synwordcount=2
+description=A <b>test</b> dictionary.<br>Second line.
