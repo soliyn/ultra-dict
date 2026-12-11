@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use crate::dictzip::{self, Gzip};
+use dictzip::Gzip;
 
 #[derive(Debug)]
 pub(crate) enum Source {

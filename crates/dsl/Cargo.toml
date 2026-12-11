@@ -7,5 +7,5 @@ description = "Reads ABBYY Lingvo DSL dictionaries and renders their cards as HT
 license = "AGPL-3.0-only"
 
 [dependencies]
+dictzip = { path = "../dictzip" }
 encoding_rs = "0.8"
-flate2 = "1"
