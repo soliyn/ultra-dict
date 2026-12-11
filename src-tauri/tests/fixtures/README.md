@@ -272,8 +272,9 @@ Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=
 
 - `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
 - `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
+- `stardict/types/types.ifo` ("StarDict Content Types Test Dictionary", no `sametypesequence`, so each field starts with its type character): `html` (`h`: `<p>An <b>HTML</b> article <script>…</script></p>`), `pango` (`g`: `<b>bold</b> &amp; <span foreground="red">red</span>`, LF, `next`), `apple` (two fields: `t` `'æpl` and `m` `apple, a fruit`), `neko` (`y` `ねこ` and `l` `old & text`) and `unsupported` (`k`, `w`, an upper-case `X` of 3 bytes with its length, and an unknown `q`).
 
-The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, and `types.ifo`, `types.idx` and `types.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
 
 ### Not covered
 

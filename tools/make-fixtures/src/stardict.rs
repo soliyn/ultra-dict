@@ -75,6 +75,50 @@ fn untitled() -> Dict {
     Dict { bookname: None, ..plain() }
 }
 
+// --- Content types (#122) ---------------------------------------------------
+
+/// `types`: no `sametypesequence`, so each field starts with its type
+/// character: an `h` (HTML) article, a `g` (Pango) one, two of two text
+/// fields each (`t` and `m`; `y` and `l`), and one of unsupported types
+/// (`k`, `w`, an upper-case `X` with its length, and an unknown `q`).
+pub fn types() -> Dict {
+    let mut unsupported = b"k<ks/>\0w''wiki''\0X".to_vec();
+    unsupported.extend(3u32.to_be_bytes());
+    unsupported.extend(b"abcq?\0");
+    Dict {
+        bookname: Some("StarDict Content Types Test Dictionary"),
+        same_type_sequence: None,
+        articles: vec![
+            b"h<p>An <b>HTML</b> article <script>document.title = 'x'</script></p>\0".to_vec(),
+            b"g<b>bold</b> &amp; <span foreground=\"red\">red</span>\nnext\0".to_vec(),
+            "t'æpl\0mapple, a fruit\0".as_bytes().to_vec(),
+            "yねこ\0lold & text\0".as_bytes().to_vec(),
+            unsupported,
+        ],
+        words: vec![("html", 0), ("pango", 1), ("apple", 2), ("neko", 3), ("unsupported", 4)],
+    }
+}
+
+/// Reads `ifo` back through the `stardict` crate: its title, every word,
+/// and every article (rendered, so checked only for being read).
+fn verify_types(ifo: &Path) {
+    let name = ifo.display();
+    let expected = types();
+    let opened = stardict::Dictionary::open(ifo).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(opened.info().bookname(), expected.bookname, "{name}");
+    let index = opened.index().unwrap_or_else(|e| panic!("{name}: {e}"));
+    let read: Vec<(String, u64, u32)> = index.entries().map(|e| (e.word, e.offset, e.size)).collect();
+    let words: Vec<&str> = read.iter().map(|(word, _, _)| word.as_str()).collect();
+    let expected_words: Vec<&str> = expected.words.iter().map(|(word, _)| *word).collect();
+    assert_eq!(words, expected_words, "{name}");
+    for (word, offset, size) in &read {
+        let html = opened.article(*offset, *size).unwrap_or_else(|e| panic!("{name} {word}: {e}"));
+        assert!(!html.is_empty(), "{name} {word}");
+    }
+}
+
+// --- End of content types ----------------------------------------------------
+
 /// `dir/stem.ifo`, `.idx` and `.dict` for `dict`.
 fn insert(files: &mut BTreeMap<&'static str, Vec<u8>>, names: [&'static str; 3], dict: &Dict) {
     let Written { ifo, idx, dict } = dict.write();
@@ -87,6 +131,7 @@ fn insert(files: &mut BTreeMap<&'static str, Vec<u8>>, names: [&'static str; 3],
 pub fn files() -> BTreeMap<&'static str, Vec<u8>> {
     let mut files = BTreeMap::new();
     insert(&mut files, ["plain.ifo", "plain.idx", "plain.dict"], &plain());
+    insert(&mut files, ["types.ifo", "types.idx", "types.dict"], &types());
     files
 }
 
@@ -99,6 +144,7 @@ pub fn dictionary_files() -> BTreeMap<&'static str, Vec<u8>> {
         ["stardict/untitled/untitled.ifo", "stardict/untitled/untitled.idx", "stardict/untitled/untitled.dict"],
         &untitled(),
     );
+    insert(&mut files, ["stardict/types/types.ifo", "stardict/types/types.idx", "stardict/types/types.dict"], &types());
     files
 }
 
@@ -125,9 +171,11 @@ fn verify_one(ifo: &Path, expected: &Dict) {
 pub fn verify_dictionaries(dir: &Path) {
     verify_one(&dir.join("stardict/plain/plain.ifo"), &plain());
     verify_one(&dir.join("stardict/untitled/untitled.ifo"), &untitled());
+    verify_types(&dir.join("stardict/types/types.ifo"));
 }
 
 /// Reads the crate's fixtures in `dir` back.
 pub fn verify(dir: &Path) {
     verify_one(&dir.join("plain.ifo"), &plain());
+    verify_types(&dir.join("types.ifo"));
 }

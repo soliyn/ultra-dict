@@ -8,6 +8,7 @@ mod dictionary;
 mod entry;
 mod idx;
 mod ifo;
+mod pango;
 mod render;
 mod source;
 
