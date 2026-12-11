@@ -90,10 +90,9 @@ impl Dictionary for StarDictDictionary {
             Ok(read) => read,
             Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
         };
-        let synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
+        let mut synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
         let path = self.path.clone();
         let mut entries = index.into_entries();
-        let mut synonyms = synonyms.into_iter().flatten();
         let mut idx_done = false;
         Box::new(std::iter::from_fn(move || {
             loop {
@@ -106,7 +105,17 @@ impl Dictionary for StarDictDictionary {
                                 tracing::warn!(path = %path.display(), "a StarDict .idx file ends in a record cut short; kept the records before it");
                             }
                         }
-                        synonyms.next()?
+                        let syn = synonyms.as_mut()?;
+                        match syn.next() {
+                            Some(entry) => entry,
+                            None => {
+                                if syn.cut_short() {
+                                    tracing::warn!(path = %path.display(), "a StarDict .syn file ends in a record cut short; kept the records before it");
+                                }
+                                synonyms = None;
+                                return None;
+                            }
+                        }
                     }
                 };
                 match pack(entry.offset, entry.size) {

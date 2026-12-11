@@ -60,3 +60,19 @@ fn invalid_utf_8_in_a_synonym_becomes_a_replacement_character() {
 fn an_empty_file_has_no_synonyms() {
     assert_eq!(Synonyms::new(Vec::new()).into_entries(&index()).count(), 0);
 }
+
+#[test]
+fn a_record_cut_short_is_reported_once_the_synonyms_end() {
+    let mut bytes = [syn_record(b"apples", 0), syn_record(b"cats", 1)].concat();
+    bytes.truncate(bytes.len() - 2);
+    let mut entries = Synonyms::new(bytes).into_entries(&index());
+    assert_eq!(entries.by_ref().count(), 1);
+    assert!(entries.cut_short());
+}
+
+#[test]
+fn whole_synonyms_are_not_cut_short_even_when_some_are_dropped() {
+    let mut entries = Synonyms::new([syn_record(b"ghost", 2), syn_record(b"cats", 1)].concat()).into_entries(&index());
+    assert_eq!(entries.by_ref().count(), 1);
+    assert!(!entries.cut_short());
+}

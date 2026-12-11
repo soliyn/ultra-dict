@@ -25,7 +25,7 @@ pub use dictionary::Dictionary;
 pub use idx::{Index, IndexEntry, IntoEntries};
 pub use ifo::Info;
 pub use render::STYLESHEET;
-pub use syn::Synonyms;
+pub use syn::{SynEntries, Synonyms};
 
 /// Why a dictionary can't be read.
 #[derive(Debug)]
