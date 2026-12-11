@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::entry;
 use crate::media::{self, Place, Resource};
@@ -28,6 +29,10 @@ pub struct Dictionary {
     /// The `res` folder beside the `.ifo`, which may not exist.
     res: PathBuf,
     syn: PathBuf,
+    /// Where every `.idx` record's article is, sorted, read the first time
+    /// inline data is asked for, so that only an article the dictionary has
+    /// is ever read for it.
+    places: OnceLock<Vec<Place>>,
 }
 
 impl Dictionary {
@@ -52,7 +57,7 @@ impl Dictionary {
         } else {
             Source::Plain(dict_path)
         };
-        Ok(Self { info, idx, idx_gzipped, wide_offsets, dict, res: path.with_file_name("res"), syn: sibling(path, &base, "syn") })
+        Ok(Self { info, idx, idx_gzipped, wide_offsets, dict, res: path.with_file_name("res"), syn: sibling(path, &base, "syn"), places: OnceLock::new() })
     }
 
     /// Whether its articles are read from a `.dict.dz`.
@@ -116,11 +121,32 @@ impl Dictionary {
             None => Ok(None),
             Some(Resource::File(segments)) => Ok(media::read_file(&self.res, &segments)?),
             Some(Resource::Inline { place, field, extension }) => {
+                if !self.has_article(place)? {
+                    return Ok(None);
+                }
                 let data = self.dict.read_at(place.offset, place.size)?;
                 let types = self.info.same_type_sequence().unwrap_or_default();
                 Ok(media::inline_data(&entry::fields(&data, types.as_bytes()), field, &extension))
             }
         }
+    }
+}
+
+impl Dictionary {
+    /// Whether an `.idx` record's article is at `place` (a `.syn` record
+    /// names one of theirs).
+    fn has_article(&self, place: Place) -> Result<bool, Error> {
+        let places = match self.places.get() {
+            Some(places) => places,
+            None => {
+                let mut places: Vec<Place> =
+                    self.index()?.entries().map(|entry| Place { offset: entry.offset, size: entry.size }).collect();
+                places.sort_unstable();
+                places.dedup();
+                self.places.get_or_init(|| places)
+            }
+        };
+        Ok(places.binary_search(&place).is_ok())
     }
 }
 

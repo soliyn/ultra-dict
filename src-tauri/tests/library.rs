@@ -3577,6 +3577,24 @@ fn stardict_inline_sound_and_picture_data_show_as_a_sound_link_and_an_image() {
     }
 }
 
+#[test]
+fn a_stardict_inline_path_naming_no_article_of_the_dictionary_is_not_found() {
+    let (_dir, mut library) = new_library();
+    let inline = add(&mut library, "stardict/media/inline.ifo");
+    // Only the article's own place (0-930) is served: not a part of it,
+    // nor a size no article has, however large (which would otherwise be
+    // allocated before reading).
+    for path in [
+        "stardict-inline/0-929/1.png",
+        "stardict-inline/0-931/1.png",
+        "stardict-inline/0-16777215/1.png",
+        "stardict-inline/0-4294967295/1.png",
+        "stardict-inline/18446744073709551615-4294967295/1.png",
+    ] {
+        assert!(resource(&library, &inline, path).is_none(), "{path}");
+    }
+}
+
 // --- StarDict synonyms (.syn) ----------------------------------------------
 
 #[test]

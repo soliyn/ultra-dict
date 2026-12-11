@@ -15,7 +15,7 @@ use crate::render::escape;
 const INLINE: &str = "stardict-inline";
 
 /// Where an article is in the `.dict` file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Place {
     pub(crate) offset: u64,
     pub(crate) size: u32,
