@@ -2,6 +2,7 @@
 //! then the number of the `.idx` record it stands for (counted from 0 in
 //! file order), big-endian.
 
+use crate::media::Place;
 use crate::{Index, IndexEntry};
 
 /// A whole `.syn` file, read into memory.
@@ -19,14 +20,43 @@ impl Synonyms {
     /// Every synonym in file order, as an entry with its own word and the
     /// article of the `index` record it names. A synonym naming a record
     /// outside `index` is dropped, and a record cut short by the end of the
-    /// file ends them. The iterator doesn't borrow `index`.
-    pub fn into_entries(self, index: &Index) -> impl Iterator<Item = IndexEntry> + use<> {
-        let places: Vec<(u64, u32)> = index.entries().map(|entry| (entry.offset, entry.size)).collect();
-        let mut at = 0;
-        std::iter::from_fn(move || record(&self.bytes, &mut at)).filter_map(move |(word, number)| {
-            let &(offset, size) = places.get(usize::try_from(number).ok()?)?;
-            Some(IndexEntry { word, offset, size })
-        })
+    /// file ends them ([`SynEntries::cut_short`]). The iterator doesn't
+    /// borrow `index`.
+    pub fn into_entries(self, index: &Index) -> SynEntries {
+        let places = index.entries().map(|entry| entry.place()).collect();
+        SynEntries { bytes: self.bytes, at: 0, places }
+    }
+}
+
+/// The synonyms of a [`Synonyms`], in file order.
+#[derive(Debug, Clone)]
+pub struct SynEntries {
+    bytes: Vec<u8>,
+    /// Where the next record starts.
+    at: usize,
+    /// Where each `.idx` record's article is, by record number.
+    places: Vec<Place>,
+}
+
+impl SynEntries {
+    /// Whether the records ended at a record cut short by the end of the
+    /// file, rather than at the end of the file. Meaningful once
+    /// [`Iterator::next`] has returned `None`.
+    pub fn cut_short(&self) -> bool {
+        self.at < self.bytes.len()
+    }
+}
+
+impl Iterator for SynEntries {
+    type Item = IndexEntry;
+
+    fn next(&mut self) -> Option<IndexEntry> {
+        loop {
+            let (word, number) = record(&self.bytes, &mut self.at)?;
+            if let Some(place) = usize::try_from(number).ok().and_then(|number| self.places.get(number)) {
+                return Some(IndexEntry { word, offset: place.offset, size: place.size });
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 //! The `.idx` file: one record per headword, each a NUL-terminated word,
 //! then its article's offset and size in the `.dict` file, big-endian.
 
+use crate::media::Place;
+
 /// A whole `.idx` file, read into memory.
 #[derive(Debug, Clone)]
 pub struct Index {
@@ -18,6 +20,13 @@ pub struct IndexEntry {
     pub offset: u64,
     /// The article's length in bytes.
     pub size: u32,
+}
+
+impl IndexEntry {
+    /// Where its article is.
+    pub(crate) fn place(&self) -> Place {
+        Place { offset: self.offset, size: self.size }
+    }
 }
 
 impl Index {

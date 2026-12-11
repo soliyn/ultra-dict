@@ -8,10 +8,13 @@
 //! layer, all headwords are enumerated, the first and last entries are
 //! fetched, and one resource referenced by the first few articles is looked
 //! up; a sound archive's last sound is decoded instead. A file the format
-//! refuses with a readable reason (a damaged StarDict conversion's empty
-//! `.ifo`, a missing companion file, a DRM-protected Kindle book) is listed
-//! as refused, with the reason, and doesn't fail the run. Use it to accept
-//! a replacement reader against the manual reference set.
+//! refuses with a readable reason (`FormatError::Refused`, such as a
+//! DRM-protected Kindle book, or `FormatError::Missing`, a missing
+//! companion file) is listed as refused, with the reason, and doesn't fail
+//! the run. An empty StarDict `.ifo` (the reference set's damaged Kindle
+//! En-Ru conversion) must be refused with exactly [`EMPTY_IFO`]; anything
+//! else for it fails. Use it to accept a replacement reader against the
+//! manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
 //! found (MDict, DSL, Lingvo sound archive, Kindle, StarDict) through the
@@ -24,6 +27,9 @@ use std::time::Instant;
 
 use ultra_dict_lib::format::{self, Dictionary, FormatError};
 use ultra_dict_lib::library::{Library, Status};
+
+/// The reason an empty `.ifo` is refused with (docs/spec-v2.md, "Files").
+const EMPTY_IFO: &str = "The .ifo file is empty";
 
 #[test]
 #[ignore = "needs ULTRA_DICT_REFERENCE_DIR"]
@@ -38,7 +44,25 @@ fn reference_dictionaries_open_and_read() {
     let mut refused = 0;
     for path in &files {
         let started = Instant::now();
-        let dict = match format::open(path) {
+        let opened = format::open(path);
+        if is_empty_ifo(path) {
+            match opened {
+                Err(FormatError::Refused(reason)) if reason == EMPTY_IFO => {
+                    println!("REFUSED {} | {EMPTY_IFO} (expected)", path.display());
+                    refused += 1;
+                }
+                Err(e) => {
+                    println!("FAIL {} | an empty .ifo refused with another reason: {e}", path.display());
+                    failures.push(path.clone());
+                }
+                Ok(_) => {
+                    println!("FAIL {} | an empty .ifo opened", path.display());
+                    failures.push(path.clone());
+                }
+            }
+            continue;
+        }
+        let dict = match opened {
             Ok(dict) => dict,
             Err(e @ (FormatError::Refused(_) | FormatError::Missing(_))) => {
                 println!("REFUSED {} | {e}", path.display());
@@ -61,6 +85,12 @@ fn reference_dictionaries_open_and_read() {
     }
     println!("{} files, {refused} refused, {} failed", files.len(), failures.len());
     assert!(failures.is_empty(), "failed: {failures:#?}");
+}
+
+/// Whether `path` is a StarDict `.ifo` file of no bytes.
+fn is_empty_ifo(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("ifo"))
+        && std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == 0)
 }
 
 fn check(path: &Path, dict: &dyn Dictionary) -> Result<String, String> {

@@ -3,10 +3,10 @@
 //! Pango wants well-formed XML; this is lenient instead: an unknown tag is
 //! unwrapped, its text kept, tags left open are closed, an end tag closes
 //! whatever it encloses, a stray one is ignored, and a `<` or `&` that
-//! starts no tag or entity is text. Every `<span>` attribute value is
+//! starts no tag or character reference is text. Every `<span>` attribute value is
 //! checked before it becomes CSS, and one that doesn't pass is dropped.
 
-use crate::render::escape;
+use crate::markup::{colour, decode, escape, join_lines};
 
 /// `markup` as HTML, its line breaks (LF, CRLF or CR) kept as `<br>`.
 pub(crate) fn to_html(markup: &str) -> String {
@@ -14,41 +14,21 @@ pub(crate) fn to_html(markup: &str) -> String {
     // The open tags: each Pango name and the HTML element it opened, if any.
     let mut open: Vec<(&str, Option<&'static str>)> = Vec::new();
     let mut rest = markup;
-    while let Some(at) = rest.find(['<', '&', '\r', '\n']) {
-        html.push_str(&escape(&rest[..at]));
+    while let Some(at) = rest.find('<') {
+        html.push_str(&text(&rest[..at]));
         rest = &rest[at..];
-        rest = match rest.as_bytes()[0] {
-            b'\r' => {
-                html.push_str("<br>");
-                rest.strip_prefix("\r\n").unwrap_or(&rest[1..])
+        rest = match tag(rest) {
+            Some((tag, after)) => {
+                apply(tag, &mut open, &mut html);
+                after
             }
-            b'\n' => {
-                html.push_str("<br>");
+            None => {
+                html.push_str("&lt;");
                 &rest[1..]
             }
-            b'&' => match entity(rest) {
-                Some((ch, after)) => {
-                    html.push_str(&escape(ch.encode_utf8(&mut [0; 4])));
-                    after
-                }
-                None => {
-                    html.push_str("&amp;");
-                    &rest[1..]
-                }
-            },
-            _ => match tag(rest) {
-                Some((tag, after)) => {
-                    apply(tag, &mut open, &mut html);
-                    after
-                }
-                None => {
-                    html.push_str("&lt;");
-                    &rest[1..]
-                }
-            },
         };
     }
-    html.push_str(&escape(rest));
+    html.push_str(&text(rest));
     while let Some((_, element)) = open.pop() {
         close(element, &mut html);
     }
@@ -113,6 +93,12 @@ fn start(name: &str, attributes: &[(&str, String)], html: &mut String) -> Option
     html.push_str(element);
     html.push('>');
     Some(element)
+}
+
+/// Text between tags: its character references decoded, escaped again,
+/// its line breaks as `<br>`.
+fn text(text: &str) -> String {
+    join_lines(text, |line| escape(&decode(line)))
 }
 
 fn close(element: Option<&str>, html: &mut String) {
@@ -201,15 +187,6 @@ fn one_of<'a>(value: &'a str, allowed: &[&str]) -> Option<&'a str> {
     allowed.contains(&value).then_some(value)
 }
 
-/// A colour: a name (letters only), or `#rgb`, `#rrggbb` or `#rrggbbaa`.
-fn colour(value: &str) -> Option<&str> {
-    let valid = match value.strip_prefix('#') {
-        Some(hex) => matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()),
-        None => !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphabetic()),
-    };
-    valid.then_some(value)
-}
-
 /// A font family name: letters, digits, spaces, hyphens and underscores.
 fn family(value: &str) -> Option<&str> {
     let valid = !value.is_empty()
@@ -296,51 +273,6 @@ fn stretch(value: &str) -> Option<&'static str> {
         "ultraexpanded" => "ultra-expanded",
         _ => return None,
     })
-}
-
-/// The entity at the start of `text` (which starts with `&`): the
-/// character it stands for and what follows it.
-fn entity(text: &str) -> Option<(char, &str)> {
-    let (end, _) = text.char_indices().take(13).find(|&(_, c)| c == ';')?;
-    let name = &text[1..end];
-    let ch = match name {
-        "lt" => '<',
-        "gt" => '>',
-        "amp" => '&',
-        "quot" => '"',
-        "apos" => '\'',
-        _ => {
-            let code = name.strip_prefix('#')?;
-            let code = match code.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                None => code.parse().ok()?,
-            };
-            char::from_u32(code).filter(|&c| c != '\0')?
-        }
-    };
-    Some((ch, &text[end + 1..]))
-}
-
-/// Decodes the entities in an attribute value, leaving any other `&`.
-fn decode(value: &str) -> String {
-    let mut decoded = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(at) = rest.find('&') {
-        decoded.push_str(&rest[..at]);
-        rest = &rest[at..];
-        match entity(rest) {
-            Some((ch, after)) => {
-                decoded.push(ch);
-                rest = after;
-            }
-            None => {
-                decoded.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    decoded.push_str(rest);
-    decoded
 }
 
 /// The tag at the start of `text` (which starts with `<`) and what follows
@@ -441,7 +373,7 @@ mod tests {
     #[test]
     fn entities_are_decoded_and_text_escaped_again() {
         assert_eq!(to_html("&lt;&gt;&amp;&quot;&apos;&#169;&#xA9;"), "&lt;&gt;&amp;&quot;&#39;©©");
-        assert_eq!(to_html("a < b & c &bogus; &#xD800;"), "a &lt; b &amp; c &amp;bogus; &amp;#xD800;");
+        assert_eq!(to_html("a < b & c &bogus; &#xD800;"), "a &lt; b &amp; c &amp;bogus; \u{fffd}");
         assert_eq!(to_html("&ыыыыыы;"), "&amp;ыыыыыы;");
     }
 

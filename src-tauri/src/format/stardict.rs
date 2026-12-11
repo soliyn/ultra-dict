@@ -1,6 +1,6 @@
 //! StarDict dictionaries (`.ifo` + `.idx` or `.idx.gz` + `.dict` or
-//! dictzip `.dict.dz`), versions 2.4.2 and 3.0.0, through the `stardict`
-//! crate.
+//! dictzip `.dict.dz`), of the versions `stardict::VERSIONS` names,
+//! through the `stardict` crate.
 //!
 //! This is the only file that uses that crate; its types and errors stay
 //! here.
@@ -10,9 +10,9 @@
 //! dictionary reads only its `.ifo`, never its `.idx`, and records sharing
 //! an article share a locator. Each whole `.syn` record naming an `.idx`
 //! record is a headword too, carrying that record's locator, so it is found
-//! and shown like that record's word, with no redirect. A record that doesn't fit (an article over
-//! 16 MiB, or starting past 1 TiB) is skipped while indexing, and logged.
-//! The crate renders an article as HTML, which goes after its stylesheet.
+//! and shown like that record's word, with no redirect. A record that
+//! doesn't fit (an article of 16 MiB or more, or starting past 1 TiB) is
+//! skipped while indexing, and logged. The crate renders an article as HTML, which goes after its stylesheet.
 
 use std::path::{Path, PathBuf};
 
@@ -90,10 +90,9 @@ impl Dictionary for StarDictDictionary {
             Ok(read) => read,
             Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
         };
-        let synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
+        let mut synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
         let path = self.path.clone();
         let mut entries = index.into_entries();
-        let mut synonyms = synonyms.into_iter().flatten();
         let mut idx_done = false;
         Box::new(std::iter::from_fn(move || {
             loop {
@@ -106,7 +105,17 @@ impl Dictionary for StarDictDictionary {
                                 tracing::warn!(path = %path.display(), "a StarDict .idx file ends in a record cut short; kept the records before it");
                             }
                         }
-                        synonyms.next()?
+                        let syn = synonyms.as_mut()?;
+                        match syn.next() {
+                            Some(entry) => entry,
+                            None => {
+                                if syn.cut_short() {
+                                    tracing::warn!(path = %path.display(), "a StarDict .syn file ends in a record cut short; kept the records before it");
+                                }
+                                synonyms = None;
+                                return None;
+                            }
+                        }
                     }
                 };
                 match pack(entry.offset, entry.size) {
@@ -168,12 +177,11 @@ fn unpack(locator: EntryLocator) -> (u64, u32) {
 fn convert_error(error: stardict::Error) -> FormatError {
     match error {
         stardict::Error::Io(e) => FormatError::Io(e),
-        stardict::Error::NotStarDict => FormatError::Corrupt("not a StarDict dictionary (no StarDict magic line)".to_owned()),
-        stardict::Error::UnsupportedVersion(_) => {
-            FormatError::Refused("This StarDict version isn't supported (only 2.4.2 and 3.0.0 are)")
-        }
-        stardict::Error::EmptyIfo => FormatError::Refused("The .ifo file is empty"),
+        stardict::Error::UnsupportedVersion(_) => FormatError::Refused(
+            format!("This StarDict version isn't supported (only {} are)", stardict::VERSIONS.join(" and ")).into(),
+        ),
+        stardict::Error::EmptyIfo => FormatError::Refused("The .ifo file is empty".into()),
         stardict::Error::Missing(name) => FormatError::Missing(name),
-        e @ stardict::Error::PastEnd => FormatError::Corrupt(e.to_string()),
+        e @ (stardict::Error::NotStarDict | stardict::Error::PastEnd) => FormatError::Corrupt(e.to_string()),
     }
 }
