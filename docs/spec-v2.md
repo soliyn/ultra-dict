@@ -199,7 +199,7 @@ StarDict dictionaries as a fifth format (#115): the classic Russian explanatory 
 
 ### Locator and reading
 
-- The `EntryLocator` packs the article's offset in the `.dict` (40 bits, up to 1 TiB) and its size (24 bits, up to 16 MiB), so opening a dictionary reads only its `.ifo`, never its `.idx`, and reading an article reads only its bytes.
+- The `EntryLocator` packs the article's offset in the `.dict` (40 bits, up to 1 TiB) and its size (24 bits, under 16 MiB), so opening a dictionary reads only its `.ifo`, never its `.idx`, and reading an article reads only its bytes.
 - **Content types:** an article is one or more typed fields. With `sametypesequence` (e.g. `m`, `tm`) every article holds those fields in that order without their type characters, each but the last ended as its type's letter case says (a lower-case type by a NUL, an upper-case one preceded by its big-endian 32-bit length), the last taking the rest. Without it, each field starts with its type character and is ended the same way, the last too (a lower-case one missing its NUL takes the rest), and a NUL where a type character should be ends the article. Both are supported.
 
 ### Rendering
@@ -211,15 +211,15 @@ In Rust, inside the `stardict` crate, so the frontend has no StarDict code. The 
 - **`g`** (Pango markup): mapped to HTML; attribute values are validated before they become CSS, never copied unchecked.
 - **`x`** (XDXF): see below.
 - **`r`** (resource list, one `img:`, `snd:`, `vdo:` or `att:` path per line): images, sound play links (`sound://`) and video players, through `dict://`; an attachment, or a line without one of those prefixes, shows its path as text (a link couldn't open it usefully: the article frames' sandbox allows no downloads, and opening the file in the frame would replace the article).
-- **`W`, `P`** (inline WAV or picture data): a sound link and an image. Inline data has no file name, so the crate gives each such field a made-up resource path, `stardict-inline/<offset>-<size>/<field number>.<extension>` (the article's place in the `.dict`, the field's number in it, `wav`, or the picture's type from its first bytes), which the adapter's resources answer by rereading that article.
-- **`k`** (KingSoft), **`w`** (MediaWiki) and unknown types: a short "unsupported content type" note naming the type ("Unsupported content type: KingSoft PowerWord (k)", "Unsupported content type (q)").
+- **`W`, `P`** (inline WAV or picture data): a sound link and an image. Inline data has no file name, so the crate gives each such field a made-up resource path, `stardict-inline/<offset>-<size>/<field number>.<extension>` (the article's place in the `.dict`, the field's number in it, `wav`, or the picture's type from its first bytes), which the adapter's resources answer by rereading that article. Such a path is answered only if its offset and size are an `.idx` record's article (the records' places are read once, the first time inline data is asked for), so a frame can't make the reader read, or reserve memory for, anything else; any other is not found.
+- **`k`** (KingSoft), **`w`** (MediaWiki), **`n`** (WordNet) and unknown types: a short "unsupported content type" note naming the type, what it holds if known ("Unsupported content type: KingSoft PowerWord (k)", "Unsupported content type: WordNet (n)", "Unsupported content type (q)"), and a byte that isn't a visible ASCII character by its value ("(0x01)").
 
 **XDXF.** An `x` field is an XDXF article body, usually in the old "visual" format and not always well-formed.
 
 - `<k>` is a bold headword line at the top (kept, as GoldenDict does, so the dictionary's own spelling shows with its stress marks or homograph numbers).
-- `<opt>`, `<tr>` (transcription, in brackets) and `<dtrn>`; `<abr>`, styled as an abbreviation; `<ex>` and `<co>`.
-- `<c c="…">`: without a colour, green. The `c` attribute becomes `style="color:…"` only if it is a CSS colour name (letters only) or `#rgb`/`#rrggbb`; anything else falls back to green, so a dictionary can't inject styles.
-- `<kref>` is an `entry://` link that opens the word; `<rref>` a `dict://` resource; `<iref>` a plain link.
+- `<opt>`, `<tr>` (transcription, in brackets) and `<dtrn>`; `<abr>`, styled as an abbreviation (the newer `<abbr>` styled the same); `<ex>` and `<co>`.
+- `<c c="…">`: without a colour, green. The `c` attribute becomes `style="color:…"` only if it is a CSS colour name (letters only) or `#rgb`, `#rrggbb` or `#rrggbbaa` (the rule Pango's colours follow too); anything else falls back to green, so a dictionary can't inject styles.
+- `<kref>` is an `entry://` link that opens the word; `<rref>` a `dict://` resource (shown as a resource list's are); `<iref>` a plain link, only to an `http://`, `https://`, `ftp://` or `mailto:` address, otherwise its text without a link.
 - `b`, `i`, `u`, `sub`, `sup`, `blockquote` and `br`.
 - Tags of the newer XDXF (`<def>`, `<gr>`, `<deftext>`, `<sr>`, …) become spans with a class, lightly styled.
 - An unknown tag is unwrapped, its text kept. Tags left open are closed. Misnesting is tolerated.
@@ -240,7 +240,7 @@ An article's inline data by its made-up path; the `res` folder beside the `.ifo`
 - **Damaged `.ifo`:** empty, without the magic line (when added by "Add file") or of an unknown version: `error` with a readable reason.
 - **Truncated `.idx` or `.syn`:** the records read before the cut are kept, and the app logs a warning.
 - **An article past the end of the `.dict`:** that entry alone is an error; the rest of the dictionary works.
-- **An article over 16 MiB** (or starting past 1 TiB), which the locator can't hold, is skipped while indexing, and the app logs it.
+- **An article of 16 MiB or more** (or starting past 1 TiB), which the locator can't hold, is skipped while indexing, and the app logs it.
 - **`wordcount`** is only the progress estimate; the records actually read count.
 
 ### Library
@@ -283,6 +283,6 @@ Zipped dictionaries (`.zip`; the user unzips first); the StarDict resource datab
 ### StarDict dictionaries build order
 
 1. **dictzip crate** (done, #116): the dictzip reader moved out of the DSL crate, unchanged.
-2. **Tracer** (#117): the `stardict` crate and the adapter for a 2.4.2 dictionary with an uncompressed `.idx` and `.dict` and plain-text `m` articles: the title, the locator, a fixture, this section.
-3. **Compressed and large dictionaries** (#118): `.idx.gz`, `.dict.dz`, 3.0.0 with 64-bit offsets, the version refusal, the details' format line; the reference set and benchmark.
-4. In any order: **XDXF** (#119); **folder scans, details, icon and damaged files** (#120); **synonyms** (#121); **HTML, Pango and the other text types** (#122); **pictures and sounds** (#123).
+2. **Tracer** (#117, done): the `stardict` crate and the adapter for a 2.4.2 dictionary with an uncompressed `.idx` and `.dict` and plain-text `m` articles: the title, the locator, a fixture, this section.
+3. **Compressed and large dictionaries** (#118, done): `.idx.gz`, `.dict.dz`, 3.0.0 with 64-bit offsets, the version refusal, the details' format line; the reference set and benchmark.
+4. In any order (all done): **XDXF** (#119); **folder scans, details, icon and damaged files** (#120); **synonyms** (#121); **HTML, Pango and the other text types** (#122); **pictures and sounds** (#123).
