@@ -48,3 +48,33 @@ fn a_plain_text_article_is_escaped_with_its_line_breaks_kept() {
     );
     assert_eq!(dictionary.article(62, 16).unwrap(), "<div class=\"stardict-text\">кот: a tomcat</div>");
 }
+
+// --- Synonyms (.syn) ---------------------------------------------------------
+
+#[test]
+fn a_dictionary_without_a_syn_file_has_no_synonyms() {
+    assert!(open("plain.ifo").synonyms().unwrap().is_none());
+}
+
+#[test]
+fn the_syn_file_gives_each_whole_synonym_its_target_s_article() {
+    let dictionary = open("synonyms.ifo");
+    let index = dictionary.index().unwrap();
+    let synonyms: Vec<(String, u64, u32)> = dictionary
+        .synonyms()
+        .unwrap()
+        .expect("a .syn file")
+        .into_entries(&index)
+        .map(|IndexEntry { word, offset, size }| (word, offset, size))
+        .collect();
+    assert_eq!(
+        synonyms,
+        [
+            ("apples".to_owned(), 0, 43),
+            ("bananas".to_owned(), 43, 19),
+            ("котик".to_owned(), 62, 16),
+            ("pomes".to_owned(), 0, 43),
+        ],
+        "the record naming .idx record 4 and the one cut short are dropped"
+    );
+}
