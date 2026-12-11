@@ -1,0 +1,116 @@
+//! StarDict dictionaries (`.ifo` + `.idx` + `.dict`), through the
+//! `stardict` crate.
+//!
+//! This is the only file that uses that crate; its types and errors stay
+//! here.
+//!
+//! Each `.idx` record is a headword. Its locator packs the article's offset
+//! in the `.dict` file (40 bits) and its size (24 bits), so opening a
+//! dictionary reads only its `.ifo`, never its `.idx`, and records sharing
+//! an article share a locator. A record that doesn't fit (an article over
+//! 16 MiB, or starting past 1 TiB) is skipped while indexing, and logged.
+//! The crate renders an article as HTML, which goes after its stylesheet.
+
+use std::path::{Path, PathBuf};
+
+use super::{Dictionary, EntryLocator, FileDetails, Format, FormatError, Headword, Metadata, display_title};
+
+/// The format's name, also given as a dictionary's declared format.
+const FORMAT_NAME: &str = "StarDict";
+
+/// The bits of a locator that hold the article's size.
+const SIZE_BITS: u32 = 24;
+/// The bits of a locator that hold the article's offset.
+const OFFSET_BITS: u32 = 40;
+
+pub(super) struct StarDict;
+
+impl Format for StarDict {
+    fn name(&self) -> &'static str {
+        FORMAT_NAME
+    }
+
+    fn suffixes(&self) -> &'static [&'static str] {
+        &["ifo"]
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
+        let dictionary = stardict::Dictionary::open(path).map_err(convert_error)?;
+        let metadata = Metadata {
+            title: display_title(dictionary.info().bookname(), path),
+            description: None,
+            details: FileDetails { format: FORMAT_NAME.to_owned(), ..FileDetails::default() },
+        };
+        Ok(Box::new(StarDictDictionary { dictionary, metadata, path: path.to_owned() }))
+    }
+}
+
+struct StarDictDictionary {
+    dictionary: stardict::Dictionary,
+    metadata: Metadata,
+    path: PathBuf,
+}
+
+impl Dictionary for StarDictDictionary {
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+
+    fn icon_file(&self) -> Option<PathBuf> {
+        super::icon_beside(&self.path)
+    }
+
+    /// The `.idx` record count the `.ifo` declares, which may be wrong.
+    fn headword_count(&self) -> u64 {
+        self.dictionary.info().word_count().unwrap_or(0)
+    }
+
+    fn headwords(&self) -> Box<dyn Iterator<Item = Result<Headword, FormatError>> + '_> {
+        let index = match self.dictionary.index() {
+            Ok(index) => index,
+            Err(e) => return Box::new(std::iter::once(Err(convert_error(e)))),
+        };
+        let path = self.path.clone();
+        Box::new(index.into_entries().filter_map(move |entry| match pack(entry.offset, entry.size) {
+            Some(locator) => Some(Ok(Headword { text: entry.word, locator })),
+            None => {
+                tracing::warn!(
+                    path = %path.display(),
+                    offset = entry.offset,
+                    size = entry.size,
+                    "skipped a StarDict article too large to index"
+                );
+                None
+            }
+        }))
+    }
+
+    fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
+        let (offset, size) = unpack(locator);
+        let html = self.dictionary.article(offset, size).map_err(convert_error)?;
+        Ok(format!("<style>{}</style>{html}", stardict::STYLESHEET))
+    }
+
+    fn resource(&self, _path: &str) -> Result<Option<Vec<u8>>, FormatError> {
+        Ok(None)
+    }
+}
+
+/// The locator of the article of `size` bytes at `offset`, if both fit.
+fn pack(offset: u64, size: u32) -> Option<EntryLocator> {
+    (offset < 1 << OFFSET_BITS && size < 1 << SIZE_BITS)
+        .then(|| EntryLocator::from_raw((offset << SIZE_BITS) | u64::from(size)))
+}
+
+/// The offset and size [`pack`] packed.
+fn unpack(locator: EntryLocator) -> (u64, u32) {
+    let raw = locator.to_raw();
+    (raw >> SIZE_BITS, (raw & ((1 << SIZE_BITS) - 1)) as u32)
+}
+
+fn convert_error(error: stardict::Error) -> FormatError {
+    match error {
+        stardict::Error::Io(e) => FormatError::Io(e),
+        stardict::Error::NotStarDict => FormatError::Corrupt("not a StarDict dictionary (no StarDict magic line)".to_owned()),
+    }
+}

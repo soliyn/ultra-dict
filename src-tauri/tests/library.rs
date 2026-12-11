@@ -3260,3 +3260,70 @@ fn a_folder_scan_adds_kindle_dictionaries_and_skips_kindle_e_books_beside_them()
         ]
     );
 }
+
+// --- StarDict dictionaries -------------------------------------------------
+
+/// StarDict `entries` without the stylesheet each starts with, which this
+/// checks is there.
+fn stardict_articles(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| {
+            let rest = entry.strip_prefix("<style>").unwrap_or_else(|| panic!("no stylesheet first: {entry}"));
+            let (_, article) = rest.split_once("</style>").unwrap_or_else(|| panic!("unclosed stylesheet: {entry}"));
+            article.to_owned()
+        })
+        .collect()
+}
+
+fn stardict_entries(library: &Library, headword: &str) -> Vec<String> {
+    stardict_articles(&entries(library, headword))
+}
+
+#[test]
+fn a_stardict_dictionary_is_added_by_its_ifo_and_indexed() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/plain/plain.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "Plain StarDict Test Dictionary");
+    assert_eq!(info.headword_count, 4, "every .idx record");
+}
+
+#[test]
+fn a_stardict_dictionary_is_searched_with_the_others() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/plain/plain.ifo");
+    add(&mut library, "mobi/basic.mobi");
+    assert_eq!(search_all(&library, "p"), ["pome"]);
+    assert_eq!(search_all(&library, "ко"), ["кот"]);
+    assert_eq!(search_all(&library, "ba"), ["banana", "bank"]);
+}
+
+#[test]
+fn a_stardict_plain_text_article_is_escaped_with_its_line_breaks_kept() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/plain/plain.ifo");
+    let section = only_section(&library, "apple");
+    assert_eq!(section.dictionary_id, info.id);
+    assert_eq!(section.redirect, None);
+    assert_eq!(
+        stardict_articles(section.entries.as_deref().unwrap()),
+        ["<div class=\"stardict-text\">a round fruit<br>of the rose family &amp; &lt;Malus&gt;</div>"]
+    );
+    assert_eq!(stardict_entries(&library, "кот"), ["<div class=\"stardict-text\">кот: a tomcat</div>"]);
+}
+
+#[test]
+fn stardict_index_entries_sharing_an_article_each_show_it() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/plain/plain.ifo");
+    assert_eq!(stardict_entries(&library, "pome"), stardict_entries(&library, "apple"));
+}
+
+#[test]
+fn a_stardict_dictionary_without_a_bookname_is_titled_by_its_file_name() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/untitled/untitled.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(info.title, "untitled");
+}

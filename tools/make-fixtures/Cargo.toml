@@ -24,3 +24,5 @@ flate2 = "1"
 zip = { version = "9.9.0", default-features = false }
 # Reads the Kindle fixtures back, to check them.
 mobi = { path = "../../crates/mobi" }
+# Reads the StarDict fixtures back, to check them.
+stardict = { path = "../../crates/stardict" }

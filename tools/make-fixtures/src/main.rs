@@ -8,12 +8,14 @@
 //! cargo run -- <OUT_DIR>    # write somewhere else (laid out like the repo root)
 //! ```
 //!
-//! It writes four folders: the dictionaries in `src-tauri/tests/fixtures`,
+//! It writes five folders: the dictionaries in `src-tauri/tests/fixtures`,
 //! the Speex streams the `speex` crate's tests decode, in
 //! `crates/speex/tests/fixtures`, the Lingvo sound archive the `lsa`
-//! crate's tests read, in `crates/lsa/tests/fixtures`, and the Kindle
+//! crate's tests read, in `crates/lsa/tests/fixtures`, the Kindle
 //! dictionaries the `mobi` crate's tests read (see `kindle.rs`), in
-//! `crates/mobi/tests/fixtures`.
+//! `crates/mobi/tests/fixtures`, and the StarDict dictionaries the
+//! `stardict` crate's tests read (see `stardict.rs`), in
+//! `crates/stardict/tests/fixtures`.
 //!
 //! Output is byte-for-byte deterministic: no timestamps, fixed insertion
 //! order, and no floating point except inside the Speex and Vorbis encoders
@@ -36,6 +38,7 @@ mod kindle_huff;
 mod kindle_images;
 mod kindle_links;
 mod kindle_refusals;
+mod stardict;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
@@ -47,6 +50,7 @@ const DICTIONARY_FIXTURES: &str = "src-tauri/tests/fixtures";
 const SPEEX_FIXTURES: &str = "crates/speex/tests/fixtures";
 const LSA_FIXTURES: &str = "crates/lsa/tests/fixtures";
 const MOBI_FIXTURES: &str = "crates/mobi/tests/fixtures";
+const STARDICT_FIXTURES: &str = "crates/stardict/tests/fixtures";
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -125,6 +129,8 @@ fn main() -> ExitCode {
     // Only the crate's fixtures have `limits.mobi`.
     kindle_huff::verify(&app_mobi, false);
     kindle_huff::verify(&crate_mobi, true);
+    stardict::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
+    stardict::verify(&out_dir.join(STARDICT_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -144,6 +150,7 @@ fn build_all() -> BTreeMap<String, Vec<u8>> {
         (MOBI_FIXTURES, kindle_huff::files().into_iter().collect()),
         (MOBI_FIXTURES, kindle_refusals::files().into_iter().collect()),
         (MOBI_FIXTURES, kindle_images::files().into_iter().collect()),
+        (STARDICT_FIXTURES, stardict::files().into_iter().collect()),
     ] {
         for (rel, bytes) in files {
             all.insert(format!("{root}/{rel}"), bytes);
@@ -170,6 +177,7 @@ fn build_dictionaries() -> Files {
     files.extend(kindle_links::app_only_files());
     files.extend(kindle_refusals::dictionary_files());
     files.extend(kindle_images::dictionary_files());
+    files.extend(stardict::dictionary_files());
     build_dsl_basic(&mut files);
     build_dsl_encodings(&mut files);
     build_dsl_dictzip(&mut files);

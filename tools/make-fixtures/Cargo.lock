@@ -237,6 +237,7 @@ dependencies = [
  "mobi",
  "ogg",
  "speex",
+ "stardict",
  "vorbis_rs",
  "zip",
 ]
@@ -419,6 +420,10 @@ dependencies = [
  "cc",
  "ogg",
 ]
+
+[[package]]
+name = "stardict"
+version = "0.1.0"
 
 [[package]]
 name = "symphonia"
