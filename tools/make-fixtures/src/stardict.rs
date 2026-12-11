@@ -238,7 +238,7 @@ pub fn verify_media(dir: &Path) {
     let media = stardict::Dictionary::open(&dir.join("media.ifo")).expect("media.ifo");
     let entry = media.index().expect("media.idx").into_entries().next().expect("apple");
     let html = media.article(entry.offset, entry.size).expect("apple");
-    for part in [r#"src="pic/apple.png""#, r#"href="sound://apple.wav""#, r#"src="film 1.avi""#, "notes&amp;more.txt", "readme#1.txt"] {
+    for part in [r#"src="pic/apple.png""#, r#"href="sound://apple.wav""#, r#"src="film%201.avi""#, "notes&amp;more.txt", "readme#1.txt"] {
         assert!(html.contains(part), "media apple: {part} in {html}");
     }
     assert_eq!(media.resource("both.png").expect("both.png"), Some(crate::png_checker(2, MEDIA_RES_PICTURE)));
