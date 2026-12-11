@@ -39,15 +39,19 @@ impl Format for StarDict {
         &["ifo"]
     }
 
+    /// Folder scans skip a `.ifo` that reads fine but doesn't start with a
+    /// dictionary's magic line.
+    fn holds_dictionary(&self, path: &Path) -> bool {
+        stardict::declares_dictionary(path).unwrap_or(true)
+    }
+
     fn open(&self, path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
         let dictionary = stardict::Dictionary::open(path).map_err(convert_error)?;
+        let info = dictionary.info();
         let metadata = Metadata {
-            title: display_title(dictionary.info().bookname(), path),
-            description: None,
-            details: FileDetails {
-                format: if dictionary.is_dictzip() { DICTZIP_FORMAT_NAME } else { FORMAT_NAME }.to_owned(),
-                ..FileDetails::default()
-            },
+            title: display_title(info.bookname(), path),
+            description: info.get("description").filter(|d| !d.is_empty()).map(str::to_owned),
+            details: details(info, dictionary.is_dictzip()),
         };
         Ok(Box::new(StarDictDictionary { dictionary, metadata, path: path.to_owned() }))
     }
@@ -68,6 +72,10 @@ impl Dictionary for StarDictDictionary {
         super::icon_beside(&self.path)
     }
 
+    fn companion_files(&self) -> Vec<PathBuf> {
+        self.dictionary.companion_files().into_iter().map(Path::to_owned).collect()
+    }
+
     /// The `.idx` and `.syn` record counts the `.ifo` declares, which may
     /// be wrong.
     fn headword_count(&self) -> u64 {
@@ -84,18 +92,35 @@ impl Dictionary for StarDictDictionary {
         };
         let synonyms = synonyms.map(|synonyms| synonyms.into_entries(&index));
         let path = self.path.clone();
-        Box::new(index.into_entries().chain(synonyms.into_iter().flatten()).filter_map(move |entry| match pack(entry.offset, entry.size) {
-            Some(locator) => Some(Ok(Headword { text: entry.word, locator })),
-            None => {
-                tracing::warn!(
-                    path = %path.display(),
-                    offset = entry.offset,
-                    size = entry.size,
-                    "skipped a StarDict article too large to index"
-                );
-                None
+        let mut entries = index.into_entries();
+        let mut synonyms = synonyms.into_iter().flatten();
+        let mut idx_done = false;
+        Box::new(std::iter::from_fn(move || {
+            loop {
+                let entry = match entries.next() {
+                    Some(entry) => entry,
+                    None => {
+                        if !idx_done {
+                            idx_done = true;
+                            if entries.cut_short() {
+                                tracing::warn!(path = %path.display(), "a StarDict .idx file ends in a record cut short; kept the records before it");
+                            }
+                        }
+                        synonyms.next()?
+                    }
+                };
+                match pack(entry.offset, entry.size) {
+                    Some(locator) => return Some(Ok(Headword { text: entry.word, locator })),
+                    None => tracing::warn!(
+                        path = %path.display(),
+                        offset = entry.offset,
+                        size = entry.size,
+                        "skipped a StarDict article too large to index"
+                    ),
+                }
             }
-        }))
+        })
+        .fuse())
     }
 
     fn entry(&self, locator: EntryLocator) -> Result<String, FormatError> {
@@ -109,6 +134,23 @@ impl Dictionary for StarDictDictionary {
     fn resource(&self, path: &str) -> Result<Option<Vec<u8>>, FormatError> {
         self.dictionary.resource(path).map_err(convert_error)
     }
+}
+
+/// What the `.ifo` declares beyond the title and description.
+fn details(info: &stardict::Info, dictzip: bool) -> FileDetails {
+    let declared = |key: &str| info.get(key).filter(|value| !value.is_empty()).map(str::to_owned);
+    let other = [
+        ("Author", "author"),
+        ("Email", "email"),
+        ("Website", "website"),
+        ("Word count", "wordcount"),
+        ("Synonym count", "synwordcount"),
+    ]
+    .into_iter()
+    .filter_map(|(name, key)| Some((name.to_owned(), declared(key)?)))
+    .collect();
+    let format = if dictzip { DICTZIP_FORMAT_NAME } else { FORMAT_NAME };
+    FileDetails { format: format.to_owned(), created: declared("date"), other, ..FileDetails::default() }
 }
 
 /// The locator of the article of `size` bytes at `offset`, if both fit.
@@ -130,5 +172,8 @@ fn convert_error(error: stardict::Error) -> FormatError {
         stardict::Error::UnsupportedVersion(_) => {
             FormatError::Refused("This StarDict version isn't supported (only 2.4.2 and 3.0.0 are)")
         }
+        stardict::Error::EmptyIfo => FormatError::Refused("The .ifo file is empty"),
+        stardict::Error::Missing(name) => FormatError::Missing(name),
+        e @ stardict::Error::PastEnd => FormatError::Corrupt(e.to_string()),
     }
 }

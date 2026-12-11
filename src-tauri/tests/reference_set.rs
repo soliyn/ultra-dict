@@ -7,8 +7,11 @@
 //! Every dictionary file found (recursively) is opened through the format
 //! layer, all headwords are enumerated, the first and last entries are
 //! fetched, and one resource referenced by the first few articles is looked
-//! up; a sound archive's last sound is decoded instead. Use it to accept a
-//! replacement reader against the manual reference set.
+//! up; a sound archive's last sound is decoded instead. A file the format
+//! refuses with a readable reason (a damaged StarDict conversion's empty
+//! `.ifo`, a missing companion file, a DRM-protected Kindle book) is listed
+//! as refused, with the reason, and doesn't fail the run. Use it to accept
+//! a replacement reader against the manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
 //! found (MDict, DSL, Lingvo sound archive, Kindle, StarDict) through the
@@ -19,7 +22,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ultra_dict_lib::format::{self, Dictionary};
+use ultra_dict_lib::format::{self, Dictionary, FormatError};
 use ultra_dict_lib::library::{Library, Status};
 
 #[test]
@@ -32,9 +35,23 @@ fn reference_dictionaries_open_and_read() {
     assert!(!files.is_empty(), "no dictionary files found");
 
     let mut failures = Vec::new();
+    let mut refused = 0;
     for path in &files {
         let started = Instant::now();
-        match check(path) {
+        let dict = match format::open(path) {
+            Ok(dict) => dict,
+            Err(e @ (FormatError::Refused(_) | FormatError::Missing(_))) => {
+                println!("REFUSED {} | {e}", path.display());
+                refused += 1;
+                continue;
+            }
+            Err(e) => {
+                println!("FAIL {} | {e}", path.display());
+                failures.push(path.clone());
+                continue;
+            }
+        };
+        match check(path, dict.as_ref()) {
             Ok(summary) => println!("ok   {} | {summary} | {:?}", path.display(), started.elapsed()),
             Err(e) => {
                 println!("FAIL {} | {e}", path.display());
@@ -42,12 +59,11 @@ fn reference_dictionaries_open_and_read() {
             }
         }
     }
-    println!("{} files, {} failed", files.len(), failures.len());
+    println!("{} files, {refused} refused, {} failed", files.len(), failures.len());
     assert!(failures.is_empty(), "failed: {failures:#?}");
 }
 
-fn check(path: &Path) -> Result<String, String> {
-    let dict = format::open(path).map_err(|e| e.to_string())?;
+fn check(path: &Path, dict: &dyn Dictionary) -> Result<String, String> {
     let mut count = 0u64;
     let mut first = None;
     let mut last = None;
@@ -68,9 +84,9 @@ fn check(path: &Path) -> Result<String, String> {
         sampled.push(dict.entry(locator).map_err(|e| format!("entry: {e}"))?);
     }
     let resource = if format::is_sound_archive(path) {
-        last_sound(dict.as_ref(), &last_text)?
+        last_sound(dict, &last_text)?
     } else {
-        sample_resource(dict.as_ref(), &sampled)?
+        sample_resource(dict, &sampled)?
     };
     Ok(format!(
         "{:?} | {count} headwords ({declared} declared) | resource {resource}",

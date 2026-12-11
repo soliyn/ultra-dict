@@ -279,6 +279,18 @@ Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
 
 - `stardict/synonyms/synonyms.ifo`: `plain` with a `synwordcount=6` line and a `.syn` file of NUL-terminated words, each followed by the number of the `.idx` record it stands for (32-bit, big-endian, counted from 0): `apples` (0, `apple`), `bananas` (1, `banana`), `котик` (3, `кот`), `pomes` (2, `pome`), then `ghost` naming record 4, which doesn't exist, and `cut` with only two of its four number bytes, where the file ends. The `stardict` crate's fixtures hold the same files as `synonyms.ifo`, `.idx`, `.dict` and `.syn`. `make-fixtures` reads every whole synonym back through the `stardict` crate with its target's offset and size, and checks the other two are dropped.
 
+Details and damaged files, written by `tools/make-fixtures/src/stardict_damage.rs` from `plain`'s files:
+
+- `stardict/details/details.ifo`: `plain` with `author=Jane Doe`, `email=jane@example.com`, `website=https://example.com/dictionary`, `date=2024.05.17`, `synwordcount=2` (no `.syn`) and `description=A <b>test</b> dictionary.<br>Second line.` added to its `.ifo`.
+- `stardict/damaged/`, one folder of dictionaries under their own base names, for a folder scan and each damaged case:
+  - `empty.ifo`: 0 bytes.
+  - `wrong-magic.ifo`: a tree dictionary's `.ifo` (`StarDict's treedict ifo file`), no other files.
+  - `no-idx.ifo` with `no-idx.dict` only, and `no-dict.ifo` with `no-dict.idx` only.
+  - `truncated.*`: `plain` with the `.idx`'s last record (`кот`) missing its 4-byte size.
+  - `out-of-range.*`: `plain` with a record `ghost` (offset 74, 10 bytes) running past the 78-byte `.dict`.
+  - `oversized.*`: `plain` with a record `huge` (offset 0, 16 MiB), one byte more than a locator holds.
+  - `invalid-utf8.*`: one record `caf\xE9` (Latin-1 `é`) for the article `caf\xE9 au lait`.
+
 `stardict/media/` holds two dictionaries sharing the folder's `res/` and the loose files beside them:
 
 - `media.ifo` ("Media StarDict Test Dictionary", `sametypesequence=r`): one word, `apple`, whose resource list is `img:pic/apple.png`, `snd:apple.wav` (CRLF-ended), `vdo:film 1.avi`, `att:notes&more.txt`, an empty line and `readme#1.txt` (no prefix). The video, the attachment and the unprefixed file don't exist.

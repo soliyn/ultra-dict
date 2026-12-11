@@ -332,6 +332,9 @@ pub enum FormatError {
     /// The file can't be read, for a reason the format words for the user
     /// as a whole sentence, shown as it is (a DRM-protected Kindle book).
     Refused(&'static str),
+    /// A file the dictionary needs beside its main file, named here, is
+    /// missing.
+    Missing(String),
     /// A locator does not name an entry in this file.
     NoSuchEntry(EntryLocator),
 }
@@ -344,6 +347,7 @@ impl fmt::Display for FormatError {
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Corrupt(what) => write!(f, "damaged dictionary file: {what}"),
             Self::Refused(why) => f.write_str(why),
+            Self::Missing(name) => write!(f, "The file {name} is missing"),
             Self::NoSuchEntry(locator) => write!(f, "no entry at position {}", locator.0),
         }
     }

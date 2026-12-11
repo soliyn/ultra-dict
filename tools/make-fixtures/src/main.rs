@@ -41,6 +41,7 @@ mod kindle_refusals;
 mod stardict;
 mod stardict_syn;
 mod stardict_compressed;
+mod stardict_damage;
 
 use mdictlib::{Error, MddBuilder, MddFile, MdxBuilder, MdxFile, WriteCompression, WriteOptions};
 
@@ -138,6 +139,7 @@ fn main() -> ExitCode {
     stardict_syn::verify(&out_dir.join(STARDICT_FIXTURES));
     stardict_compressed::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
     stardict_compressed::verify(&out_dir.join(STARDICT_FIXTURES));
+    stardict_damage::verify_dictionaries(&out_dir.join(DICTIONARY_FIXTURES));
     println!("verified the contents");
     ExitCode::SUCCESS
 }
@@ -188,6 +190,7 @@ fn build_dictionaries() -> Files {
     files.extend(kindle_images::dictionary_files());
     files.extend(stardict::dictionary_files());
     files.extend(stardict_compressed::dictionary_files());
+    files.extend(stardict_damage::dictionary_files());
     files.extend(stardict::media_files());
     files.extend(stardict_syn::dictionary_files());
     build_dsl_basic(&mut files);

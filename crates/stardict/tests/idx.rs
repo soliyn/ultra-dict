@@ -59,3 +59,18 @@ fn a_64_bit_record_cut_short_ends_the_list() {
     bytes.truncate(bytes.len() - 2);
     assert_eq!(Index::with_64_bit_offsets(bytes).entries().collect::<Vec<_>>(), [entry("one", 1, 2)]);
 }
+
+#[test]
+fn a_record_cut_short_ends_the_records_and_is_reported() {
+    let whole = [record(b"apple", 0, 12), record(b"pome", 0, 12)].concat();
+    let mut entries = Index::new(whole[..whole.len() - 3].to_vec()).into_entries();
+    assert_eq!(entries.by_ref().collect::<Vec<_>>(), [entry("apple", 0, 12)]);
+    assert!(entries.cut_short());
+}
+
+#[test]
+fn a_whole_index_is_not_cut_short() {
+    let mut entries = Index::new(record(b"apple", 0, 12)).into_entries();
+    assert_eq!(entries.by_ref().count(), 1);
+    assert!(!entries.cut_short());
+}

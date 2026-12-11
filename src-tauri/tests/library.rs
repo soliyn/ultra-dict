@@ -3365,6 +3365,49 @@ fn a_stardict_dictionary_of_another_version_is_an_error_row_with_its_reason() {
     );
 }
 
+// --- StarDict: folder scans, details, icon and damaged files --------------
+
+#[test]
+fn a_folder_scan_adds_stardict_ifo_files_but_not_their_companions_or_other_ifo_files() {
+    let (_dir, mut library) = new_library();
+    let scan = add_folder(&mut library, &fixture("stardict/damaged"));
+    let added: Vec<_> = scan.added.iter().map(|d| file_name(d).to_owned()).collect();
+    // No `.idx` or `.dict`, and not `wrong-magic.ifo`, a tree dictionary.
+    assert_eq!(
+        added,
+        [
+            "empty.ifo",
+            "invalid-utf8.ifo",
+            "no-dict.ifo",
+            "no-idx.ifo",
+            "out-of-range.ifo",
+            "oversized.ifo",
+            "truncated.ifo"
+        ]
+    );
+    let empty = &scan.added[0];
+    assert_eq!(empty.status, Status::Error("The .ifo file is empty".to_owned()));
+}
+
+#[test]
+fn a_stardict_dictionary_missing_its_idx_or_dict_is_an_error_naming_it() {
+    let (_dir, mut library) = new_library();
+    let no_idx = add(&mut library, "stardict/damaged/no-idx.ifo");
+    assert_eq!(no_idx.status, Status::Error("The file no-idx.idx is missing".to_owned()));
+    let no_dict = add(&mut library, "stardict/damaged/no-dict.ifo");
+    assert_eq!(no_dict.status, Status::Error("The file no-dict.dict is missing".to_owned()));
+}
+
+#[test]
+fn a_stardict_ifo_without_the_magic_line_added_by_hand_is_an_error() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/damaged/wrong-magic.ifo");
+    assert_eq!(
+        info.status,
+        Status::Error("damaged dictionary file: not a StarDict dictionary (no StarDict magic line)".to_owned())
+    );
+}
+
 #[test]
 fn the_details_name_a_stardict_dictionary_s_format_and_whether_it_is_dictzip() {
     let (_dir, mut library) = new_library();
@@ -3377,6 +3420,109 @@ fn the_details_name_a_stardict_dictionary_s_format_and_whether_it_is_dictzip() {
         let details = library.details(info.id).unwrap();
         assert_eq!(details.declared.unwrap().format, format, "{path}");
     }
+}
+
+#[test]
+fn a_stardict_dictionary_s_companions_are_the_files_it_reads() {
+    let (_dir, mut library) = new_library();
+    for (path, expected) in [
+        ("stardict/compressed/compressed.ifo", ["compressed.idx.gz", "compressed.dict.dz"].as_slice()),
+        ("stardict/synonyms/synonyms.ifo", ["synonyms.idx", "synonyms.dict", "synonyms.syn"].as_slice()),
+    ] {
+        let info = add(&mut library, path);
+        let details = library.details(info.id).unwrap();
+        let companions: Vec<&str> = details.companions.iter().map(|c| c.path.file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(companions, expected, "{path}");
+    }
+}
+
+#[test]
+fn a_truncated_stardict_idx_keeps_the_records_before_the_cut() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/damaged/truncated.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "banana", "pome"]);
+    assert_eq!(stardict_entries(&library, "banana"), ["<div class=\"stardict-text\">a long yellow fruit</div>"]);
+}
+
+#[test]
+fn a_stardict_article_past_the_end_of_the_dict_fails_alone() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/damaged/out-of-range.ifo");
+    assert_eq!(info.status, Status::Ready);
+    let error = only_section(&library, "ghost").entries.expect_err("past the end");
+    assert_eq!(error, "damaged dictionary file: the article lies past the end of the .dict file");
+    assert_eq!(stardict_entries(&library, "banana"), ["<div class=\"stardict-text\">a long yellow fruit</div>"]);
+}
+
+#[test]
+fn a_stardict_article_over_16_mib_is_skipped_while_indexing() {
+    let (_dir, mut library) = new_library();
+    let info = add(&mut library, "stardict/damaged/oversized.ifo");
+    assert_eq!(info.status, Status::Ready);
+    assert_eq!(search_all(&library, ""), ["apple", "banana", "pome", "кот"]);
+}
+
+#[test]
+fn invalid_utf_8_in_a_stardict_dictionary_becomes_replacement_characters() {
+    let (_dir, mut library) = new_library();
+    add(&mut library, "stardict/damaged/invalid-utf8.ifo");
+    assert_eq!(search_all(&library, "caf"), ["caf\u{FFFD}"]);
+    assert_eq!(stardict_entries(&library, "caf\u{FFFD}"), ["<div class=\"stardict-text\">caf\u{FFFD} au lait</div>"]);
+}
+
+#[test]
+fn a_stardict_dictionary_s_details_show_what_its_ifo_declares_and_its_files() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "stardict/details/details.ifo");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.unreadable, None);
+    assert_eq!(details.description.as_deref(), Some("A <b>test</b> dictionary.<br>Second line."));
+    let companions: Vec<(&str, Option<u64>)> = details
+        .companions
+        .iter()
+        .map(|c| (c.path.file_name().unwrap().to_str().unwrap(), c.size))
+        .collect();
+    assert_eq!(companions, [("details.idx", Some(57)), ("details.dict", Some(78))]);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.format, "StarDict");
+    assert_eq!(declared.created.as_deref(), Some("2024.05.17"));
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(
+        other,
+        [
+            ("Author", "Jane Doe"),
+            ("Email", "jane@example.com"),
+            ("Website", "https://example.com/dictionary"),
+            ("Word count", "4"),
+            ("Synonym count", "2"),
+        ]
+    );
+}
+
+#[test]
+fn a_stardict_dictionary_s_details_omit_what_it_doesn_t_declare() {
+    let (_dir, mut library) = new_library();
+    let dict = add(&mut library, "stardict/untitled/untitled.ifo");
+    let details = library.details(dict.id).unwrap();
+    assert_eq!(details.description, None);
+    let declared = details.declared.expect("declared details");
+    assert_eq!(declared.created, None);
+    let other: Vec<(&str, &str)> = declared.other.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(other, [("Word count", "4")]);
+}
+
+#[test]
+fn a_stardict_dictionary_shows_the_icon_beside_its_ifo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    for extension in ["ifo", "idx", "dict"] {
+        fs::copy(fixture(&format!("stardict/plain/plain.{extension}")), dir.path().join(format!("plain.{extension}"))).unwrap();
+    }
+    fs::copy(fixture("icon/icon.bmp"), dir.path().join("plain.bmp")).unwrap();
+    let info = add_path(&mut library, &dir.path().join("plain.ifo"));
+    assert!(info.has_icon);
+    assert_eq!(library.icon(info.id).unwrap().expect("the icon").content_type, "image/bmp");
 }
 
 // --- StarDict pictures and sounds (#123) ------------------------------------
