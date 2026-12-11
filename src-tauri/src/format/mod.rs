@@ -11,6 +11,7 @@ mod dsl;
 mod lsa;
 mod mdict;
 mod mobi;
+mod stardict;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -128,7 +129,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa, &mobi::Mobi];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa, &mobi::Mobi, &stardict::StarDict];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {

@@ -4,7 +4,7 @@ Tiny MDict and DSL dictionaries, and a Lingvo sound archive, for the automated R
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` and the Kindle dictionaries in `crates/mobi/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` the Kindle dictionaries in `crates/mobi/tests/fixtures` and the StarDict dictionaries in `crates/stardict/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -265,6 +265,15 @@ Written by `tools/make-fixtures/src/kindle_huff.rs`, whose HUFF/CDIC coder is a 
 The `mobi` crate's fixtures also have `limits.mobi` (HUFF/CDIC): 257 records of two 32,767-byte phrases each (65,534 bytes, under the 64 KiB record limit; `huge`'s article covers 16 MiB + 1 byte of them), one of three (`over`, past the record limit) and one using a phrase stored compressed as its own code (`loop`, nested past the depth limit); `fine` reads.
 
 `make-fixtures` reads all of them back through the `mobi` crate and checks every key, start and length, and every readable article.
+
+### `stardict/` — StarDict dictionaries
+
+Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=value` lines (`version=2.4.2`, `wordcount`, `idxfilesize`, `bookname`, `sametypesequence`), a `.idx` of NUL-terminated words each with its article's offset and size (32-bit, big-endian), and an uncompressed `.dict` of the articles one after another. Each dictionary has its own folder, as its files share its base name.
+
+- `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
+- `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article.
 
 ### Not covered
 

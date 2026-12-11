@@ -44,6 +44,7 @@ jobs:
             crates/dsl
             crates/lsa
             crates/mobi
+            crates/stardict
 
       - run: bun install --frozen-lockfile
       # Type-checks the frontend, and writes the dist/ the Rust build embeds.
@@ -89,6 +90,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test (mobi)
         working-directory: crates/mobi
+        run: cargo test
+
+      - name: Clippy (stardict)
+        working-directory: crates/stardict
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (stardict)
+        working-directory: crates/stardict
         run: cargo test
 
   # Generated files that must match their sources.

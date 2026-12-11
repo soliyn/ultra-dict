@@ -45,6 +45,8 @@ dsl = { path = "../crates/dsl" }
 lsa = { path = "../crates/lsa" }
 # Kindle (MOBI) dictionaries. Used only inside src/format/mobi.rs.
 mobi = { path = "../crates/mobi" }
+# StarDict dictionaries. Used only inside src/format/stardict.rs.
+stardict = { path = "../crates/stardict" }
 # The resource archives (`.files.zip`) of DSL dictionaries. Used only inside src/format/dsl.rs.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Strips Unicode punctuation from clipboard text (src/lookup.rs). Already in the tree through tauri-utils.
