@@ -137,14 +137,15 @@ impl PlacementMemory {
     fn maximizing(&mut self, change: Change, state: WindowState) -> Save {
         // Windows reports a window being minimised moved far off and sized
         // to nothing, sometimes before it reports itself minimised (and then
-        // not maximized either): those events say nothing about maximizing.
-        let minimizing = match change {
+        // not maximized either): those events say nothing about maximizing,
+        // no more than losing focus or closing does.
+        let says_nothing_of_maximizing = match change {
             Change::Moved(position) => position.x <= MINIMIZED_AT,
             Change::Resized(size) => size.width == 0 || size.height == 0,
             Change::FocusLost | Change::Closing => true,
         };
         if self.keep != Keep::MainWindow
-            || minimizing
+            || says_nothing_of_maximizing
             || !state.visible
             || state.minimized
             || state.maximized == self.maximized
