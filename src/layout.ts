@@ -26,3 +26,35 @@ export function saveWidth(storage: WidthStorage, key: string, width: number) {
     // Not kept, then.
   }
 }
+
+/** The widths of the main window's side columns (px); the article takes the rest. */
+export interface ColumnWidths {
+  /** The results column, on the left. */
+  results: number;
+  /** The right sidebar (the open article's dictionaries). */
+  sidebar: number;
+}
+
+/** The narrowest each of the main window's columns may be (px). */
+export interface ColumnMinimums extends ColumnWidths {
+  article: number;
+}
+
+/**
+ * The side columns' widths to show in a window `windowWidth` wide: the saved
+ * ones while the article keeps its minimum, else the right sidebar shrinks
+ * first, then the results, neither below its minimum. Only for display: the
+ * saved widths stay as they are, so a wider window brings them back.
+ */
+export function fitColumns(saved: ColumnWidths, windowWidth: number, minimums: ColumnMinimums): ColumnWidths {
+  let results = Math.max(minimums.results, saved.results);
+  let sidebar = Math.max(minimums.sidebar, saved.sidebar);
+  let excess = results + sidebar + minimums.article - windowWidth;
+  if (excess > 0) {
+    const fromSidebar = Math.min(excess, sidebar - minimums.sidebar);
+    sidebar -= fromSidebar;
+    excess -= fromSidebar;
+    results -= Math.min(excess, results - minimums.results);
+  }
+  return { results, sidebar };
+}
