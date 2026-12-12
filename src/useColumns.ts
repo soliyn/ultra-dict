@@ -5,7 +5,7 @@
 
 import { RefObject, useLayoutEffect, useState } from "react";
 import { ColumnDividerProps } from "./ColumnDivider";
-import { ColumnMinimums, ColumnWidths, fitColumns, loadWidth, saveWidth } from "./layout";
+import { ColumnMinimums, ColumnWidths, fitColumns, fitWidth, loadWidth, saveWidth } from "./layout";
 import { strings } from "./strings";
 
 const RESULTS_WIDTH_KEY = "layout:results-width";
@@ -47,8 +47,7 @@ export function useColumns(body: RefObject<HTMLElement | null>): {
     return {
       value: widths[column],
       defaultValue: DEFAULTS[column],
-      clamp: (width) =>
-        Math.round(Math.max(MINIMUMS[column], Math.min(width, room - other - MINIMUMS.article))),
+      clamp: (width) => fitWidth(width, room - other - MINIMUMS.article, MINIMUMS[column]),
       onResize: (width) => setSaved((s) => ({ ...s, [column]: width })),
       onCommit: (width) => saveWidth(localStorage, key, width),
     };
