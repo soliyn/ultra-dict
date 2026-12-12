@@ -121,6 +121,8 @@ impl TestApp {
         let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
+        // As `setup` does: place the main window as it was saved.
+        ultra_dict_lib::main_window::place(app.handle()).expect("place the main window");
         let (send, settings_changed) = mpsc::channel();
         webview.listen(SETTINGS_CHANGED_EVENT, move |_| {
             let _ = send.send(());
@@ -1350,6 +1352,37 @@ fn the_lookup_window_may_only_read_articles_and_choose_suggestions() {
         assert!(denied.to_string().contains("not allowed"), "{cmd}: {denied}");
     }
     assert_eq!(app.dictionary(&id)["status"], "ready", "the dictionary is still there");
+}
+
+/// The mock runtime can't show more: it ignores moving, sizing and
+/// maximizing a window, reports every window at (0, 0), 0x0, never
+/// maximized, with no monitors, and has no way to send a window event. So
+/// the placement rule and the memory of the user's changes are covered by
+/// `window`'s, `main_window`'s and `placement_memory`'s unit tests instead.
+#[test]
+fn the_main_windows_saved_placement_is_kept_across_restarts_and_closing() {
+    let dir = tempfile::tempdir().unwrap();
+    let main_window = json!({
+        "size": { "width": 1200, "height": 800 },
+        "position": { "x": -1800, "y": 100 },
+        "maximized": true,
+    });
+    std::fs::write(dir.path().join("settings.json"), json!({ "mainWindow": main_window }).to_string()).unwrap();
+    let app = TestApp::in_dir(dir);
+    // Hidden to the tray and shown again, then quit, with nothing changed
+    // by the user: what was saved stays.
+    assert_eq!(close_main(app.app.handle()), MainClose::Hide { first_time: true });
+    ultra_dict_lib::tray::show_main(app.app.handle());
+    let app = app.restart();
+    let saved = || -> Value {
+        let text = std::fs::read_to_string(app._dir.path().join("settings.json")).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["mainWindow"].clone()
+    };
+    assert_eq!(saved(), main_window);
+    let interface = json!({ "trayIcon": true, "startToTray": true, "closeToTray": false });
+    app.invoke("update_settings", json!({ "interface": interface })).unwrap();
+    assert_eq!(close_main(app.app.handle()), MainClose::Quit);
+    assert_eq!(saved(), main_window, "kept by every save");
 }
 
 #[test]

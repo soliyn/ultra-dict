@@ -211,6 +211,7 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// is shown or hidden in the tray, closing the lookup window and the hover
 /// popup.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
+    crate::main_window::closing(app);
     crate::lookup::close(app);
     crate::hover::popup::close(app);
     app.exit(0);
@@ -228,8 +229,10 @@ pub enum MainClose {
 
 /// Handles × on the main window: with "Close to system tray" on, hides the
 /// window (the caller must then prevent the close) and records that the
-/// notice is shown; otherwise the window may close.
+/// notice is shown; otherwise the window may close. Either way the window's
+/// placement is saved first.
 pub fn close_main<R: Runtime>(app: &AppHandle<R>) -> MainClose {
+    crate::main_window::closing(app);
     let first_time = {
         let state = app.state::<SharedSettings>();
         let mut settings = lock_settings(&state);
