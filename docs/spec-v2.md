@@ -263,6 +263,15 @@ Zipped dictionaries (`.zip`; the user unzips first); the StarDict resource datab
 
 Builds on v1's "Articles", "Layout and navigation": the main window's layout is kept across restarts.
 
+### Main window
+
+- **What is kept:** the main window reopens with the size, position and maximized state it had when the user closed it. `settings.json`'s `mainWindow` holds `size` and `position` (physical pixels, the window's normal rectangle) and `maximized`, each defaulting on its own (a malformed field falls back alone), like `lookupWindow`.
+- **Applied before it shows:** the window is created hidden, and `setup` moves, sizes and maybe maximizes it before showing it, so it never flashes at the default size. It does so also when starting to the tray, so showing it later looks right.
+- **Placement:** the lookup window's rule (`window::placement`): the saved rectangle while at least 50 px of it each way is on a monitor, otherwise centred on the work area of the monitor under the pointer (or the nearest) at the saved size; a size larger than the work area is clamped to it. With nothing saved, it opens at 1000×700 logical, centred. A window saved maximized opens maximized on the monitor its normal rectangle lands on, so one whose monitor is gone is maximized where it is centred.
+- **What counts:** only the user's moves and resizes, as for the lookup window (`PlacementMemory`, `Keep::MainWindow`). Maximizing and restoring save the flag without touching the normal rectangle, so un-maximizing returns to the last normal size and position. Minimized is never recorded: closing from minimized keeps the state it had before.
+- **When it is saved:** 500 ms after the last change, and at once on focus loss, on ×, on hiding to the tray (`tray::close_main`) and on quitting (`tray::quit`).
+- **Testing:** unit tests cover the placement cases (nothing saved, as saved, off-screen, oversized, a maximized window whose monitor is gone) and `PlacementMemory`'s maximize, restore and minimize sequences. Tauri's mock runtime ignores moving, sizing and maximizing and sends no window events, so the IPC tests only check that the saved placement survives restarts and closing; the rest is checked by hand (maximize, close, reopen, restore).
+
 ### Columns
 
 - **Three columns, all resizable:** the results on the left, the article pane in the middle, the right sidebar (the open article's dictionaries) on the right. A divider sits between each pair: the shared column divider Settings > Dictionaries' list uses, dragged with the pointer, moved by ←/→ while focused, reset to its column's default by a double click.
