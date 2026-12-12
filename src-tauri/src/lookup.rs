@@ -331,19 +331,9 @@ pub fn save_placement<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<LookupState<R>>() else {
         return;
     };
-    let Some(pending) = state.placement.take() else {
-        return;
-    };
-    let settings = app.state::<SharedSettings>();
-    let mut settings = lock_settings(&settings);
-    let saved = settings.update(|settings| {
-        let placement = &mut settings.lookup_window;
-        placement.size = pending.size.or(placement.size);
-        placement.position = pending.position.or(placement.position);
+    state.placement.save_to_settings(app, "the lookup window's placement", |settings, pending| {
+        pending.apply_to(&mut settings.lookup_window);
     });
-    if let Err(e) = saved {
-        tracing::warn!("cannot save the lookup window's placement: {e}");
-    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

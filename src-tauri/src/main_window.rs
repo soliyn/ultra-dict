@@ -105,20 +105,11 @@ fn save<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<MainWindowState<R>>() else {
         return;
     };
-    let Some(pending) = state.placement.take() else {
-        return;
-    };
-    let settings = app.state::<SharedSettings>();
-    let mut settings = lock_settings(&settings);
-    let saved = settings.update(|settings| {
+    state.placement.save_to_settings(app, "the main window's placement", |settings, pending| {
         let placement = &mut settings.main_window;
-        placement.normal.size = pending.size.or(placement.normal.size);
-        placement.normal.position = pending.position.or(placement.normal.position);
+        pending.apply_to(&mut placement.normal);
         placement.maximized = pending.maximized.unwrap_or(placement.maximized);
     });
-    if let Err(e) = saved {
-        tracing::warn!("cannot save the main window's placement: {e}");
-    }
 }
 
 #[cfg(test)]

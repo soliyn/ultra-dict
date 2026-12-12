@@ -8,16 +8,19 @@
 //! and the app's own placements; it answers when to save: once the window
 //! has been still for [`SAVE_DELAY`], or at once on focus loss and on
 //! hiding or closing. [`Remembered`] is the windows' glue: the memory
-//! behind a lock, and the thread that saves once the window is still.
+//! behind a lock, the thread that saves once the window is still, and the
+//! one way to write what is unsaved to the settings file
+//! ([`Remembered::save_to_settings`]).
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Runtime};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime};
 
-use crate::settings::{Position, Size};
+use crate::settings::{Position, Settings, Size, WindowPlacement};
 use crate::window::Rect;
+use crate::{SharedSettings, lock_settings};
 
 /// How long a window must stay still before its placement is saved.
 pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -82,6 +85,14 @@ pub(crate) struct Saved {
     pub position: Option<Position>,
     /// Whether it is maximized ([`Keep::MainWindow`] only).
     pub maximized: Option<bool>,
+}
+
+impl Saved {
+    /// Writes the size and position changed over `placement`.
+    pub fn apply_to(&self, placement: &mut WindowPlacement) {
+        placement.size = self.size.or(placement.size);
+        placement.position = self.position.or(placement.position);
+    }
 }
 
 /// Tells the user's moves and resizes of a window from the app's own
@@ -195,7 +206,7 @@ impl PlacementMemory {
 /// the thread that saves once the window is still.
 pub(crate) struct Remembered<R: Runtime> {
     memory: Mutex<PlacementMemory>,
-    /// Takes what is unsaved ([`Self::take`]) and writes it.
+    /// Writes what is unsaved, through [`Self::save_to_settings`].
     save: fn(&AppHandle<R>),
     /// Wakes the thread that saves once the window is still.
     saver: Mutex<Option<Sender<()>>>,
@@ -238,9 +249,17 @@ impl<R: Runtime> Remembered<R> {
         self.change(app, Change::Closing, WindowState::HIDDEN);
     }
 
-    /// See [`PlacementMemory::take`].
-    pub fn take(&self) -> Option<Saved> {
-        lock(&self.memory).take()
+    /// Takes what is unsaved, if anything, and writes it to the settings
+    /// file with `apply`; a failure is logged as a warning naming `what`
+    /// ("the lookup window's placement"). Call with the settings unlocked.
+    pub fn save_to_settings(&self, app: &AppHandle<R>, what: &str, apply: impl FnOnce(&mut Settings, Saved)) {
+        let Some(pending) = lock(&self.memory).take() else {
+            return;
+        };
+        let settings = app.state::<SharedSettings>();
+        if let Err(e) = lock_settings(&settings).update(|settings| apply(settings, pending)) {
+            tracing::warn!("cannot save {what}: {e}");
+        }
     }
 }
 
@@ -488,5 +507,19 @@ mod tests {
         assert_eq!(memory.take(), Some(Saved { maximized: Some(true), ..Saved::default() }));
         // Hidden in the tray, it reports nothing new.
         assert_eq!(memory.change(resized(1936, 1016), WindowState { visible: false, ..MAXIMIZED }), Save::Nothing);
+    }
+
+    #[test]
+    fn saving_changes_only_what_the_user_changed() {
+        let mut placement =
+            WindowPlacement { size: Some(Size { width: 500, height: 600 }), position: Some(Position { x: 10, y: 20 }) };
+        Saved { size: Some(Size { width: 700, height: 800 }), ..Saved::default() }.apply_to(&mut placement);
+        assert_eq!(
+            placement,
+            WindowPlacement { size: Some(Size { width: 700, height: 800 }), position: Some(Position { x: 10, y: 20 }) }
+        );
+        Saved { position: Some(Position { x: -5, y: 0 }), ..Saved::default() }.apply_to(&mut placement);
+        assert_eq!(placement.position, Some(Position { x: -5, y: 0 }));
+        assert_eq!(placement.size, Some(Size { width: 700, height: 800 }));
     }
 }
