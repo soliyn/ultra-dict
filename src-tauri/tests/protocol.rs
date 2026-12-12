@@ -158,3 +158,31 @@ fn a_kindle_image_is_served_by_its_recindex_with_its_type() {
         assert!(response.body().is_empty(), "{path}");
     }
 }
+#[test]
+fn stardict_resources_come_from_res_then_beside_the_ifo_then_a_sound_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let stardict = library.add_file(&fixture("stardict/media/media.ifo")).unwrap().id.to_raw();
+    library.add_file(&fixture("lsa/tones.lsa")).unwrap();
+    let mut indexer = library.indexer().unwrap();
+    while indexer.index_next(|_, _| ControlFlow::Continue(())).unwrap().is_some() {}
+
+    let read = |rel: &str| std::fs::read(fixture(&format!("stardict/media/{rel}"))).unwrap();
+    for (path, file) in [("pic/apple.png", "res/pic/apple.png"), ("both.png", "res/both.png"), ("beside.png", "beside.png")] {
+        let response = respond(&library, &format!("/{stardict}/{path}"));
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(header_of(&response, header::CONTENT_TYPE), Some("image/png"), "{path}");
+        assert_eq!(response.body(), &read(file), "{path}");
+    }
+    assert_ne!(read("res/both.png"), read("both.png"), "res/ wins over the file beside");
+
+    let archived = respond(&library, &format!("/{stardict}/mid.wav"));
+    assert_eq!(archived.status(), StatusCode::OK);
+    assert_eq!(header_of(&archived, header::CONTENT_TYPE), Some("audio/wav"));
+    assert!(archived.body().starts_with(b"RIFF"));
+
+    for path in ["missing.png", "res/../media.ifo", "missing.wav"] {
+        let response = respond(&library, &format!("/{stardict}/{path}"));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}

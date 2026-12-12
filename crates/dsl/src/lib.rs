@@ -6,7 +6,6 @@
 //! headword line, so one can be read without reading the rest of the file.
 
 mod abbreviations;
-mod dictzip;
 mod encoding;
 mod headword;
 mod lines;

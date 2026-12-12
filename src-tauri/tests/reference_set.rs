@@ -7,19 +7,29 @@
 //! Every dictionary file found (recursively) is opened through the format
 //! layer, all headwords are enumerated, the first and last entries are
 //! fetched, and one resource referenced by the first few articles is looked
-//! up; a sound archive's last sound is decoded instead. Use it to accept a
-//! replacement reader against the manual reference set.
+//! up; a sound archive's last sound is decoded instead. A file the format
+//! refuses with a readable reason (`FormatError::Refused`, such as a
+//! DRM-protected Kindle book, or `FormatError::Missing`, a missing
+//! companion file) is listed as refused, with the reason, and doesn't fail
+//! the run. An empty StarDict `.ifo` (the reference set's damaged Kindle
+//! En-Ru conversion) must be refused with exactly [`EMPTY_IFO`]; anything
+//! else for it fails. Use it to accept a replacement reader against the
+//! manual reference set.
 //!
 //! `indexing_benchmark` times indexing the largest file of each format
-//! found (MDict, DSL, Lingvo sound archive, Kindle) through the library, and for a
-//! sound archive, decoding its last sound.
+//! found (MDict, DSL, Lingvo sound archive, Kindle, StarDict) through the
+//! library, and for a sound archive, decoding its last sound. A StarDict
+//! dictionary's size is its `.dict` or `.dict.dz`'s, not its `.ifo`'s.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ultra_dict_lib::format::{self, Dictionary};
+use ultra_dict_lib::format::{self, Dictionary, FormatError};
 use ultra_dict_lib::library::{Library, Status};
+
+/// The reason an empty `.ifo` is refused with (docs/spec-v2.md, "Files").
+const EMPTY_IFO: &str = "The .ifo file is empty";
 
 #[test]
 #[ignore = "needs ULTRA_DICT_REFERENCE_DIR"]
@@ -31,9 +41,41 @@ fn reference_dictionaries_open_and_read() {
     assert!(!files.is_empty(), "no dictionary files found");
 
     let mut failures = Vec::new();
+    let mut refused = 0;
     for path in &files {
         let started = Instant::now();
-        match check(path) {
+        let opened = format::open(path);
+        if is_empty_ifo(path) {
+            match opened {
+                Err(FormatError::Refused(reason)) if reason == EMPTY_IFO => {
+                    println!("REFUSED {} | {EMPTY_IFO} (expected)", path.display());
+                    refused += 1;
+                }
+                Err(e) => {
+                    println!("FAIL {} | an empty .ifo refused with another reason: {e}", path.display());
+                    failures.push(path.clone());
+                }
+                Ok(_) => {
+                    println!("FAIL {} | an empty .ifo opened", path.display());
+                    failures.push(path.clone());
+                }
+            }
+            continue;
+        }
+        let dict = match opened {
+            Ok(dict) => dict,
+            Err(e @ (FormatError::Refused(_) | FormatError::Missing(_))) => {
+                println!("REFUSED {} | {e}", path.display());
+                refused += 1;
+                continue;
+            }
+            Err(e) => {
+                println!("FAIL {} | {e}", path.display());
+                failures.push(path.clone());
+                continue;
+            }
+        };
+        match check(path, dict.as_ref()) {
             Ok(summary) => println!("ok   {} | {summary} | {:?}", path.display(), started.elapsed()),
             Err(e) => {
                 println!("FAIL {} | {e}", path.display());
@@ -41,12 +83,17 @@ fn reference_dictionaries_open_and_read() {
             }
         }
     }
-    println!("{} files, {} failed", files.len(), failures.len());
+    println!("{} files, {refused} refused, {} failed", files.len(), failures.len());
     assert!(failures.is_empty(), "failed: {failures:#?}");
 }
 
-fn check(path: &Path) -> Result<String, String> {
-    let dict = format::open(path).map_err(|e| e.to_string())?;
+/// Whether `path` is a StarDict `.ifo` file of no bytes.
+fn is_empty_ifo(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("ifo"))
+        && std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == 0)
+}
+
+fn check(path: &Path, dict: &dyn Dictionary) -> Result<String, String> {
     let mut count = 0u64;
     let mut first = None;
     let mut last = None;
@@ -67,9 +114,9 @@ fn check(path: &Path) -> Result<String, String> {
         sampled.push(dict.entry(locator).map_err(|e| format!("entry: {e}"))?);
     }
     let resource = if format::is_sound_archive(path) {
-        last_sound(dict.as_ref(), &last_text)?
+        last_sound(dict, &last_text)?
     } else {
-        sample_resource(dict.as_ref(), &sampled)?
+        sample_resource(dict, &sampled)?
     };
     Ok(format!(
         "{:?} | {count} headwords ({declared} declared) | resource {resource}",
@@ -141,7 +188,7 @@ fn indexing_benchmark() {
     for path in files {
         let Ok(dict) = format::open(&path) else { continue };
         let kind = dict.metadata().details.format.split_whitespace().next().unwrap_or("").to_owned();
-        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let size = data_size(&path);
         if largest.get(&kind).is_none_or(|(biggest, _)| size > *biggest) {
             largest.insert(kind, (size, path));
         }
@@ -152,8 +199,19 @@ fn indexing_benchmark() {
     }
 }
 
+/// The size of the file holding a dictionary's articles: a StarDict
+/// `x.ifo`'s `x.dict.dz` or `x.dict`, any other dictionary's own file.
+fn data_size(path: &Path) -> u64 {
+    let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifo")) {
+        ["dict.dz", "dict"].into_iter().map(|ext| size(&path.with_extension(ext))).find(|&n| n > 0).unwrap_or(0)
+    } else {
+        size(path)
+    }
+}
+
 fn benchmark(kind: &str, largest: &Path) {
-    let size_mb = std::fs::metadata(largest).unwrap().len() as f64 / 1e6;
+    let size_mb = data_size(largest) as f64 / 1e6;
 
     let db = tempfile::tempdir().unwrap();
     let mut library = Library::open(&db.path().join("library.sqlite3")).unwrap();

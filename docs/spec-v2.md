@@ -4,7 +4,7 @@ v2 builds on the app [v1](spec-v1.md) delivered. That spec is closed: it stays t
 
 ## Scope
 
-**In v2:** hover lookup (below), with its OCR fallback; Kindle (MOBI) dictionaries (below). v2 is open: new features join this list once their design is agreed.
+**In v2:** hover lookup (below), with its OCR fallback; Kindle (MOBI) dictionaries (below); StarDict dictionaries (below). v2 is open: new features join this list once their design is agreed.
 
 **Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); pinning the hover popup.
 
@@ -178,6 +178,87 @@ A Kindle dictionary is enabled, disabled, reordered, renamed, reindexed, re-loca
 
 Removing or bypassing DRM; KF8-only dictionaries and `.azw3`; front matter, the cover and a "dictionary info" view of them; running a dictionary's scripts or forms; MOBI e-books as reading material; homograph numbers, part-of-speech classes, semantic labels, full-text and navigation indexes; jumping to one homograph from a `filepos` link; Kindle sounds and other non-image resources.
 
+## StarDict dictionaries
+
+StarDict dictionaries as a fifth format (#115): the classic Russian explanatory dictionaries (Ozhegov–Shvedova, Ushakov, Vasmer) and many converted bilingual ones are distributed only this way. Builds on v1's "Formats" (and its "Library", "Icons", "Articles", "Resources"); everything there holds for this format unless changed here. Our own reader, the `stardict` crate under `crates/`, knows nothing of Tauri, the library or logging, and reads dictzip through the `dictzip` crate, which the DSL reader shares; the format's adapter in `src-tauri/src/format/` is the only code that uses it, and the app logs the errors it returns. The file format follows stardict-3's `StarDictFileFormat`.
+
+### Files
+
+- **Suffix:** `.ifo`, added like any dictionary ("Add file" or a folder scan). The `.ifo` names the dictionary; its other files sit beside it under the same name.
+- **Required:** `x.ifo`, `x.idx` or `x.idx.gz`, and `x.dict` or `x.dict.dz`. **Optional:** `x.syn`. A missing required file gives an `error` row naming it. `.idx.oft`, `.syn.oft`, collation (`.clt`) and other cache files are ignored.
+- **`.ifo`:** an optional UTF-8 BOM, the magic line `StarDict's dict ifo file`, then `key=value` lines ended by LF, CRLF or CR (the last may be unended). Keys and values are trimmed of spaces and tabs and split at the first `=`; lines without one are skipped; the first of a repeated key counts.
+- **Versions:** `2.4.2` and `3.0.0` are read; `3.0.0` with `idxoffsetbits=64` has 64-bit offsets in the `.idx`. Any other version is refused with a readable error, shown as it is.
+- **Folder scans** skip a `.ifo` that reads fine but whose first line isn't the magic line (tree dictionaries, resource databases, unrelated files). An empty or unreadable `.ifo` is added, to show its error ("The .ifo file is empty"). "Add file" always adds. The `.idx`, `.idx.gz`, `.dict`, `.dict.dz` and `.syn` files are companions, never added on their own.
+- **Compression:** a `.idx.gz` (plain gzip) is decompressed whole while indexing. A `.dict.dz` is read through the `dictzip` crate's random access (its `RA` chunk table, the last chunk cached), or by streaming from the start for plain gzip.
+- **Encoding:** text is UTF-8, decoded lossily (invalid bytes become U+FFFD). Other encodings aren't detected.
+
+### Headwords
+
+- **Entries:** each `.idx` record (a NUL-terminated word, then its article's offset and size in the `.dict`, big-endian) is a headword, in file order. Several records with the same offset and size (real dictionaries have more words than articles) are several headwords with the same locator; the library shows a locator once per word.
+- **Synonyms:** each `.syn` record (a word and the number of an `.idx` record, counted from 0 in file order) is a headword carrying that record's locator. It is found and shown like that record's word, with no `redirect` reported. A `.syn` record naming a number outside the `.idx` is dropped.
+
+### Locator and reading
+
+- The `EntryLocator` packs the article's offset in the `.dict` (40 bits, up to 1 TiB) and its size (24 bits, under 16 MiB), so opening a dictionary reads only its `.ifo`, never its `.idx`, and reading an article reads only its bytes.
+- **Content types:** an article is one or more typed fields. With `sametypesequence` (e.g. `m`, `tm`) every article holds those fields in that order without their type characters, each but the last ended as its type's letter case says (a lower-case type by a NUL, an upper-case one preceded by its big-endian 32-bit length), the last taking the rest. Without it, each field starts with its type character and is ended the same way, the last too (a lower-case one missing its NUL takes the rest), and a NUL where a type character should be ends the article. Both are supported.
+
+### Rendering
+
+In Rust, inside the `stardict` crate, so the frontend has no StarDict code. The adapter puts the crate's `STYLESHEET` before every entry, as the DSL adapter does. By content type:
+
+- **`m`, `l`, `t`, `y`** (plain text, locale text, phonetics, YinBiao/Kana): escaped text, its line breaks (LF, CRLF or CR) kept as `<br>`.
+- **`h`** (HTML): passed through as MDict HTML is, with no markup rewriting. Scripts are governed by the dictionary's "Allow scripts" setting through the existing frames; resource references resolve through `dict://` and the frontend's resource rewriting.
+- **`g`** (Pango markup): mapped to HTML; attribute values are validated before they become CSS, never copied unchecked.
+- **`x`** (XDXF): see below.
+- **`r`** (resource list, one `img:`, `snd:`, `vdo:` or `att:` path per line): images, sound play links (`sound://`) and video players, through `dict://`; an attachment, or a line without one of those prefixes, shows its path as text (a link couldn't open it usefully: the article frames' sandbox allows no downloads, and opening the file in the frame would replace the article).
+- **`W`, `P`** (inline WAV or picture data): a sound link and an image. Inline data has no file name, so the crate gives each such field a made-up resource path, `stardict-inline/<offset>-<size>/<field number>.<extension>` (the article's place in the `.dict`, the field's number in it, `wav`, or the picture's type from its first bytes), which the adapter's resources answer by rereading that article. Such a path is answered only if its offset and size are an `.idx` record's article (the records' places are read once, the first time inline data is asked for), so a frame can't make the reader read, or reserve memory for, anything else; any other is not found.
+- **`k`** (KingSoft), **`w`** (MediaWiki), **`n`** (WordNet) and unknown types: a short "unsupported content type" note naming the type, what it holds if known ("Unsupported content type: KingSoft PowerWord (k)", "Unsupported content type: WordNet (n)", "Unsupported content type (q)"), and a byte that isn't a visible ASCII character by its value ("(0x01)").
+
+**XDXF.** An `x` field is an XDXF article body, usually in the old "visual" format and not always well-formed.
+
+- `<k>` is a bold headword line at the top (kept, as GoldenDict does, so the dictionary's own spelling shows with its stress marks or homograph numbers).
+- `<opt>`, `<tr>` (transcription, in brackets) and `<dtrn>`; `<abr>`, styled as an abbreviation (the newer `<abbr>` styled the same); `<ex>` and `<co>`.
+- `<c c="…">`: without a colour, green. The `c` attribute becomes `style="color:…"` only if it is a CSS colour name (letters only) or `#rgb`, `#rrggbb` or `#rrggbbaa` (the rule Pango's colours follow too); anything else falls back to green, so a dictionary can't inject styles.
+- `<kref>` is an `entry://` link that opens the word; `<rref>` a `dict://` resource (shown as a resource list's are); `<iref>` a plain link, only to an `http://`, `https://`, `ftp://` or `mailto:` address, otherwise its text without a link.
+- `b`, `i`, `u`, `sub`, `sup`, `blockquote` and `br`.
+- Tags of the newer XDXF (`<def>`, `<gr>`, `<deftext>`, `<sr>`, …) become spans with a class, lightly styled.
+- An unknown tag is unwrapped, its text kept. Tags left open are closed. Misnesting is tolerated.
+
+### Resources
+
+An article's inline data by its made-up path; the `res` folder beside the `.ifo`, then loose files beside it (the existing order), then the existing Lingvo sound-archive fallback for a sound neither has. The StarDict resource database (`res.rifo`, `.ridx`, `.rdic`) isn't read.
+
+### Metadata
+
+- **Title:** `bookname`, else the file name (the existing fallback).
+- **Details:** the format, "StarDict" or "StarDict (dictzip)"; `author`, `email`, `website`, `date`, `wordcount` and `synwordcount` when present; `description`, which renders in the scripts-off frame.
+- **Companion files:** the `.idx`/`.idx.gz`, `.dict`/`.dict.dz` and `.syn` in use.
+- **Icon:** the existing "icon beside" rule: `x.bmp`, `x.ico`, `x.png` or `x.jpg` beside `x.ifo`.
+
+### Limits and damaged input
+
+- **Damaged `.ifo`:** empty, without the magic line (when added by "Add file") or of an unknown version: `error` with a readable reason.
+- **Truncated `.idx` or `.syn`:** the records read before the cut are kept, and the app logs a warning.
+- **An article past the end of the `.dict`:** that entry alone is an error; the rest of the dictionary works.
+- **An article of 16 MiB or more** (or starting past 1 TiB), which the locator can't hold, is skipped while indexing, and the app logs it.
+- **`wordcount`** is only the progress estimate; the records actually read count.
+
+### Library
+
+A StarDict dictionary is enabled, disabled, reordered, renamed, reindexed, re-located (by its `.ifo`, keeping its settings) and removed like any other, takes part in hover lookup and the lookup window like any other, and the startup check handles it like any other. No change to search, the library schema, commands, the DTOs or the UI: the format layer is the only seam StarDict touches. The startup check looks only at the `.ifo`'s size and modification time, as it does at every format's main file: a rebuilt `.idx` or `.dict` under an unchanged `.ifo` isn't noticed until the dictionary is reindexed (the `.ifo`'s `wordcount` and `idxfilesize` usually change with them).
+
+### Testing
+
+- **Library** (the main seam), over generated fixtures: adding and indexing, and through a folder scan companions not added, a wrong-magic `.ifo` skipped and an empty one added with its error; search, `.syn` words included; the article HTML for each content type; the title, details and icon; each damaged-input case. **Protocol:** resources from `res`, then beside the `.ifo`, and the sound-archive fallback.
+- **Reader crate:** `.ifo` parsing and versions; `.idx`, `.idx.gz` and 64-bit offsets; `.syn`; reading an entry; XDXF and Pango rendering, including colour validation and unclosed or unknown tags.
+- **Fixtures**, written byte by byte by the fixtures tool and verified by its `--check`: 2.4.2 plain; 3.0.0 with 64-bit offsets; `.idx.gz` with `.dict.dz`; a `.syn`; every rendered content type and an unsupported one; a `res` folder and an icon; the damaged cases (an empty `.ifo`, a wrong magic, an unknown version, a missing `.idx` or `.dict`, a truncated `.idx`, an article out of range, invalid UTF-8).
+- **Reference set** (manual): three real XDXF dictionaries in dictzip with `RA` tables, and a damaged conversion with a 0-byte `.ifo` and `.idx`, checked for a readable error. The indexing benchmark picks the largest StarDict dictionary.
+- No new format-layer or command tests: folder-scan detection is reached through `Library`, and there are no new commands.
+
+### Out of scope
+
+Zipped dictionaries (`.zip`; the user unzips first); the StarDict resource database; rendering KingSoft and MediaWiki entries beyond the note; rewriting HTML entries' markup; rebuilding a missing or empty `.idx` from the `.syn` and `.dict`; collation files and `.oft` caches; detecting non-UTF-8 dictionaries; tree dictionaries.
+
 ## Build order
 
 1. **Spike** (throwaway, done): UI Automation `RangeFromPoint` on Edge, WebView2 and Notepad, with first-call latency measured; the popup's focus behaviour. See "Spike findings".
@@ -198,3 +279,10 @@ Removing or bypassing DRM; KF8-only dictionaries and `.azw3`; front matter, the 
 2. **Reader crate** with its generated fixtures: record 0 and EXTH, the DRM/KF8/not-a-dictionary refusals, PalmDOC and HUFF/CDIC with trailing entries, the orth and inflection indexes, entry text by locator parts, images, the limits.
 3. **Adapter:** headwords, redirects, inflected forms, locators, the folder-scan peek, the DRM, KF8 and e-book errors, metadata; the reference set and indexing benchmark.
 4. **Rendering:** the markup clean-up, images, `filepos` links.
+
+### StarDict dictionaries build order
+
+1. **dictzip crate** (done, #116): the dictzip reader moved out of the DSL crate, unchanged.
+2. **Tracer** (#117, done): the `stardict` crate and the adapter for a 2.4.2 dictionary with an uncompressed `.idx` and `.dict` and plain-text `m` articles: the title, the locator, a fixture, this section.
+3. **Compressed and large dictionaries** (#118, done): `.idx.gz`, `.dict.dz`, 3.0.0 with 64-bit offsets, the version refusal, the details' format line; the reference set and benchmark.
+4. In any order (all done): **XDXF** (#119); **folder scans, details, icon and damaged files** (#120); **synonyms** (#121); **HTML, Pango and the other text types** (#122); **pictures and sounds** (#123).

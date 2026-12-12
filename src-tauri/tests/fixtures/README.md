@@ -4,7 +4,7 @@ Tiny MDict and DSL dictionaries, and a Lingvo sound archive, for the automated R
 
 ## Regenerating
 
-The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` and the Kindle dictionaries in `crates/mobi/tests/fixtures`:
+The files are generated, never hand-edited. The generator is `tools/make-fixtures` (a standalone Cargo crate using `mdictlib` 0.2.8's `MdxBuilder` and `MddBuilder`, the `speex` crate's encoder for Speex sounds, `vorbis_rs` (libvorbis with aoTuV) for the sound archive's Vorbis stream, and plain Rust for the DSL text). It also writes the Speex streams in `crates/speex/tests/fixtures`, the sound archive in `crates/lsa/tests/fixtures` the Kindle dictionaries in `crates/mobi/tests/fixtures` and the StarDict dictionaries in `crates/stardict/tests/fixtures`:
 
 ```sh
 cd tools/make-fixtures
@@ -265,6 +265,45 @@ Written by `tools/make-fixtures/src/kindle_huff.rs`, whose HUFF/CDIC coder is a 
 The `mobi` crate's fixtures also have `limits.mobi` (HUFF/CDIC): 257 records of two 32,767-byte phrases each (65,534 bytes, under the 64 KiB record limit; `huge`'s article covers 16 MiB + 1 byte of them), one of three (`over`, past the record limit) and one using a phrase stored compressed as its own code (`loop`, nested past the depth limit); `fine` reads.
 
 `make-fixtures` reads all of them back through the `mobi` crate and checks every key, start and length, and every readable article.
+
+### `stardict/` — StarDict dictionaries
+
+Written byte by byte by `tools/make-fixtures/src/stardict.rs`: a `.ifo` of `key=value` lines (`version=2.4.2`, `wordcount`, `idxfilesize`, `bookname`, `sametypesequence`), a `.idx` of NUL-terminated words each with its article's offset and size (32-bit, big-endian), and an uncompressed `.dict` of the articles one after another. Each dictionary has its own folder, as its files share its base name.
+
+- `stardict/plain/plain.ifo` ("Plain StarDict Test Dictionary", `sametypesequence=m`): plain-text articles. Words in `.idx` order: `apple` (offset 0, 43 bytes: `a round fruit`, CRLF, `of the rose family & <Malus>`), `banana` (43, 19: `a long yellow fruit`), `pome` (the same article as `apple`) and `кот` (62, 16: `кот: a tomcat`).
+- `stardict/untitled/untitled.ifo`: the same without a `bookname` line.
+- `stardict/types/types.ifo` ("StarDict Content Types Test Dictionary", no `sametypesequence`, so each field starts with its type character): `html` (`h`: `<p>An <b>HTML</b> article <script>…</script></p>`), `pango` (`g`: `<b>bold</b> &amp; <span foreground="red">red</span>`, LF, `next`), `apple` (two fields: `t` `'æpl` and `m` `apple, a fruit`), `neko` (`y` `ねこ` and `l` `old & text`) and `unsupported` (`k`, `w`, an upper-case `X` of 3 bytes with its length, and an unknown `q`).
+- `stardict/xdxf/xdxf.ifo` ("XDXF StarDict Test Dictionary", `sametypesequence=x`): XDXF articles. `cat` has its `<k>` line, then a `<blockquote>` holding `<tr>`, `<abr>`, `<dtrn>`, `<c c="red">`, a `<kref>dog</kref>`, `<ex>` and `<co>`, then a `<c>` whose colour tries to inject a style, an unknown `<foo>` and `&quot;` references. `dog` has its `<k>` line, a `<dtrn>` and a `<b>` left open.
+
+Synonyms (`tools/make-fixtures/src/stardict_syn.rs`):
+
+- `stardict/synonyms/synonyms.ifo`: `plain` with a `synwordcount=6` line and a `.syn` file of NUL-terminated words, each followed by the number of the `.idx` record it stands for (32-bit, big-endian, counted from 0): `apples` (0, `apple`), `bananas` (1, `banana`), `котик` (3, `кот`), `pomes` (2, `pome`), then `ghost` naming record 4, which doesn't exist, and `cut` with only two of its four number bytes, where the file ends. The `stardict` crate's fixtures hold the same files as `synonyms.ifo`, `.idx`, `.dict` and `.syn`. `make-fixtures` reads every whole synonym back through the `stardict` crate with its target's offset and size, and checks the other two are dropped.
+
+Details and damaged files, written by `tools/make-fixtures/src/stardict_damage.rs` from `plain`'s files:
+
+- `stardict/details/details.ifo`: `plain` with `author=Jane Doe`, `email=jane@example.com`, `website=https://example.com/dictionary`, `date=2024.05.17`, `synwordcount=2` (no `.syn`) and `description=A <b>test</b> dictionary.<br>Second line.` added to its `.ifo`.
+- `stardict/damaged/`, one folder of dictionaries under their own base names, for a folder scan and each damaged case:
+  - `empty.ifo`: 0 bytes.
+  - `wrong-magic.ifo`: a tree dictionary's `.ifo` (`StarDict's treedict ifo file`), no other files.
+  - `no-idx.ifo` with `no-idx.dict` only, and `no-dict.ifo` with `no-dict.idx` only.
+  - `truncated.*`: `plain` with the `.idx`'s last record (`кот`) missing its 4-byte size.
+  - `out-of-range.*`: `plain` with a record `ghost` (offset 74, 10 bytes) running past the 78-byte `.dict`.
+  - `oversized.*`: `plain` with a record `huge` (offset 0, 16 MiB), one byte more than a locator holds.
+  - `invalid-utf8.*`: one record `caf\xE9` (Latin-1 `é`) for the article `caf\xE9 au lait`.
+
+`stardict/media/` holds two dictionaries sharing the folder's `res/` and the loose files beside them:
+
+- `media.ifo` ("Media StarDict Test Dictionary", `sametypesequence=r`): one word, `apple`, whose resource list is `img:pic/apple.png`, `snd:apple.wav` (CRLF-ended), `vdo:film 1.avi`, `att:notes&more.txt`, an empty line and `readme#1.txt` (no prefix). The video, the attachment and the unprefixed file don't exist.
+- `inline.ifo` ("Inline Media StarDict Test Dictionary", `sametypesequence=WP`): one word, `chime`, whose 930-byte article (offset 0) is the WAV's length (844, big-endian), the WAV (the computed square wave) and an 82-byte 2×2 red-and-white PNG.
+- `res/pic/apple.png` (2×2 red), `res/apple.wav` (the square wave) and `res/both.png` (2×2 green); beside the `.ifo` files, `both.png` (2×2 blue, which `res/both.png` hides) and `beside.png` (3×3 blue). No `mid.wav` anywhere, so it comes from the `lsa/` archive's `Mid.wav`.
+
+Written by `tools/make-fixtures/src/stardict_compressed.rs`, each with `plain`'s words and articles under its own `bookname`:
+
+- `stardict/compressed/` ("Compressed StarDict Test Dictionary"): `compressed.idx.gz` is the `.idx` as plain gzip, and `compressed.dict.dz` the `.dict` as dictzip with 16-byte chunks, so both `apple`'s and `кот`'s articles cross chunk boundaries.
+- `stardict/offsets64/` ("64-bit StarDict Test Dictionary"): `version=3.0.0` with `idxoffsetbits=64`, its `.idx` offsets 64-bit (`idxfilesize` 73).
+- `stardict/unknown-version/` ("Unknown Version StarDict Test Dictionary"): `version=2.5.0`, which is refused.
+
+The `stardict` crate's fixtures (`crates/stardict/tests/fixtures/`) are `plain.ifo`, `plain.idx` and `plain.dict`, `types.ifo`, `types.idx` and `types.dict`, `xdxf.ifo`, `xdxf.idx` and `xdxf.dict`, and `compressed.*`, `offsets64.*` and `unknown-version.*`, the same files. `make-fixtures` reads them all back through the `stardict` crate: the title, every word, and every article; for `stardict/media/`, the media each article names, `res/both.png` winning, and the inline data served by the paths its article gives it.
 
 ### Not covered
 

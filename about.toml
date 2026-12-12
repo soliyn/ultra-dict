@@ -32,6 +32,6 @@ targets = [
 # Only what ends up in the app.
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
-# Our own crates (ultra-dict, speex, dsl): `LICENSE` and THIRD-PARTY-NOTICES.md
+# Our own crates (ultra-dict, speex, dictzip, dsl): `LICENSE` and THIRD-PARTY-NOTICES.md
 # cover them and the code vendored in them.
 private = { ignore = true }

@@ -11,7 +11,9 @@ mod dsl;
 mod lsa;
 mod mdict;
 mod mobi;
+mod stardict;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -128,7 +130,7 @@ pub trait Dictionary: Send + Sync {
 }
 
 /// Every compiled-in format.
-static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa, &mobi::Mobi];
+static FORMATS: &[&dyn Format] = &[&mdict::Mdict, &dsl::Dsl, &lsa::Lsa, &mobi::Mobi, &stardict::StarDict];
 
 /// Opens `path` with the format its file-name suffix selects.
 pub fn open(path: &Path) -> Result<Box<dyn Dictionary>, FormatError> {
@@ -330,7 +332,10 @@ pub enum FormatError {
     Corrupt(String),
     /// The file can't be read, for a reason the format words for the user
     /// as a whole sentence, shown as it is (a DRM-protected Kindle book).
-    Refused(&'static str),
+    Refused(Cow<'static, str>),
+    /// A file the dictionary needs beside its main file, named here, is
+    /// missing.
+    Missing(String),
     /// A locator does not name an entry in this file.
     NoSuchEntry(EntryLocator),
 }
@@ -343,6 +348,7 @@ impl fmt::Display for FormatError {
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Corrupt(what) => write!(f, "damaged dictionary file: {what}"),
             Self::Refused(why) => f.write_str(why),
+            Self::Missing(name) => write!(f, "The file {name} is missing"),
             Self::NoSuchEntry(locator) => write!(f, "no entry at position {}", locator.0),
         }
     }

@@ -1,0 +1,23 @@
+.stardict-unsupported { color: GrayText; font-style: italic; }
+.stardict-sound { text-decoration: none; }
+.stardict-picture, .stardict-video { max-width: 100%; vertical-align: middle; }
+.stardict-file { font-style: italic; }
+
+/* XDXF (`x`) articles. */
+.stardict-xdxf .xdxf-k { font-weight: bold; }
+.stardict-xdxf .xdxf-blockquote { margin: 0 0 0 1.5em; }
+.stardict-xdxf .xdxf-abr { color: #007f00; font-style: italic; }
+.stardict-xdxf .xdxf-c { color: #007f00; }
+.stardict-xdxf .xdxf-ex { color: #6f6f6f; }
+.stardict-xdxf .xdxf-co { color: #6f6f6f; }
+.stardict-xdxf .xdxf-opt { color: #6f6f6f; }
+.stardict-xdxf .xdxf-tr { font-weight: bold; }
+.stardict-xdxf .xdxf-gr { color: #7f007f; font-style: italic; }
+.stardict-xdxf .xdxf-etm { color: #6f6f6f; }
+.stardict-xdxf .xdxf-def { display: block; }
+.stardict-xdxf .xdxf-ex_tran { font-style: italic; }
+@media (prefers-color-scheme: dark) {
+  .stardict-xdxf .xdxf-abr, .stardict-xdxf .xdxf-c { color: #5fbf5f; }
+  .stardict-xdxf .xdxf-ex, .stardict-xdxf .xdxf-co, .stardict-xdxf .xdxf-opt, .stardict-xdxf .xdxf-etm { color: #a0a0a0; }
+  .stardict-xdxf .xdxf-gr { color: #c080c0; }
+}
