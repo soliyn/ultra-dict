@@ -2,8 +2,9 @@
 //! opposed to where the app placed it, and what of that gets saved.
 //!
 //! [`PlacementMemory`] is the pure rule, shared by the lookup window (its
-//! position and size, physical) and the hover popup (its size, logical at
-//! the scale it was placed at). Each window feeds it its moves and resizes
+//! position and size, physical), the hover popup (its size, logical at
+//! the scale it was placed at) and the main window (its normal position and
+//! size, physical, and whether it is maximized). Each window feeds it its moves and resizes
 //! and the app's own placements; it answers when to save: once the window
 //! has been still for [`SAVE_DELAY`], or at once on focus loss and on
 //! hiding or closing. [`Remembered`] is the windows' glue: the memory
@@ -32,6 +33,10 @@ pub(crate) enum Keep {
     /// Its size alone, in logical pixels at the scale it was placed at (the
     /// hover popup, whose position follows the word).
     LogicalSize,
+    /// Its position and size in its normal state, physical, and whether it
+    /// is maximized (the main window). Maximizing and restoring change the
+    /// flag alone, so the normal rectangle is the one it restores to.
+    MainWindow,
 }
 
 /// The window's state when it reports a change.
@@ -75,6 +80,8 @@ pub(crate) enum Save {
 pub(crate) struct Saved {
     pub size: Option<Size>,
     pub position: Option<Position>,
+    /// Whether it is maximized ([`Keep::MainWindow`] only).
+    pub maximized: Option<bool>,
 }
 
 /// Tells the user's moves and resizes of a window from the app's own
@@ -87,12 +94,14 @@ pub(crate) struct PlacementMemory {
     placed: Option<Rect>,
     /// The scale of the monitor the app last put it on.
     scale: f64,
+    /// Whether the window was last known maximized ([`Keep::MainWindow`]).
+    maximized: bool,
     pending: Saved,
 }
 
 impl PlacementMemory {
     pub fn new(keep: Keep) -> Self {
-        Self { keep, placed: None, scale: 1.0, pending: Saved::default() }
+        Self { keep, placed: None, scale: 1.0, maximized: false, pending: Saved::default() }
     }
 
     /// Notes that the app put the window at `rect`, on a monitor of `scale`.
@@ -101,15 +110,50 @@ impl PlacementMemory {
         self.scale = scale;
     }
 
+    /// Notes that the app maximized the window, or left it in its normal state.
+    pub fn placed_maximized(&mut self, maximized: bool) {
+        self.maximized = maximized;
+    }
+
     /// Notes a change the window reports, and says when to save.
     pub fn change(&mut self, change: Change, state: WindowState) -> Save {
+        let flag = self.maximizing(change, state);
+        let rect = self.rect_change(change, state);
+        if flag == Save::Later { flag } else { rect }
+    }
+
+    /// Notes the main window being maximized or restored by the user.
+    fn maximizing(&mut self, change: Change, state: WindowState) -> Save {
+        // Windows reports a window being minimised moved far off and sized
+        // to nothing, sometimes before it reports itself minimised (and then
+        // not maximized either): those events say nothing about maximizing.
+        let minimizing = match change {
+            Change::Moved(position) => position.x <= MINIMIZED_AT,
+            Change::Resized(size) => size.width == 0 || size.height == 0,
+            Change::FocusLost | Change::Closing => true,
+        };
+        if self.keep != Keep::MainWindow
+            || minimizing
+            || !state.visible
+            || state.minimized
+            || state.maximized == self.maximized
+        {
+            return Save::Nothing;
+        }
+        self.maximized = state.maximized;
+        self.pending.maximized = Some(state.maximized);
+        Save::Later
+    }
+
+    /// Notes the user's moves and resizes.
+    fn rect_change(&mut self, change: Change, state: WindowState) -> Save {
         // Only a visible window in its normal state is moved or resized by
         // the user: the app places it while hidden.
         let by_user = state.visible && !state.minimized && !state.maximized;
         match change {
             Change::Moved(position) => {
                 let user = by_user
-                    && self.keep == Keep::PositionAndSize
+                    && self.keep != Keep::LogicalSize
                     && position.x > MINIMIZED_AT
                     && self.placed.is_none_or(|placed| placed.position != position);
                 if !user {
@@ -127,7 +171,7 @@ impl PlacementMemory {
                     return Save::Nothing;
                 }
                 self.pending.size = Some(match self.keep {
-                    Keep::PositionAndSize => Size { width: size.width, height: size.height },
+                    Keep::PositionAndSize | Keep::MainWindow => Size { width: size.width, height: size.height },
                     Keep::LogicalSize => {
                         let logical = size.to_logical::<f64>(self.scale);
                         Size { width: logical.width.round() as u32, height: logical.height.round() as u32 }
@@ -166,6 +210,11 @@ impl<R: Runtime> Remembered<R> {
     /// See [`PlacementMemory::placed`].
     pub fn placed(&self, rect: Rect, scale: f64) {
         lock(&self.memory).placed(rect, scale);
+    }
+
+    /// See [`PlacementMemory::placed_maximized`].
+    pub fn placed_maximized(&self, maximized: bool) {
+        lock(&self.memory).placed_maximized(maximized);
     }
 
     /// Notes `change`, the window being in `state`, and has it saved when
@@ -231,7 +280,7 @@ mod tests {
     }
 
     fn size(width: u32, height: u32) -> Option<Saved> {
-        Some(Saved { size: Some(Size { width, height }), position: None })
+        Some(Saved { size: Some(Size { width, height }), ..Saved::default() })
     }
 
     /// The popup, placed by the app at 420x300 logical pixels at `scale`.
@@ -310,7 +359,7 @@ mod tests {
         assert_eq!(memory.change(Change::Moved(PhysicalPosition::new(-25, 35)), WindowState::NORMAL), Save::Later);
         assert_eq!(
             memory.take(),
-            Some(Saved { size: None, position: Some(Position { x: -25, y: 35 }) }),
+            Some(Saved { position: Some(Position { x: -25, y: 35 }), ..Saved::default() }),
             "the last position"
         );
     }
@@ -350,5 +399,94 @@ mod tests {
         assert_eq!(memory.change(moved(-8, -8), maximized), Save::Nothing);
         assert_eq!(memory.change(resized(1920, 1000), maximized), Save::Nothing);
         assert_eq!(memory.take(), None);
+    }
+
+    const MAXIMIZED: WindowState = WindowState { visible: true, minimized: false, maximized: true };
+    const MINIMIZED: WindowState = WindowState { visible: true, minimized: true, maximized: false };
+
+    fn moved(x: i32, y: i32) -> Change {
+        Change::Moved(PhysicalPosition::new(x, y))
+    }
+
+    /// The main window, placed by the app at (460, 190), 1000x700, not maximized.
+    fn main_window() -> PlacementMemory {
+        let mut memory = PlacementMemory::new(Keep::MainWindow);
+        memory.placed(rect(460, 190, 1000, 700), 1.0);
+        memory
+    }
+
+    #[test]
+    fn the_main_windows_moves_and_resizes_are_remembered_physical() {
+        let mut memory = main_window();
+        assert_eq!(memory.change(moved(100, 80), WindowState::NORMAL), Save::Later);
+        assert_eq!(memory.change(resized(1200, 800), WindowState::NORMAL), Save::Later);
+        assert_eq!(
+            memory.take(),
+            Some(Saved {
+                size: Some(Size { width: 1200, height: 800 }),
+                position: Some(Position { x: 100, y: 80 }),
+                maximized: None,
+            })
+        );
+    }
+
+    #[test]
+    fn maximizing_saves_the_flag_and_leaves_the_normal_rectangle_alone() {
+        let mut memory = main_window();
+        memory.change(resized(1200, 800), WindowState::NORMAL);
+        assert_eq!(memory.take(), size(1200, 800));
+        // Maximized: Windows moves it to (-8, -8) and sizes it to the work area.
+        assert_eq!(memory.change(moved(-8, -8), MAXIMIZED), Save::Later);
+        assert_eq!(memory.change(resized(1936, 1016), MAXIMIZED), Save::Nothing, "already noted");
+        assert_eq!(memory.take(), Some(Saved { maximized: Some(true), ..Saved::default() }));
+        // Restored to the last normal rectangle.
+        assert_eq!(memory.change(moved(460, 190), WindowState::NORMAL), Save::Later);
+        memory.change(resized(1200, 800), WindowState::NORMAL);
+        let restored = memory.take().expect("the flag cleared");
+        assert_eq!(restored.maximized, Some(false));
+        assert_eq!(restored.size, Some(Size { width: 1200, height: 800 }), "the normal size, unchanged");
+        assert_eq!(restored.position, None, "where the app put it");
+    }
+
+    #[test]
+    fn minimizing_is_never_remembered_even_from_maximized() {
+        let mut memory = main_window();
+        memory.change(moved(-8, -8), MAXIMIZED);
+        memory.take();
+        // Some events come before the window reports itself minimised, and
+        // then it may not report itself maximized either.
+        assert_eq!(memory.change(moved(-32000, -32000), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(resized(0, 0), WindowState::NORMAL), Save::Nothing);
+        assert_eq!(memory.change(moved(-32000, -32000), MINIMIZED), Save::Nothing);
+        assert_eq!(memory.change(resized(0, 0), MINIMIZED), Save::Nothing);
+        assert_eq!(memory.change(Change::Closing, WindowState::HIDDEN), Save::Nothing, "closing from minimized");
+        assert_eq!(memory.take(), None);
+        // Restored from the taskbar, maximized as before.
+        assert_eq!(memory.change(moved(-8, -8), MAXIMIZED), Save::Nothing);
+        assert_eq!(memory.change(resized(1936, 1016), MAXIMIZED), Save::Nothing);
+        assert_eq!(memory.take(), None);
+    }
+
+    #[test]
+    fn the_apps_own_maximizing_is_not_remembered() {
+        let mut memory = main_window();
+        memory.placed_maximized(true);
+        assert_eq!(memory.change(resized(1936, 1016), WindowState::HIDDEN), Save::Nothing);
+        assert_eq!(memory.change(moved(-8, -8), MAXIMIZED), Save::Nothing);
+        assert_eq!(memory.change(resized(1936, 1016), MAXIMIZED), Save::Nothing);
+        assert_eq!(memory.take(), None);
+        // The user restores it.
+        assert_eq!(memory.change(resized(1000, 700), WindowState::NORMAL), Save::Later);
+        assert_eq!(memory.take(), Some(Saved { maximized: Some(false), ..Saved::default() }));
+    }
+
+    #[test]
+    fn hiding_the_main_window_saves_its_maximizing_at_once() {
+        let mut memory = main_window();
+        memory.change(moved(-8, -8), MAXIMIZED);
+        assert_eq!(memory.change(Change::Closing, WindowState::HIDDEN), Save::Now);
+        assert_eq!(memory.take(), Some(Saved { maximized: Some(true), ..Saved::default() }));
+        // Hidden in the tray, it reports nothing new.
+        assert_eq!(memory.change(resized(1936, 1016), WindowState { visible: false, ..MAXIMIZED }), Save::Nothing);
     }
 }
