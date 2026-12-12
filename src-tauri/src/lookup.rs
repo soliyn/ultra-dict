@@ -40,7 +40,7 @@ use crate::handshake::{Dismiss, Handshake, Sent};
 use crate::placement_memory::{Change, Keep, Remembered, WindowState};
 pub use crate::window::{Rect, Screen};
 use crate::window::{self, MAIN_LABEL, clamped, screen_near};
-use crate::settings::LookupWindowPlacement;
+use crate::settings::WindowPlacement;
 use crate::{SharedLibrary, SharedSettings, lock_library, lock_settings};
 
 /// Label of the lookup window, matched by its capability.
@@ -235,7 +235,7 @@ const MIN_VISIBLE: u32 = 50;
 /// or 500x600 logical pixels. A size larger than the monitor is clamped to
 /// it. With no monitors at all, the saved values or defaults are used.
 pub fn placement(
-    saved: LookupWindowPlacement,
+    saved: WindowPlacement,
     screens: &[Screen],
     pointer: PhysicalPosition<f64>,
 ) -> Rect {
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn the_first_time_it_is_centred_on_the_monitor_under_the_pointer() {
-        let unset = LookupWindowPlacement::default();
+        let unset = WindowPlacement::default();
         let right = placement(unset, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(right, rect(710, 240, 500, 600));
         // 500x600 logical at 150 %.
@@ -471,21 +471,21 @@ mod tests {
 
     #[test]
     fn a_pointer_off_every_monitor_centres_on_the_nearest() {
-        let unset = LookupWindowPlacement::default();
+        let unset = WindowPlacement::default();
         let below_right = placement(unset, &two_monitors(), PhysicalPosition::new(3000.0, 2000.0));
         assert_eq!(below_right, rect(710, 240, 500, 600));
     }
 
     #[test]
     fn a_remembered_size_is_centred_until_the_window_is_moved() {
-        let sized = LookupWindowPlacement { size: Some(Size { width: 800, height: 400 }), position: None };
+        let sized = WindowPlacement { size: Some(Size { width: 800, height: 400 }), position: None };
         let placed = placement(sized, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(placed, rect(560, 340, 800, 400));
     }
 
     #[test]
     fn a_remembered_rectangle_is_used_as_is() {
-        let saved = LookupWindowPlacement {
+        let saved = WindowPlacement {
             size: Some(Size { width: 640, height: 480 }),
             position: Some(Position { x: -1800, y: 100 }),
         };
@@ -493,14 +493,14 @@ mod tests {
         let placed = placement(saved, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(placed, rect(-1800, 100, 640, 480));
         // Partly off its monitor, as the user may leave it, but still reachable.
-        let overhanging = LookupWindowPlacement { position: Some(Position { x: 1700, y: 600 }), ..saved };
+        let overhanging = WindowPlacement { position: Some(Position { x: 1700, y: 600 }), ..saved };
         let placed = placement(overhanging, &two_monitors(), PhysicalPosition::new(-100.0, 10.0));
         assert_eq!(placed, rect(1700, 600, 640, 480));
     }
 
     #[test]
     fn a_position_off_every_monitor_falls_back_to_centring() {
-        let saved = LookupWindowPlacement {
+        let saved = WindowPlacement {
             size: Some(Size { width: 640, height: 480 }),
             // On a monitor unplugged since.
             position: Some(Position { x: 2500, y: 100 }),
@@ -508,17 +508,17 @@ mod tests {
         let placed = placement(saved, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(placed, rect(640, 300, 640, 480));
         // Only a sliver left on a monitor counts as off it.
-        let sliver = LookupWindowPlacement { position: Some(Position { x: 1910, y: 100 }), ..saved };
+        let sliver = WindowPlacement { position: Some(Position { x: 1910, y: 100 }), ..saved };
         let placed = placement(sliver, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(placed, rect(640, 300, 640, 480));
     }
 
     #[test]
     fn a_size_larger_than_the_monitor_is_clamped_to_it() {
-        let huge = LookupWindowPlacement { size: Some(Size { width: 3000, height: 700 }), position: None };
+        let huge = WindowPlacement { size: Some(Size { width: 3000, height: 700 }), position: None };
         let placed = placement(huge, &two_monitors(), PhysicalPosition::new(100.0, 500.0));
         assert_eq!(placed, rect(0, 190, 1920, 700));
-        let saved = LookupWindowPlacement {
+        let saved = WindowPlacement {
             size: Some(Size { width: 1000, height: 2000 }),
             position: Some(Position { x: 100, y: 100 }),
         };
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn without_monitors_the_saved_placement_or_the_default_is_used() {
-        let unset = LookupWindowPlacement::default();
+        let unset = WindowPlacement::default();
         assert_eq!(placement(unset, &[], PhysicalPosition::new(0.0, 0.0)), rect(0, 0, 500, 600));
     }
 }

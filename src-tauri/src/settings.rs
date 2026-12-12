@@ -20,7 +20,7 @@ use crate::hotkey::{UNUSABLE_KEY, virtual_key};
 pub struct Settings {
     pub interface: InterfaceSettings,
     pub hotkey: HotkeySettings,
-    pub lookup_window: LookupWindowPlacement,
+    pub lookup_window: WindowPlacement,
     pub hover_lookup: HoverLookupSettings,
     pub hover_popup: HoverPopupSettings,
     /// Whether the one-time "still running in the system tray" notice was shown.
@@ -168,11 +168,12 @@ pub struct HoverPopupSettings {
     pub size: Option<Size>,
 }
 
-/// The lookup window's last size and position, in physical pixels. Each is
-/// absent until set; the position only once the user has moved the window.
+/// A window's last size and position, in physical pixels (the lookup
+/// window's). Each is absent until set; the position only once the user has
+/// moved the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct LookupWindowPlacement {
+pub struct WindowPlacement {
     pub size: Option<Size>,
     pub position: Option<Position>,
 }
