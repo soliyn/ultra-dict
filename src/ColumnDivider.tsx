@@ -48,21 +48,29 @@ export function ColumnDivider({
   step = DEFAULT_STEP,
 }: ColumnDividerProps) {
   const sign = growsTo === "right" ? 1 : -1;
-  // The drag under way: where it started, and the width it has reached
-  // (null until the pointer moves, so a click commits nothing).
-  const drag = useRef<{ x: number; width: number; reached: number | null } | null>(null);
-  // The width the arrow keys reached, committed when the key goes up.
-  const keyed = useRef<number | null>(null);
+  // The drag under way: where it started.
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  // The width the drag or the arrow keys reached, committed when the drag or
+  // key press ends (null until the width moves, so a click commits nothing).
+  const reached = useRef<number | null>(null);
 
   const resize = (width: number) => {
     const clamped = clamp(width);
     onResize(clamped);
     return clamped;
   };
+  const commitReached = () => {
+    const width = reached.current;
+    reached.current = null;
+    if (width !== null) onCommit(width);
+  };
   const endDrag = () => {
-    const reached = drag.current?.reached ?? null;
     drag.current = null;
-    if (reached !== null) onCommit(reached);
+    commitReached();
+  };
+  // A key press during a drag leaves the commit to the drag's end.
+  const endKeyPress = () => {
+    if (drag.current === null) commitReached();
   };
 
   return (
@@ -78,11 +86,11 @@ export function ColumnDivider({
         if (e.button !== 0) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, width: value, reached: null };
+        drag.current = { x: e.clientX, width: value };
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (d !== null) d.reached = resize(d.width + sign * (e.clientX - d.x));
+        if (d !== null) reached.current = resize(d.width + sign * (e.clientX - d.x));
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
@@ -97,21 +105,15 @@ export function ColumnDivider({
         e.preventDefault();
         e.stopPropagation();
         const towards = e.key === "ArrowRight" ? 1 : -1;
-        keyed.current = resize((keyed.current ?? value) + sign * towards * step);
+        reached.current = resize((reached.current ?? value) + sign * towards * step);
       }}
       onKeyUp={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.stopPropagation();
-        const reached = keyed.current;
-        keyed.current = null;
-        if (reached !== null) onCommit(reached);
+        endKeyPress();
       }}
-      onBlur={() => {
-        // A key let go elsewhere still ends its press.
-        const reached = keyed.current;
-        keyed.current = null;
-        if (reached !== null) onCommit(reached);
-      }}
+      // A key let go elsewhere still ends its press.
+      onBlur={endKeyPress}
     />
   );
 }
