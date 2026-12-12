@@ -331,13 +331,9 @@ fn save_size<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<PopupState<R>>() else {
         return;
     };
-    let Some(size) = state.size.take().and_then(|saved| saved.size) else {
-        return;
-    };
-    let settings = app.state::<SharedSettings>();
-    if let Err(e) = lock_settings(&settings).update(|settings| settings.hover_popup.size = Some(size)) {
-        tracing::warn!("cannot save the hover popup's size: {e}");
-    }
+    state.size.save_to_settings(app, "the hover popup's size", |settings, pending| {
+        settings.hover_popup.size = pending.size.or(settings.hover_popup.size);
+    });
 }
 
 fn rect_of(rect: WindowRect) -> Rect {

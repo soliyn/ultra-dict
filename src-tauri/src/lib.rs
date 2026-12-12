@@ -7,6 +7,7 @@ pub mod hover;
 pub mod library;
 pub mod logging;
 pub mod lookup;
+pub mod main_window;
 mod placement_memory;
 pub mod window;
 pub mod preferences;
@@ -85,6 +86,7 @@ pub fn run() {
             if window.label() != window::MAIN_LABEL {
                 return;
             }
+            main_window::track(window, event);
             match event {
                 // × hides the main window instead with "Close to system tray" on.
                 WindowEvent::CloseRequested { api, .. } => {
@@ -121,6 +123,11 @@ pub fn run() {
             };
             // The main window is created hidden (tauri.conf.json), so starting
             // to the tray never flashes it on screen. Without a tray it shows.
+            // Its saved placement is applied first, also when it stays in the
+            // tray, so it never shows at the default size.
+            if let Err(e) = main_window::place(app.handle()) {
+                tracing::warn!("cannot place the main window: {e}");
+            }
             if !(interface.starts_in_tray() && has_tray)
                 && let Some(main) = app.get_webview_window(window::MAIN_LABEL)
             {

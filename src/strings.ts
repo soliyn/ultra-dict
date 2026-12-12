@@ -152,6 +152,8 @@ export const strings = {
   filterDictionaries: "Filter dictionaries",
   noMatchingDictionaries: "No matching dictionaries",
   resizeList: "Drag to resize the list (or use ←/→)",
+  resizeResults: "Drag to resize the results (or use ←/→)",
+  resizeArticleSidebar: "Drag to resize the dictionary list (or use ←/→)",
   renameButton: "Rename…",
   renameTitle: "Rename dictionary",
   remove: "Remove",

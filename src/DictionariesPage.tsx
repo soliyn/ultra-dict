@@ -7,18 +7,20 @@
 import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { DictionaryHtmlFrame } from "./ArticleView";
+import { ColumnDivider } from "./ColumnDivider";
 import { Dialog } from "./Dialog";
 import { DictionaryIcon } from "./DictionaryIcon";
+import { fitWidth, loadWidth, saveWidth } from "./layout";
 import { Library, NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
+import { useElementWidth } from "./useElementWidth";
 
-// The list's width as the user left it, for the rest of the session (px).
-let savedListWidth = 260;
+// The list's width as the user left it, kept across restarts (px).
+const LIST_WIDTH_KEY = "layout:dictionary-list-width";
+const DEFAULT_LIST_WIDTH = 260;
 const MIN_LIST_WIDTH = 160;
 // Room the panel keeps beside a widened list (px).
 const MIN_PANEL_WIDTH = 280;
-// One arrow-key step on the divider (px).
-const WIDTH_STEP = 16;
 
 export function DictionariesPage({ library }: { library: Library }) {
   const all = library.dictionaries ?? [];
@@ -31,14 +33,15 @@ export function DictionariesPage({ library }: { library: Library }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = list.find((d) => d.id === selectedId) ?? list[0] ?? null;
 
-  const splitRef = useRef<HTMLDivElement>(null);
-  const [listWidth, setListWidth] = useState(savedListWidth);
-  const resizeList = (width: number) => {
-    const room = (splitRef.current?.clientWidth ?? Infinity) - MIN_PANEL_WIDTH;
-    const clamped = Math.round(Math.max(MIN_LIST_WIDTH, Math.min(width, room)));
-    savedListWidth = clamped;
-    setListWidth(clamped);
-  };
+  // The list's width as the user left it, and as shown: fitted to the room
+  // beside the panel whenever the split resizes, without changing the saved
+  // one, so a wider split brings it back.
+  const [splitRef, splitWidth] = useElementWidth<HTMLDivElement>();
+  const [savedListWidth, setSavedListWidth] = useState(() =>
+    loadWidth(localStorage, LIST_WIDTH_KEY, DEFAULT_LIST_WIDTH),
+  );
+  const clampList = (width: number) => fitWidth(width, splitWidth - MIN_PANEL_WIDTH, MIN_LIST_WIDTH);
+  const listWidth = clampList(savedListWidth);
 
   if (library.dictionaries !== null && all.length === 0) {
     return (
@@ -93,7 +96,14 @@ export function DictionariesPage({ library }: { library: Library }) {
             />
           )}
         </div>
-        <Divider width={listWidth} onResize={resizeList} />
+        <ColumnDivider
+          value={listWidth}
+          defaultValue={DEFAULT_LIST_WIDTH}
+          clamp={clampList}
+          onResize={setSavedListWidth}
+          onCommit={(width) => saveWidth(localStorage, LIST_WIDTH_KEY, width)}
+          label={strings.resizeList}
+        />
         {selected !== null && (
           <DictionaryPanel
             key={selected.id}
@@ -104,42 +114,6 @@ export function DictionariesPage({ library }: { library: Library }) {
         )}
       </div>
     </section>
-  );
-}
-
-/**
- * The divider between the list and the panel: drag it, or focus it and use
- * left/right arrows, to set the list's width.
- */
-function Divider({ width, onResize }: { width: number; onResize(width: number): void }) {
-  const start = useRef<{ x: number; width: number } | null>(null);
-  return (
-    <div
-      className="split-divider"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={strings.resizeList}
-      aria-valuenow={width}
-      title={strings.resizeList}
-      tabIndex={0}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, width };
-      }}
-      onPointerMove={(e) => {
-        if (start.current !== null) onResize(start.current.width + e.clientX - start.current.x);
-      }}
-      onPointerUp={() => (start.current = null)}
-      onPointerCancel={() => (start.current = null)}
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-        e.preventDefault();
-        e.stopPropagation();
-        onResize(width + (e.key === "ArrowLeft" ? -WIDTH_STEP : WIDTH_STEP));
-      }}
-    />
   );
 }
 
