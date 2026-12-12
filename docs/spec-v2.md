@@ -4,7 +4,7 @@ v2 builds on the app [v1](spec-v1.md) delivered. That spec is closed: it stays t
 
 ## Scope
 
-**In v2:** hover lookup (below), with its OCR fallback; Kindle (MOBI) dictionaries (below); StarDict dictionaries (below). v2 is open: new features join this list once their design is agreed.
+**In v2:** hover lookup (below), with its OCR fallback; Kindle (MOBI) dictionaries (below); StarDict dictionaries (below); window and layout memory (below). v2 is open: new features join this list once their design is agreed.
 
 **Candidates, not yet planned** (design must not preclude them): mobile; starting with Windows (autostart); the clipboard hotkey and hover lookup on macOS (an event tap, needing the Accessibility permission) and Linux (X11; Wayland can't); dictionary groups (e.g. per language pair); favourites; registration-key encrypted dictionaries; dark mode and stylesheet picker for articles; contains/fuzzy search beyond "did you mean"; localisation (all UI strings live in one module so it can be added); pinning the hover popup.
 
@@ -258,6 +258,19 @@ A StarDict dictionary is enabled, disabled, reordered, renamed, reindexed, re-lo
 ### Out of scope
 
 Zipped dictionaries (`.zip`; the user unzips first); the StarDict resource database; rendering KingSoft and MediaWiki entries beyond the note; rewriting HTML entries' markup; rebuilding a missing or empty `.idx` from the `.syn` and `.dict`; collation files and `.oft` caches; detecting non-UTF-8 dictionaries; tree dictionaries.
+
+## Window and layout memory
+
+Builds on v1's "Articles", "Layout and navigation": the main window's layout is kept across restarts.
+
+### Columns
+
+- **Three columns, all resizable:** the results on the left, the article pane in the middle, the right sidebar (the open article's dictionaries) on the right. A divider sits between each pair: the shared column divider Settings > Dictionaries' list uses, dragged with the pointer, moved by ←/→ while focused, reset to its column's default by a double click.
+- **Widths:** the article pane always takes the remaining space. The results default to 300 px and the right sidebar to 220 px; neither goes below its minimum (results 200 px, right sidebar 140 px), and a divider dragged outwards stops where the article pane would go below 320 px.
+- **Kept across restarts:** each side column's width is saved in `localStorage` (`layout:results-width`, `layout:article-sidebar-width`) once a drag or key press ends, or on a reset, as the width the user set. A missing, malformed or non-finite value gives the default.
+- **A narrow window:** when the window is too narrow for the saved widths, the right sidebar shows narrower first, then the results, down to their minimums (the pure `fitColumns`). This is for display only: the saved widths are not overwritten, so widening the window brings them back. Below all three minimums together, the side columns keep theirs and the article pane gets what is left.
+- **An empty right sidebar** (no article shown) keeps its width, so the article pane doesn't move when the first article opens.
+- **Testing:** vitest covers `fitColumns` (saved widths that fit, the right sidebar shrinking first, then the results, the minimums, a window narrower than all of them) and the width helpers; dragging is checked by hand.
 
 ## Build order
 

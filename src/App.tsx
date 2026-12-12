@@ -8,6 +8,7 @@ import { KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, use
 import * as api from "./api";
 import { AboutDialog } from "./AboutDialog";
 import { ArticleView } from "./ArticleView";
+import { ColumnDivider } from "./ColumnDivider";
 import { inDialog } from "./Dialog";
 import { useHistoryKeys } from "./HistoryNav";
 import { Menu, MenuBar, SEPARATOR } from "./MenuBar";
@@ -19,6 +20,7 @@ import { TabBar, tabElementId } from "./TabBar";
 import { ArticleTab, activeTab, initialTabs, TabsAction, tabsReducer } from "./tabs";
 import { Toolbar } from "./Toolbar";
 import { canGoBack, canGoForward, historyCurrent } from "./useHistory";
+import { useColumns } from "./useColumns";
 import { useLibraryVersion } from "./useLibraryVersion";
 import { useSearch } from "./useSearch";
 import "./App.css";
@@ -98,6 +100,9 @@ export default function App() {
   const icons = useMemo(() => new Set(dictionaries?.filter((d) => d.hasIcon).map((d) => d.id)), [dictionaries]);
   // The right sidebar, where the open article lists its dictionaries.
   const [articleSidebar, setArticleSidebar] = useState<HTMLElement | null>(null);
+  // The three columns: results, the tabs, the right sidebar.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const columns = useColumns(bodyRef);
   const dictionaryList = useMemo(
     () => (articleSidebar === null ? undefined : { target: articleSidebar, icons }),
     [articleSidebar, icons],
@@ -427,8 +432,8 @@ export default function App() {
         onSettings={() => openSettings()}
         settingsShortcut={SETTINGS_SHORTCUT}
       />
-      <div className="app-body">
-        <aside className="sidebar">
+      <div className="app-body" ref={bodyRef}>
+        <aside className="sidebar" style={{ width: columns.widths.results }}>
           <div className="search-bar">
             <input
               ref={searchRef}
@@ -456,6 +461,7 @@ export default function App() {
           />
           <div className="status">{status}</div>
         </aside>
+        <ColumnDivider {...columns.resultsDivider} />
         <main className="tabs-area">
           <TabBar
             tabs={tabInfos}
@@ -509,8 +515,10 @@ export default function App() {
             })}
           </div>
         </main>
-        {/* Filled by the open article (ArticleView); empty otherwise. */}
-        <aside className="article-sidebar" ref={setArticleSidebar} />
+        <ColumnDivider {...columns.sidebarDivider} />
+        {/* Filled by the open article (ArticleView); empty otherwise, at the
+            same width, so the article doesn't move when one opens. */}
+        <aside className="article-sidebar" ref={setArticleSidebar} style={{ width: columns.widths.sidebar }} />
       </div>
       {settingsOpen && (
         <SettingsDialog

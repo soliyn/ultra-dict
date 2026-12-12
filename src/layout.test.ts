@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { loadWidth, saveWidth } from "./layout";
+import { fitColumns, loadWidth, saveWidth } from "./layout";
 
 /** A `localStorage` stand-in holding `items`. */
 function storage(items: Record<string, string> = {}) {
@@ -62,5 +62,33 @@ describe("saving a layout width", () => {
     };
     expect(() => saveWidth(full, "layout:list", 344)).not.toThrow();
     expect(loadWidth(full, "layout:list", 260)).toBe(260);
+  });
+});
+
+describe("the main window's columns", () => {
+  const minimums = { results: 200, article: 320, sidebar: 140 };
+
+  test("show as saved when the window has room", () => {
+    expect(fitColumns({ results: 300, sidebar: 220 }, 1200, minimums)).toEqual({ results: 300, sidebar: 220 });
+  });
+
+  test("show as saved when the article keeps exactly its minimum", () => {
+    expect(fitColumns({ results: 300, sidebar: 220 }, 840, minimums)).toEqual({ results: 300, sidebar: 220 });
+  });
+
+  test("shrink the right sidebar first", () => {
+    expect(fitColumns({ results: 300, sidebar: 220 }, 800, minimums)).toEqual({ results: 300, sidebar: 180 });
+  });
+
+  test("shrink the results once the right sidebar is at its minimum", () => {
+    expect(fitColumns({ results: 300, sidebar: 220 }, 700, minimums)).toEqual({ results: 240, sidebar: 140 });
+  });
+
+  test("never go below their minimums, even saved below them", () => {
+    expect(fitColumns({ results: 50, sidebar: 10 }, 1200, minimums)).toEqual({ results: 200, sidebar: 140 });
+  });
+
+  test("keep their minimums in a window narrower than all the minimums", () => {
+    expect(fitColumns({ results: 300, sidebar: 220 }, 400, minimums)).toEqual({ results: 200, sidebar: 140 });
   });
 });
