@@ -16,9 +16,15 @@ export interface ColumnDividerProps {
   defaultValue: number;
   /** Fits a wanted width into the room available. */
   clamp(width: number): number;
-  /** Every width while it changes, already clamped. */
+  /**
+   * Every width while it changes, already clamped, or `defaultValue` itself
+   * on a reset (the caller shows it fitted to the room).
+   */
   onResize(width: number): void;
-  /** The width once a drag or key press ends, or after a reset. */
+  /**
+   * The width once a drag or key press ends, or `defaultValue` itself (not
+   * clamped) after a reset.
+   */
   onCommit(width: number): void;
   /** Its accessible name and tooltip. */
   label: string;
@@ -80,7 +86,12 @@ export function ColumnDivider({
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onDoubleClick={() => onCommit(resize(defaultValue))}
+      onDoubleClick={() => {
+        // The default itself, not clamped: the caller shows it fitted to the
+        // room, so a wider window brings the whole default back.
+        onResize(defaultValue);
+        onCommit(defaultValue);
+      }}
       onKeyDown={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
