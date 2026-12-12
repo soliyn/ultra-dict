@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { fitColumns, loadWidth, saveWidth } from "./layout";
+import { fitColumns, fitWidth, loadWidth, saveWidth } from "./layout";
 
 /** A `localStorage` stand-in holding `items`. */
 function storage(items: Record<string, string> = {}) {
@@ -90,5 +90,29 @@ describe("the main window's columns", () => {
 
   test("keep their minimums in a window narrower than all the minimums", () => {
     expect(fitColumns({ results: 300, sidebar: 220 }, 400, minimums)).toEqual({ results: 200, sidebar: 140 });
+  });
+});
+
+describe("a column beside a panel", () => {
+  test("shows as saved while there is room", () => {
+    expect(fitWidth(300, 520, 160)).toBe(300);
+  });
+
+  test("shows as saved before its room is known", () => {
+    expect(fitWidth(300, Infinity, 160)).toBe(300);
+  });
+
+  test("shows narrower when the room is smaller", () => {
+    expect(fitWidth(300, 240, 160)).toBe(240);
+  });
+
+  test("never goes below its minimum", () => {
+    expect(fitWidth(300, 100, 160)).toBe(160);
+    expect(fitWidth(40, 520, 160)).toBe(160);
+  });
+
+  test("is a whole number of pixels", () => {
+    expect(fitWidth(300.4, Infinity, 160)).toBe(300);
+    expect(fitWidth(300, 240.6, 160)).toBe(241);
   });
 });

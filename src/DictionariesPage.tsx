@@ -4,15 +4,16 @@
 // its width), and the selected dictionary on the right: its status, "Allow
 // scripts", Rename, Remove, and its information.
 
-import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, PointerEvent, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { DictionaryHtmlFrame } from "./ArticleView";
 import { ColumnDivider } from "./ColumnDivider";
 import { Dialog } from "./Dialog";
 import { DictionaryIcon } from "./DictionaryIcon";
-import { loadWidth, saveWidth } from "./layout";
+import { fitWidth, loadWidth, saveWidth } from "./layout";
 import { Library, NoticeBox } from "./LibraryPages";
 import { strings } from "./strings";
+import { useElementWidth } from "./useElementWidth";
 
 // The list's width as the user left it, kept across restarts (px).
 const LIST_WIDTH_KEY = "layout:dictionary-list-width";
@@ -32,14 +33,15 @@ export function DictionariesPage({ library }: { library: Library }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = list.find((d) => d.id === selectedId) ?? list[0] ?? null;
 
-  const splitRef = useRef<HTMLDivElement>(null);
-  const [listWidth, setListWidth] = useState(() => loadWidth(localStorage, LIST_WIDTH_KEY, DEFAULT_LIST_WIDTH));
-  const clampList = (width: number) => {
-    const room = (splitRef.current?.clientWidth ?? Infinity) - MIN_PANEL_WIDTH;
-    return Math.round(Math.max(MIN_LIST_WIDTH, Math.min(width, room)));
-  };
-  // The width restored, fitted to the room there is now.
-  useLayoutEffect(() => setListWidth(clampList), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The list's width as the user left it, and as shown: fitted to the room
+  // beside the panel whenever the split resizes, without changing the saved
+  // one, so a wider split brings it back.
+  const [splitRef, splitWidth] = useElementWidth<HTMLDivElement>();
+  const [savedListWidth, setSavedListWidth] = useState(() =>
+    loadWidth(localStorage, LIST_WIDTH_KEY, DEFAULT_LIST_WIDTH),
+  );
+  const clampList = (width: number) => fitWidth(width, splitWidth - MIN_PANEL_WIDTH, MIN_LIST_WIDTH);
+  const listWidth = clampList(savedListWidth);
 
   if (library.dictionaries !== null && all.length === 0) {
     return (
@@ -98,7 +100,7 @@ export function DictionariesPage({ library }: { library: Library }) {
           value={listWidth}
           defaultValue={DEFAULT_LIST_WIDTH}
           clamp={clampList}
-          onResize={setListWidth}
+          onResize={setSavedListWidth}
           onCommit={(width) => saveWidth(localStorage, LIST_WIDTH_KEY, width)}
           label={strings.resizeList}
         />

@@ -58,3 +58,12 @@ export function fitColumns(saved: ColumnWidths, windowWidth: number, minimums: C
   }
   return { results, sidebar };
 }
+
+/**
+ * The width to show a column wanted `width` wide with `room` px for it
+ * (`Infinity` while unknown): no wider than the room, never below `minimum`,
+ * in whole pixels. Only for display: the saved width stays as it is.
+ */
+export function fitWidth(width: number, room: number, minimum: number): number {
+  return Math.round(Math.max(minimum, Math.min(width, room)));
+}
