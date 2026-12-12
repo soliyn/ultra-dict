@@ -185,16 +185,11 @@ pub struct WindowPlacement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MainWindowPlacement {
-    pub size: Option<Size>,
-    pub position: Option<Position>,
+    /// Its rectangle in its normal state, as `size` and `position` beside
+    /// `maximized` in the file.
+    #[serde(flatten)]
+    pub normal: WindowPlacement,
     pub maximized: bool,
-}
-
-impl MainWindowPlacement {
-    /// Its rectangle in its normal state.
-    pub fn normal(&self) -> WindowPlacement {
-        WindowPlacement { size: self.size, position: self.position }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,12 +421,17 @@ mod tests {
     #[test]
     fn the_main_windows_placement_defaults_field_by_field() {
         assert_eq!(Settings::default().main_window, MainWindowPlacement::default());
-        assert_eq!(MainWindowPlacement::default(), MainWindowPlacement { size: None, position: None, maximized: false });
+        assert_eq!(
+            MainWindowPlacement::default(),
+            MainWindowPlacement { normal: WindowPlacement { size: None, position: None }, maximized: false }
+        );
         let file = serde_json::json!({ "mainWindow": { "maximized": true } });
         assert_eq!(loaded(file).main_window, MainWindowPlacement { maximized: true, ..Default::default() });
         let saved = MainWindowPlacement {
-            size: Some(Size { width: 1200, height: 800 }),
-            position: Some(Position { x: -1800, y: 100 }),
+            normal: WindowPlacement {
+                size: Some(Size { width: 1200, height: 800 }),
+                position: Some(Position { x: -1800, y: 100 }),
+            },
             maximized: true,
         };
         assert_eq!(
@@ -449,7 +449,10 @@ mod tests {
     fn a_malformed_main_window_placement_falls_back_alone() {
         let interface = serde_json::json!({ "trayIcon": true, "startToTray": true, "closeToTray": true });
         let maximized = MainWindowPlacement { maximized: true, ..Default::default() };
-        let sized = MainWindowPlacement { size: Some(Size { width: 1200, height: 800 }), ..Default::default() };
+        let sized = MainWindowPlacement {
+            normal: WindowPlacement { size: Some(Size { width: 1200, height: 800 }), position: None },
+            ..Default::default()
+        };
         for (main_window, expected) in [
             (serde_json::json!("big"), MainWindowPlacement::default()),
             (serde_json::json!({ "size": { "width": -5, "height": 800 }, "maximized": true }), maximized),

@@ -35,7 +35,7 @@ pub fn placement(
     screens: &[Screen],
     pointer: PhysicalPosition<f64>,
 ) -> MainPlacement {
-    MainPlacement { rect: window::placement(saved.normal(), default_size, screens, pointer), maximized: saved.maximized }
+    MainPlacement { rect: window::placement(saved.normal, default_size, screens, pointer), maximized: saved.maximized }
 }
 
 /// The main window's placement memory, managed by [`place`].
@@ -112,8 +112,8 @@ fn save<R: Runtime>(app: &AppHandle<R>) {
     let mut settings = lock_settings(&settings);
     let saved = settings.update(|settings| {
         let placement = &mut settings.main_window;
-        placement.size = pending.size.or(placement.size);
-        placement.position = pending.position.or(placement.position);
+        placement.normal.size = pending.size.or(placement.normal.size);
+        placement.normal.position = pending.position.or(placement.normal.position);
         placement.maximized = pending.maximized.unwrap_or(placement.maximized);
     });
     if let Err(e) = saved {
@@ -126,7 +126,7 @@ mod tests {
     use tauri::{PhysicalRect, PhysicalSize};
 
     use super::*;
-    use crate::settings::{Position, Size};
+    use crate::settings::{Position, Size, WindowPlacement};
 
     /// The main window's default size (tauri.conf.json).
     const MAIN: (f64, f64) = (1000.0, 700.0);
@@ -169,8 +169,10 @@ mod tests {
     #[test]
     fn the_saved_rectangle_is_used_as_is_and_maximized_if_it_was() {
         let saved = MainWindowPlacement {
-            size: Some(Size { width: 1200, height: 800 }),
-            position: Some(Position { x: -1800, y: 100 }),
+            normal: WindowPlacement {
+                size: Some(Size { width: 1200, height: 800 }),
+                position: Some(Position { x: -1800, y: 100 }),
+            },
             maximized: false,
         };
         assert_eq!(placement(saved, MAIN, &two_monitors(), ON_THE_RIGHT), normal(-1800, 100, 1200, 800));
@@ -181,8 +183,10 @@ mod tests {
     #[test]
     fn an_off_screen_rectangle_is_centred_on_the_monitor_under_the_pointer() {
         let saved = MainWindowPlacement {
-            size: Some(Size { width: 1200, height: 800 }),
-            position: Some(Position { x: 2500, y: 100 }),
+            normal: WindowPlacement {
+                size: Some(Size { width: 1200, height: 800 }),
+                position: Some(Position { x: 2500, y: 100 }),
+            },
             maximized: false,
         };
         assert_eq!(placement(saved, MAIN, &two_monitors(), ON_THE_RIGHT), normal(360, 140, 1200, 800));
@@ -191,8 +195,10 @@ mod tests {
     #[test]
     fn an_oversized_rectangle_is_clamped_to_the_work_area() {
         let saved = MainWindowPlacement {
-            size: Some(Size { width: 2500, height: 1400 }),
-            position: Some(Position { x: 0, y: 40 }),
+            normal: WindowPlacement {
+                size: Some(Size { width: 2500, height: 1400 }),
+                position: Some(Position { x: 0, y: 40 }),
+            },
             maximized: false,
         };
         assert_eq!(placement(saved, MAIN, &two_monitors(), ON_THE_RIGHT), normal(0, 40, 1920, 1000));
@@ -201,9 +207,11 @@ mod tests {
     #[test]
     fn a_maximized_window_whose_monitor_is_gone_is_maximized_where_it_is_centred() {
         let saved = MainWindowPlacement {
-            size: Some(Size { width: 1200, height: 800 }),
-            // On a monitor unplugged since.
-            position: Some(Position { x: 2500, y: 100 }),
+            normal: WindowPlacement {
+                size: Some(Size { width: 1200, height: 800 }),
+                // On a monitor unplugged since.
+                position: Some(Position { x: 2500, y: 100 }),
+            },
             maximized: true,
         };
         let placed = placement(saved, MAIN, &two_monitors(), PhysicalPosition::new(-100.0, 10.0));
