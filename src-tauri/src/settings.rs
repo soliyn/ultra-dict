@@ -21,6 +21,7 @@ pub struct Settings {
     pub interface: InterfaceSettings,
     pub hotkey: HotkeySettings,
     pub lookup_window: WindowPlacement,
+    pub main_window: MainWindowPlacement,
     pub hover_lookup: HoverLookupSettings,
     pub hover_popup: HoverPopupSettings,
     /// Whether the one-time "still running in the system tray" notice was shown.
@@ -178,6 +179,24 @@ pub struct WindowPlacement {
     pub position: Option<Position>,
 }
 
+/// The main window's last size and position in its normal state, in
+/// physical pixels, and whether it was maximized. Each is absent (or off)
+/// until set; the position only once the user has moved the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MainWindowPlacement {
+    pub size: Option<Size>,
+    pub position: Option<Position>,
+    pub maximized: bool,
+}
+
+impl MainWindowPlacement {
+    /// Its rectangle in its normal state.
+    pub fn normal(&self) -> WindowPlacement {
+        WindowPlacement { size: self.size, position: self.position }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub width: u32,
@@ -326,6 +345,25 @@ fn read(path: &Path) -> Option<Settings> {
             hover.remove("ocr");
         }
     }
+    // A main window placement that isn't one falls back field by field.
+    if let Some(object) = value.as_object_mut()
+        && let Some(main) = object.get_mut("mainWindow")
+    {
+        match main.as_object_mut() {
+            Some(fields) => fields.retain(|name, field| {
+                let field = field.clone();
+                match name.as_str() {
+                    "size" => serde_json::from_value::<Option<Size>>(field).is_ok(),
+                    "position" => serde_json::from_value::<Option<Position>>(field).is_ok(),
+                    "maximized" => field.is_boolean(),
+                    _ => true,
+                }
+            }),
+            None => {
+                object.remove("mainWindow");
+            }
+        }
+    }
     serde_json::from_value(value).ok()
 }
 
@@ -375,6 +413,52 @@ mod tests {
             HoverChord::CtrlWin,
         ]) {
             assert_eq!(serde_json::to_value(chord).unwrap(), *name);
+        }
+    }
+
+    fn loaded(file: serde_json::Value) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, file.to_string()).unwrap();
+        SettingsStore::load(path).get().clone()
+    }
+
+    #[test]
+    fn the_main_windows_placement_defaults_field_by_field() {
+        assert_eq!(Settings::default().main_window, MainWindowPlacement::default());
+        assert_eq!(MainWindowPlacement::default(), MainWindowPlacement { size: None, position: None, maximized: false });
+        let file = serde_json::json!({ "mainWindow": { "maximized": true } });
+        assert_eq!(loaded(file).main_window, MainWindowPlacement { maximized: true, ..Default::default() });
+        let saved = MainWindowPlacement {
+            size: Some(Size { width: 1200, height: 800 }),
+            position: Some(Position { x: -1800, y: 100 }),
+            maximized: true,
+        };
+        assert_eq!(
+            serde_json::to_value(saved).unwrap(),
+            serde_json::json!({
+                "size": { "width": 1200, "height": 800 },
+                "position": { "x": -1800, "y": 100 },
+                "maximized": true,
+            })
+        );
+        assert_eq!(loaded(serde_json::json!({ "mainWindow": saved })).main_window, saved);
+    }
+
+    #[test]
+    fn a_malformed_main_window_placement_falls_back_alone() {
+        let interface = serde_json::json!({ "trayIcon": true, "startToTray": true, "closeToTray": true });
+        let maximized = MainWindowPlacement { maximized: true, ..Default::default() };
+        let sized = MainWindowPlacement { size: Some(Size { width: 1200, height: 800 }), ..Default::default() };
+        for (main_window, expected) in [
+            (serde_json::json!("big"), MainWindowPlacement::default()),
+            (serde_json::json!({ "size": { "width": -5, "height": 800 }, "maximized": true }), maximized),
+            (serde_json::json!({ "position": "left", "maximized": true }), maximized),
+            (serde_json::json!({ "maximized": "yes", "size": { "width": 1200, "height": 800 } }), sized),
+        ] {
+            let settings = loaded(serde_json::json!({ "interface": interface, "mainWindow": main_window }));
+            assert!(settings.interface.starts_in_tray(), "the rest is kept: {main_window}");
+            assert_eq!(settings.main_window, expected, "{main_window}");
         }
     }
 }
