@@ -194,8 +194,8 @@ body,
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 300px;
-  min-width: 200px;
+  flex: none;
+  /* Its width is set by useColumns. */
   border-right: 1px solid var(--border);
   background: var(--bg-sidebar);
 }
@@ -543,7 +543,7 @@ body,
 
 .article-sidebar {
   flex: none;
-  width: 220px;
+  /* Its width is set by useColumns. */
   overflow: auto;
   border-left: 1px solid var(--border);
   background: var(--bg-sidebar);
@@ -1236,6 +1236,11 @@ body,
 .split-divider:hover::after,
 .split-divider:focus-visible::after {
   background: var(--focus);
+}
+
+/* Above the article's frames beside it. */
+.app-body > .split-divider {
+  z-index: 1;
 }
 
 .split-divider:focus {
