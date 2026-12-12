@@ -55,14 +55,17 @@ pub fn place<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let saved = lock_settings(&app.state::<SharedSettings>()).get().main_window;
     let config = window::main_config(app);
     let placed = placement(saved, (config.width, config.height), &window::screens(&window)?, window.cursor_position()?);
-    let state = app.state::<MainWindowState<R>>();
-    state.placement.placed(placed.rect, window.scale_factor()?);
-    state.placement.placed_maximized(placed.maximized);
     // Position first: moving to a monitor with another scale may resize it.
     // The normal rectangle is set before maximizing, so restoring returns
     // to it. A hidden window maximizes as it is shown.
     window.set_position(placed.rect.position)?;
     window.set_size(placed.rect.size)?;
+    // Recorded once moved, so the scale is its new monitor's (its sizes are
+    // kept physical, so the scale doesn't count). Being hidden, it reports
+    // none of this as the user's.
+    let state = app.state::<MainWindowState<R>>();
+    state.placement.placed(placed.rect, window.scale_factor()?);
+    state.placement.placed_maximized(placed.maximized);
     if placed.maximized {
         window.maximize()?;
     }
